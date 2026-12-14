@@ -196,3 +196,8 @@ insert into public.inventory_items(category,item_name,quantity_required,status) 
 ('Cleaning','Brooms',6,'pending'),
 ('Cleaning','Mops',6,'pending'),
 ('Health & Safety','First-aid supplies',0,'quantity_to_confirm');
+
+-- Ensure authenticated users have table/sequence privileges (enforced by RLS policies above).
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
