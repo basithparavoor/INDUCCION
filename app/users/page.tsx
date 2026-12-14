@@ -602,16 +602,6 @@ export default function UsersPage() {
         </div>
       </div>
 
-      {!serverApiReady && isSuperAdmin && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
-          Server key notice: Add server-only{" "}
-          <code className="font-mono font-bold">SUPABASE_SERVICE_ROLE_KEY</code> (without{" "}
-          <code className="font-mono">NEXT_PUBLIC_</code>) in Vercel Environment Variables
-          to create or delete Supabase Auth accounts from this screen. Custom roles,
-          permissions, and staff-duty links work immediately.
-        </div>
-      )}
-
       {feedback && (
         <div
           className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm font-medium ${
@@ -1075,16 +1065,6 @@ export default function UsersPage() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-6">
-              {modalMode === "create" && !serverApiReady && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
-                  Server configuration required: add{" "}
-                  <code className="font-mono font-bold">SUPABASE_SERVICE_ROLE_KEY</code>{" "}
-                  (without <code className="font-mono">NEXT_PUBLIC_</code>) in{" "}
-                  <strong>Vercel → Environment Variables</strong> and click{" "}
-                  <strong>Redeploy</strong> before creating new Auth users.
-                </div>
-              )}
-
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-xs font-semibold text-slate-700">
                   Full name <span className="text-red-500">*</span>
@@ -1341,33 +1321,21 @@ export default function UsersPage() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
-              {modalMode === "create" && !serverApiReady ? (
-                <span className="text-xs font-semibold text-amber-700">
-                  Disabled: add SUPABASE_SERVICE_ROLE_KEY in Vercel & Redeploy
-                </span>
-              ) : (
-                <span />
-              )}
-              <div className="flex gap-2.5">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setModalMode(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  disabled={saving || (modalMode === "create" && !serverApiReady)}
-                  className="btn"
-                >
-                  {saving
-                    ? "Saving..."
-                    : modalMode === "create"
-                    ? "Create user"
-                    : "Save user"}
-                </button>
-              </div>
+            <div className="flex justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setModalMode(null)}
+              >
+                Cancel
+              </button>
+              <button disabled={saving} className="btn">
+                {saving
+                  ? "Saving..."
+                  : modalMode === "create"
+                  ? "Create user"
+                  : "Save user"}
+              </button>
             </div>
           </form>
         </div>

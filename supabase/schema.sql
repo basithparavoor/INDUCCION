@@ -253,3 +253,17 @@ drop policy if exists "coord manage assignments" on public.staff_assignments;
 create policy "staff insert policy" on public.staff_assignments for insert to authenticated with check(public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]) or public.has_module_access('staff','create'));
 create policy "staff update policy" on public.staff_assignments for update to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]) or public.has_module_access('staff','edit')) with check(public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]) or public.has_module_access('staff','edit'));
 create policy "staff delete policy" on public.staff_assignments for delete to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]) or public.has_module_access('staff','delete'));
+
+create or replace function public.admin_confirm_user(target_user_id uuid)
+returns void language plpgsql security definer set search_path=public,auth
+as $$
+begin
+  if not public.has_role(array['super_admin']::public.app_role[]) then
+    raise exception 'Only active super_admin can confirm users';
+  end if;
+  update auth.users
+  set email_confirmed_at = coalesce(email_confirmed_at, now())
+  where id = target_user_id;
+end
+$$;
+grant execute on function public.admin_confirm_user(uuid) to authenticated;

@@ -10,16 +10,14 @@ function getAdminClient() {
   });
 }
 
-async function verifySuperAdmin(req: NextRequest) {
-  const admin = getAdminClient();
-  if (!admin) {
+async function verifyCaller(req: NextRequest) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !anonKey) {
     return {
       error: NextResponse.json(
-        {
-          error:
-            "SUPABASE_SERVICE_ROLE_KEY is not configured on the server. Add it as a server-only environment variable (without NEXT_PUBLIC_) in .env.local and Vercel to create or delete Auth users.",
-        },
-        { status: 501 }
+        { error: "Supabase public environment variables are missing." },
+        { status: 500 }
       ),
     };
   }
@@ -30,12 +28,17 @@ async function verifySuperAdmin(req: NextRequest) {
     return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
   }
 
-  const { data: userData, error: userErr } = await admin.auth.getUser(token);
+  const userClient = createClient(url, anonKey, {
+    global: { headers: { Authorization: `Bearer ${token}` } },
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+
+  const { data: userData, error: userErr } = await userClient.auth.getUser(token);
   if (userErr || !userData?.user) {
     return { error: NextResponse.json({ error: "Invalid session" }, { status: 401 }) };
   }
 
-  const { data: callerProfile } = await admin
+  const { data: callerProfile } = await userClient
     .from("profiles")
     .select("id,role,active")
     .eq("id", userData.user.id)
@@ -44,24 +47,24 @@ async function verifySuperAdmin(req: NextRequest) {
   if (!callerProfile || !callerProfile.active || callerProfile.role !== "super_admin") {
     return {
       error: NextResponse.json(
-        { error: "Only active super_admin accounts can manage Auth users." },
+        { error: "Only active super_admin accounts can manage users." },
         { status: 403 }
       ),
     };
   }
 
-  return { admin, callerId: userData.user.id };
+  return { url, anonKey, userClient, callerId: userData.user.id };
 }
 
 export async function GET(req: NextRequest) {
-  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+  const admin = getAdminClient();
+  if (!admin) {
     return NextResponse.json({ configured: false, users: [] });
   }
 
-  const check = await verifySuperAdmin(req);
+  const check = await verifyCaller(req);
   if ("error" in check) return check.error;
 
-  const { admin } = check;
   const [{ data: usersPage, error: listErr }, { data: profiles }] = await Promise.all([
     admin.auth.admin.listUsers({ perPage: 200 }),
     admin.from("profiles").select("*").order("created_at", { ascending: false }),
@@ -90,10 +93,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const check = await verifySuperAdmin(req);
+  const check = await verifyCaller(req);
   if ("error" in check) return check.error;
 
-  const { admin } = check;
   const body = await req.json();
   const email = String(body.email || "").trim().toLowerCase();
   const password = String(body.password || "");
@@ -109,22 +111,69 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { data: created, error: createErr } = await admin.auth.admin.createUser({
-    email,
-    password,
-    email_confirm: true,
-    user_metadata: { full_name: fullName },
+  const admin = getAdminClient();
+  if (admin) {
+    const { data: created, error: createErr } = await admin.auth.admin.createUser({
+      email,
+      password,
+      email_confirm: true,
+      user_metadata: { full_name: fullName },
+    });
+
+    if (createErr || !created.user) {
+      return NextResponse.json(
+        { error: createErr?.message || "Failed to create Auth user." },
+        { status: 400 }
+      );
+    }
+
+    const { error: profErr } = await admin.from("profiles").upsert({
+      id: created.user.id,
+      email,
+      full_name: fullName,
+      role,
+      active,
+      permissions,
+    });
+
+    if (profErr) {
+      return NextResponse.json({ error: profErr.message }, { status: 400 });
+    }
+
+    return NextResponse.json({ id: created.user.id, email });
+  }
+
+  // Fallback when SUPABASE_SERVICE_ROLE_KEY is not set on server:
+  // Use a non-persisting signup client + super_admin RPC confirmation + RLS profile upsert.
+  const { url, anonKey, userClient } = check;
+  const signupClient = createClient(url, anonKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
   });
 
-  if (createErr || !created.user) {
+  const { data: signedUp, error: signUpErr } = await signupClient.auth.signUp({
+    email,
+    password,
+    options: { data: { full_name: fullName } },
+  });
+
+  if (signUpErr || !signedUp.user) {
     return NextResponse.json(
-      { error: createErr?.message || "Failed to create Auth user." },
+      { error: signUpErr?.message || "Failed to create user." },
       { status: 400 }
     );
   }
 
-  const { error: profErr } = await admin.from("profiles").upsert({
-    id: created.user.id,
+  if (Array.isArray(signedUp.user.identities) && signedUp.user.identities.length === 0) {
+    return NextResponse.json(
+      { error: "A user with this email address already exists." },
+      { status: 400 }
+    );
+  }
+
+  await userClient.rpc("admin_confirm_user", { target_user_id: signedUp.user.id });
+
+  const { error: profErr } = await userClient.from("profiles").upsert({
+    id: signedUp.user.id,
     email,
     full_name: fullName,
     role,
@@ -136,32 +185,37 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: profErr.message }, { status: 400 });
   }
 
-  return NextResponse.json({ id: created.user.id, email });
+  return NextResponse.json({ id: signedUp.user.id, email });
 }
 
 export async function PATCH(req: NextRequest) {
-  const check = await verifySuperAdmin(req);
+  const check = await verifyCaller(req);
   if ("error" in check) return check.error;
 
-  const { admin } = check;
   const body = await req.json();
   const id = String(body.id || "");
   if (!id) {
     return NextResponse.json({ error: "User id is required." }, { status: 400 });
   }
 
-  const authUpdates: Record<string, any> = {};
-  if (body.email) authUpdates.email = String(body.email).trim().toLowerCase();
-  if (body.password) authUpdates.password = String(body.password);
-  if (body.full_name) authUpdates.user_metadata = { full_name: String(body.full_name).trim() };
+  const admin = getAdminClient();
+  if (admin) {
+    const authUpdates: Record<string, any> = {};
+    if (body.email) authUpdates.email = String(body.email).trim().toLowerCase();
+    if (body.password) authUpdates.password = String(body.password);
+    if (body.full_name) {
+      authUpdates.user_metadata = { full_name: String(body.full_name).trim() };
+    }
 
-  if (Object.keys(authUpdates).length > 0) {
-    const { error: authErr } = await admin.auth.admin.updateUserById(id, authUpdates);
-    if (authErr) {
-      return NextResponse.json({ error: authErr.message }, { status: 400 });
+    if (Object.keys(authUpdates).length > 0) {
+      const { error: authErr } = await admin.auth.admin.updateUserById(id, authUpdates);
+      if (authErr) {
+        return NextResponse.json({ error: authErr.message }, { status: 400 });
+      }
     }
   }
 
+  const db = admin || check.userClient;
   const profileUpdates: Record<string, any> = {};
   if (body.email !== undefined) profileUpdates.email = String(body.email).trim().toLowerCase();
   if (body.full_name !== undefined) profileUpdates.full_name = String(body.full_name).trim();
@@ -170,7 +224,7 @@ export async function PATCH(req: NextRequest) {
   if (body.permissions !== undefined) profileUpdates.permissions = body.permissions || {};
 
   if (Object.keys(profileUpdates).length > 0) {
-    const { error: profErr } = await admin
+    const { error: profErr } = await db
       .from("profiles")
       .update(profileUpdates)
       .eq("id", id);
@@ -183,16 +237,26 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const check = await verifySuperAdmin(req);
+  const admin = getAdminClient();
+  if (!admin) {
+    return NextResponse.json(
+      {
+        error:
+          "Deleting an Auth account requires SUPABASE_SERVICE_ROLE_KEY on the server. You can disable the user's access anytime by unchecking 'Account active' in Edit User.",
+      },
+      { status: 400 }
+    );
+  }
+
+  const check = await verifyCaller(req);
   if ("error" in check) return check.error;
 
-  const { admin, callerId } = check;
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id") || "";
   if (!id) {
     return NextResponse.json({ error: "User id is required." }, { status: 400 });
   }
-  if (id === callerId) {
+  if (id === check.callerId) {
     return NextResponse.json(
       { error: "You cannot delete your own active super_admin account." },
       { status: 400 }
