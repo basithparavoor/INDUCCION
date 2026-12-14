@@ -33,6 +33,9 @@ import {
   BriefcaseBusiness,
   Plus,
   Tag,
+  Copy,
+  Check,
+  MessageSquareShare,
 } from "lucide-react";
 
 type UserRow = {
@@ -90,6 +93,15 @@ export default function UsersPage() {
   const [dutyShift, setDutyShift] = useState("");
 
   const [deleteTarget, setDeleteTarget] = useState<UserRow | null>(null);
+  const [sessionPasswords, setSessionPasswords] = useState<Record<string, string>>({});
+  const [credModal, setCredModal] = useState<{
+    full_name: string;
+    email: string;
+    password?: string;
+    role: string;
+  } | null>(null);
+  const [credMessage, setCredMessage] = useState("");
+  const [copiedCred, setCopiedCred] = useState(false);
 
   // Role Template Editor State
   const [selectedRole, setSelectedRole] = useState<Role>("camp_coordinator");
@@ -280,6 +292,56 @@ export default function UsersPage() {
     else await loadDuties();
   };
 
+  const buildCredentialMessage = (info: {
+    full_name: string;
+    email: string;
+    password?: string;
+    role: string;
+  }) => {
+    const origin =
+      typeof window !== "undefined"
+        ? window.location.origin
+        : "https://induccion-five.vercel.app";
+    const roleLabel = roleMap.get(info.role)?.label || info.role.replaceAll("_", " ");
+    const lines = [
+      "*INDUCCION 5.0 — Staff Portal Access*",
+      `Hello ${info.full_name},`,
+      "",
+      "Your account for the INDUCCION 5.0 Camp Management Portal is ready.",
+      "",
+      `*Portal URL:* ${origin}/login`,
+      `*Email:* ${info.email || "—"}`,
+      info.password
+        ? `*Password:* ${info.password}`
+        : "*Password:* (Use your assigned password)",
+      `*Role:* ${roleLabel}`,
+      "",
+      "Please sign in and keep your login details confidential.",
+    ];
+    return lines.join("\n");
+  };
+
+  const openCredModal = (info: {
+    full_name: string;
+    email: string;
+    password?: string;
+    role: string;
+  }) => {
+    setCredModal(info);
+    setCredMessage(buildCredentialMessage(info));
+    setCopiedCred(false);
+  };
+
+  const copyCredentialMessage = async () => {
+    try {
+      await navigator.clipboard.writeText(credMessage);
+      setCopiedCred(true);
+      setTimeout(() => setCopiedCred(false), 2500);
+    } catch {
+      setFeedback({ type: "err", text: "Clipboard copy blocked by browser." });
+    }
+  };
+
   const saveUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -311,8 +373,17 @@ export default function UsersPage() {
         if (dutyDept.trim() && dutyTitle.trim() && json.id) {
           await addLinkedDuty(json.id, formName.trim());
         }
+        if (json.id && formPassword) {
+          setSessionPasswords((prev) => ({ ...prev, [json.id]: formPassword }));
+        }
         setFeedback({ type: "ok", text: `User ${formEmail} created successfully.` });
         setModalMode(null);
+        openCredModal({
+          full_name: formName.trim(),
+          email: formEmail.trim().toLowerCase(),
+          password: formPassword,
+          role: formRole,
+        });
         await loadUsers();
       }
       setSaving(false);
@@ -345,6 +416,15 @@ export default function UsersPage() {
             .from("staff_assignments")
             .update({ staff_name: formName.trim() })
             .eq("profile_id", editingId);
+          if (formPassword) {
+            setSessionPasswords((prev) => ({ ...prev, [editingId]: formPassword }));
+            openCredModal({
+              full_name: formName.trim(),
+              email: formEmail.trim().toLowerCase(),
+              password: formPassword,
+              role: formRole,
+            });
+          }
           setFeedback({ type: "ok", text: `Updated ${formName}.` });
           setModalMode(null);
           await Promise.all([loadUsers(), refresh()]);
@@ -713,6 +793,20 @@ export default function UsersPage() {
                       </td>
                       <td>
                         <div className="flex items-center justify-end gap-1">
+                          <button
+                            title="Copy login credentials as message"
+                            onClick={() =>
+                              openCredModal({
+                                full_name: u.full_name,
+                                email: u.email,
+                                password: sessionPasswords[u.id],
+                                role: u.role,
+                              })
+                            }
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-mint-soft hover:text-forest"
+                          >
+                            <Copy size={15} />
+                          </button>
                           {isSuperAdmin && (
                             <>
                               <button
@@ -1338,6 +1432,72 @@ export default function UsersPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Credentials Share / Copy Message Modal */}
+      {credModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="card w-full max-w-lg overflow-hidden shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-gold">
+                  Share Login Details
+                </div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  Credentials for {credModal.full_name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCredModal(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-3">
+              <p className="text-xs text-slate-500">
+                Copy this formatted message to send via WhatsApp, SMS, or email (you can
+                edit the text before copying).
+              </p>
+              <textarea
+                rows={11}
+                value={credMessage}
+                onChange={(e) => setCredMessage(e.target.value)}
+                className="input font-mono text-xs leading-relaxed"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(credMessage)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-secondary text-xs"
+              >
+                <MessageSquareShare size={14} /> Send via WhatsApp
+              </a>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className="btn-secondary text-xs"
+                  onClick={() => setCredModal(null)}
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={copyCredentialMessage}
+                  className="btn text-xs"
+                >
+                  {copiedCred ? <Check size={14} /> : <Copy size={14} />}
+                  {copiedCred ? "Copied!" : "Copy Message"}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
