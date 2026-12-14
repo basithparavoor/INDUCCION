@@ -66,7 +66,7 @@ export default function UsersPage() {
   const [duties, setDuties] = useState<StaffAssignment[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [serverApiReady, setServerApiReady] = useState(true);
+  const [serverApiReady, setServerApiReady] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(
     null
   );
