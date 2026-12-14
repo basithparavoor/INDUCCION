@@ -1,0 +1,3 @@
+ "use client";
+import {useEffect} from "react";import {usePathname,useRouter} from "next/navigation";import {useAuth} from "./Providers";import Shell from "./Shell";
+export default function AppFrame({children}:{children:React.ReactNode}){const path=usePathname(),router=useRouter();const {session,loading}=useAuth();useEffect(()=>{if(!loading&&path!=="/login"&&!session)router.replace("/login")},[loading,path,session,router]);if(path==="/login")return <>{children}</>;if(loading||!session)return <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">Loading secure workspace…</div>;return <Shell>{children}</Shell>}

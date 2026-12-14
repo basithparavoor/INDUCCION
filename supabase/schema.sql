@@ -1,0 +1,198 @@
+-- INDUCCION 5.0 Camp Management System
+-- Run in Supabase SQL Editor as project owner.
+create extension if not exists pgcrypto;
+
+create type public.app_role as enum ('super_admin','camp_director','camp_coordinator','registration','finance','academic','team_mentor','volunteer_coordinator','department_supervisor','medical','accommodation','dining','viewer');
+
+create table public.camps (
+ id uuid primary key default gen_random_uuid(),
+ name text not null,
+ code text unique not null,
+ start_date date not null,
+ end_date date not null,
+ institution text not null default 'Thaiba Garden College of Integrated Studies',
+ created_at timestamptz not null default now()
+);
+insert into public.camps(name,code,start_date,end_date) values ('INDUCCION 5.0','INDUCCION-2026','2026-12-21','2026-12-24') on conflict(code) do nothing;
+create or replace function public.default_camp_id()
+returns uuid language sql stable security definer set search_path=public
+as $$ select id from public.camps where code='INDUCCION-2026' limit 1 $$;
+
+create table public.profiles (
+ id uuid primary key references auth.users(id) on delete cascade,
+ full_name text not null,
+ role public.app_role not null default 'viewer',
+ active boolean not null default true,
+ created_at timestamptz not null default now()
+);
+create table public.teams (
+ id uuid primary key default gen_random_uuid(),
+ camp_id uuid references public.camps(id) on delete cascade default public.default_camp_id(),
+ name text not null, code text not null, leader_name text, mentor_id uuid references public.profiles(id),
+ created_at timestamptz not null default now(), unique(camp_id,code)
+);
+create table public.students (
+ id uuid primary key default gen_random_uuid(),
+ camp_id uuid references public.camps(id) on delete cascade default public.default_camp_id(),
+ registration_no text unique,
+ full_name text not null, dob date, gender text, class_grade text, institution text,
+ district text, address text, parent_name text, parent_phone text, emergency_phone text,
+ status text not null default 'pending' check(status in ('pending','verified','approved','waitlisted','cancelled')),
+ team_id uuid references public.teams(id) on delete set null,
+ created_at timestamptz not null default now()
+);
+create sequence if not exists public.student_registration_seq start 1;
+create or replace function public.assign_registration_no()
+returns trigger language plpgsql security definer set search_path=public
+as $$
+begin
+ if new.registration_no is null or trim(new.registration_no) = '' then
+   new.registration_no := 'IND26-' || lpad(nextval('public.student_registration_seq')::text, 5, '0');
+ end if;
+ return new;
+end $$;
+create trigger students_registration_no
+before insert on public.students
+for each row execute function public.assign_registration_no();
+
+create table public.sessions (
+ id uuid primary key default gen_random_uuid(),
+ camp_id uuid references public.camps(id) on delete cascade default public.default_camp_id(),
+ title text not null, session_date date not null, start_time time, end_time time,
+ venue text, lead_name text, notes text, created_at timestamptz not null default now()
+);
+create table public.attendance_records (
+ id uuid primary key default gen_random_uuid(),
+ student_id uuid not null references public.students(id) on delete cascade,
+ session_label text not null default 'General attendance',
+ attendance_date date not null default current_date,
+ status text not null check(status in ('present','absent','late','excused')),
+ marked_by uuid references public.profiles(id),
+ created_at timestamptz not null default now(),
+ unique(student_id,session_label,attendance_date)
+);
+create table public.staff_assignments (
+ id uuid primary key default gen_random_uuid(),
+ camp_id uuid references public.camps(id) on delete cascade default public.default_camp_id(),
+ staff_name text not null, department text not null, duty text not null, venue text, shift text,
+ created_at timestamptz not null default now()
+);
+create table public.volunteers (
+ id uuid primary key default gen_random_uuid(),
+ student_id uuid references public.students(id) on delete cascade,
+ department text not null, supervisor_id uuid references public.profiles(id),
+ duty text, status text not null default 'assigned',
+ created_at timestamptz not null default now()
+);
+create table public.inventory_items (
+ id uuid primary key default gen_random_uuid(),
+ camp_id uuid references public.camps(id) on delete cascade default public.default_camp_id(),
+ category text not null, item_name text not null,
+ quantity_required numeric not null default 0, quantity_available numeric not null default 0,
+ status text not null default 'pending', notes text, created_at timestamptz not null default now()
+);
+create table public.tasks (
+ id uuid primary key default gen_random_uuid(), title text not null, description text,
+ assigned_to uuid references public.profiles(id), due_at timestamptz,
+ status text not null default 'pending', created_at timestamptz not null default now()
+);
+create table public.announcements (
+ id uuid primary key default gen_random_uuid(), title text not null, body text not null,
+ priority text not null default 'normal', created_by uuid references public.profiles(id),
+ created_at timestamptz not null default now()
+);
+create table public.audit_logs (
+ id bigint generated always as identity primary key,
+ actor_id uuid references public.profiles(id), action text not null,
+ table_name text not null, record_id text, details jsonb,
+ created_at timestamptz not null default now()
+);
+
+-- Helper: role lookup from trusted profile row.
+create or replace function public.has_role(allowed public.app_role[])
+returns boolean language sql stable security definer set search_path=public
+as $$ select exists(select 1 from public.profiles p where p.id=auth.uid() and p.active=true and p.role=any(allowed)) $$;
+create or replace function public.can_read_camp()
+returns boolean language sql stable security definer set search_path=public
+as $$ select exists(select 1 from public.profiles p where p.id=auth.uid() and p.active=true) $$;
+
+alter table public.profiles enable row level security;
+alter table public.camps enable row level security;
+alter table public.teams enable row level security;
+alter table public.students enable row level security;
+alter table public.sessions enable row level security;
+alter table public.attendance_records enable row level security;
+alter table public.staff_assignments enable row level security;
+alter table public.volunteers enable row level security;
+alter table public.inventory_items enable row level security;
+alter table public.tasks enable row level security;
+alter table public.announcements enable row level security;
+alter table public.audit_logs enable row level security;
+
+-- Profiles: users can see own profile; admins can see all.
+create policy "profile self or admin read" on public.profiles for select to authenticated using (id=auth.uid() or public.has_role(array['super_admin','camp_director']::public.app_role[]));
+create policy "admin manages profiles" on public.profiles for all to authenticated using (public.has_role(array['super_admin']::public.app_role[])) with check (public.has_role(array['super_admin']::public.app_role[]));
+
+create policy "signed-in staff read camps" on public.camps for select to authenticated using(public.can_read_camp());
+create policy "admins manage camps" on public.camps for all to authenticated using(public.has_role(array['super_admin']::public.app_role[])) with check(public.has_role(array['super_admin']::public.app_role[]));
+
+create policy "staff read teams" on public.teams for select to authenticated using(public.can_read_camp());
+create policy "coord manage teams" on public.teams for all to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator','volunteer_coordinator']::public.app_role[])) with check(public.has_role(array['super_admin','camp_director','camp_coordinator','volunteer_coordinator']::public.app_role[]));
+
+create policy "staff read students" on public.students for select to authenticated using(public.can_read_camp());
+create policy "registration and admin manage students" on public.students for all to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator','registration']::public.app_role[])) with check(public.has_role(array['super_admin','camp_director','camp_coordinator','registration']::public.app_role[]));
+
+create policy "staff read sessions" on public.sessions for select to authenticated using(public.can_read_camp());
+create policy "academic and admin manage sessions" on public.sessions for all to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[])) with check(public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[]));
+
+create policy "staff read attendance" on public.attendance_records for select to authenticated using(public.can_read_camp());
+create policy "staff mark attendance" on public.attendance_records for insert to authenticated with check(public.has_role(array['super_admin','camp_director','camp_coordinator','registration','team_mentor','department_supervisor']::public.app_role[]));
+create policy "staff update attendance" on public.attendance_records for update to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator','registration','team_mentor','department_supervisor']::public.app_role[])) with check(public.has_role(array['super_admin','camp_director','camp_coordinator','registration','team_mentor','department_supervisor']::public.app_role[]));
+
+create policy "staff read assignments" on public.staff_assignments for select to authenticated using(public.can_read_camp());
+create policy "coord manage assignments" on public.staff_assignments for all to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[])) with check(public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]));
+
+create policy "staff read volunteers" on public.volunteers for select to authenticated using(public.can_read_camp());
+create policy "coord manage volunteers" on public.volunteers for all to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator','volunteer_coordinator']::public.app_role[])) with check(public.has_role(array['super_admin','camp_director','camp_coordinator','volunteer_coordinator']::public.app_role[]));
+
+create policy "staff read inventory" on public.inventory_items for select to authenticated using(public.can_read_camp());
+create policy "ops manage inventory" on public.inventory_items for all to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator','department_supervisor']::public.app_role[])) with check(public.has_role(array['super_admin','camp_director','camp_coordinator','department_supervisor']::public.app_role[]));
+
+create policy "staff read tasks" on public.tasks for select to authenticated using(public.can_read_camp());
+create policy "coord manage tasks" on public.tasks for all to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator','department_supervisor']::public.app_role[])) with check(public.has_role(array['super_admin','camp_director','camp_coordinator','department_supervisor']::public.app_role[]));
+
+create policy "staff read announcements" on public.announcements for select to authenticated using(public.can_read_camp());
+create policy "coord manage announcements" on public.announcements for all to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[])) with check(public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]));
+
+create policy "admin read audit" on public.audit_logs for select to authenticated using(public.has_role(array['super_admin','camp_director']::public.app_role[]));
+create policy "authenticated audit insert" on public.audit_logs for insert to authenticated with check(actor_id=auth.uid());
+
+-- Add six starter teams.
+insert into public.teams(name,code) values
+('Team 1','T01'),('Team 2','T02'),('Team 3','T03'),
+('Team 4','T04'),('Team 5','T05'),('Team 6','T06')
+on conflict(camp_id,code) do nothing;
+
+-- Starter procurement items transcribed from the camp list; verify quantities before purchase.
+insert into public.inventory_items(category,item_name,quantity_required,status) values
+('Accommodation','Beds',120,'pending'),
+('Student supplies','Drinking glasses',500,'pending'),
+('Stationery','Files',120,'pending'),
+('Stationery','Pens',120,'pending'),
+('Student supplies','Sticker plates',80,'pending'),
+('Sports','Shuttle-bat set',1,'pending'),
+('Sports','Carrom boards',2,'pending'),
+('Sports','Cricket balls',0,'quantity_to_confirm'),
+('Sports','Chess boards',0,'quantity_to_confirm'),
+('Sports','Volleyballs',0,'quantity_to_confirm'),
+('Academic materials','Charts',12,'pending'),
+('Academic materials','Pencils',12,'pending'),
+('Academic materials','Sharpeners',12,'pending'),
+('Academic materials','Erasers',12,'pending'),
+('Academic materials','Certificate paper',120,'pending'),
+('Academic materials','Notepads',100,'pending'),
+('ID cards','ID card photo prints',40,'pending'),
+('Cleaning','Waste bins',6,'pending'),
+('Cleaning','Brooms',6,'pending'),
+('Cleaning','Mops',6,'pending'),
+('Health & Safety','First-aid supplies',0,'quantity_to_confirm');
