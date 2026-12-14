@@ -1,0 +1,678 @@
+:root {
+  --festos-primary: #10b981;
+  --festos-primary-dark: #059669;
+  --festos-primary-light: #ecfdf5;
+  --festos-surface: #ffffff;
+  --festos-surface-muted: #f8fafc;
+  --festos-border: #e2e8f0;
+  --festos-text: #0f172a;
+  --festos-text-muted: #64748b;
+}
+
+/* Emerald Pill Inputs for Date, Time & Select Triggers */
+input[type="date"],
+input[type="time"],
+input.custom-datepicker-trigger,
+input.custom-timepicker-trigger,
+.festos-custom-select-trigger {
+  border-radius: 9999px !important;
+  cursor: pointer;
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator,
+input[type="time"]::-webkit-calendar-picker-indicator {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+select[data-festos-enhanced="true"] {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.festos-custom-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid #d9e2dd;
+  background: var(--festos-surface);
+  color: var(--festos-text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: left;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+  user-select: none;
+  outline: none;
+}
+
+.festos-custom-select-trigger.input {
+  display: flex;
+  width: 100%;
+  padding: 9px 14px;
+  font-size: 14px;
+}
+
+.festos-custom-select-trigger:hover:not([aria-disabled="true"]) {
+  border-color: var(--festos-primary);
+}
+
+.festos-custom-select-trigger:focus-visible,
+.festos-custom-select-trigger[aria-expanded="true"] {
+  border-color: var(--festos-primary);
+  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.14);
+}
+
+.festos-custom-select-trigger[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.festos-custom-select-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.festos-custom-select-label.is-placeholder {
+  color: #94a3b8;
+}
+
+.festos-custom-select-chevron {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  color: var(--festos-primary-dark);
+  transition: transform 0.18s ease;
+}
+
+.festos-custom-select-trigger[aria-expanded="true"] .festos-custom-select-chevron {
+  transform: rotate(180deg);
+}
+
+/* Floating Select Portal */
+#festosFloatingSelectMenu {
+  position: fixed;
+  z-index: 10000000;
+  max-height: 280px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--festos-surface);
+  border: 1px solid var(--festos-border);
+  border-radius: 20px;
+  padding: 6px;
+  box-shadow: 0 20px 45px -10px rgba(15, 23, 42, 0.2), 0 8px 18px -6px rgba(16, 185, 129, 0.12);
+  animation: festosFadeScale 0.14s ease-out;
+}
+
+.festos-select-optgroup {
+  padding: 7px 12px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--festos-text-muted);
+}
+
+.festos-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  border-radius: 12px;
+  padding: 9px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--festos-text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.festos-select-option:hover:not(:disabled),
+.festos-select-option.focused:not(:disabled) {
+  background: var(--festos-primary-light);
+  color: var(--festos-primary-dark);
+}
+
+.festos-select-option.selected {
+  background: var(--festos-primary-light);
+  color: var(--festos-primary-dark);
+  font-weight: 700;
+}
+
+.festos-select-option:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.festos-select-check {
+  width: 15px;
+  height: 15px;
+  color: var(--festos-primary);
+  flex-shrink: 0;
+}
+
+/* Modal Backdrop & Cards */
+.festos-picker-backdrop {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 999999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: festosFadeIn 0.16s ease-out;
+}
+
+.festos-datepicker-card,
+.festos-timepicker-card {
+  position: relative;
+  width: 350px;
+  max-width: calc(100vw - 24px);
+  background: var(--festos-surface);
+  color: var(--festos-text);
+  border: 1px solid rgba(16, 185, 129, 0.18);
+  border-radius: 28px;
+  padding: 20px;
+  box-shadow: 0 28px 60px -15px rgba(15, 23, 42, 0.35);
+  animation: festosFadeScale 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  user-select: none;
+}
+
+@media (max-width: 480px) {
+  .festos-datepicker-card,
+  .festos-timepicker-card {
+    width: 320px;
+    padding: 16px;
+  }
+}
+
+/* Date Picker Header & 3D Calendar Badge */
+.festos-dp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.festos-dp-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--festos-primary-dark);
+}
+
+.festos-dp-nav {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.festos-dp-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--festos-border);
+  background: var(--festos-surface-muted);
+  color: var(--festos-text);
+  border-radius: 9999px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.festos-dp-pill-btn:hover,
+.festos-dp-pill-btn.active {
+  border-color: var(--festos-primary);
+  background: var(--festos-primary-light);
+  color: var(--festos-primary-dark);
+}
+
+.festos-dp-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 20;
+  width: 230px;
+  max-height: 210px;
+  overflow-y: auto;
+  background: var(--festos-surface);
+  border: 1px solid var(--festos-border);
+  border-radius: 18px;
+  padding: 8px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  box-shadow: 0 18px 36px -10px rgba(15, 23, 42, 0.25);
+}
+
+.festos-dp-popover-item {
+  border: 0;
+  background: transparent;
+  border-radius: 9999px;
+  padding: 6px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--festos-text);
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.festos-dp-popover-item:hover {
+  background: var(--festos-primary-light);
+  color: var(--festos-primary-dark);
+}
+
+.festos-dp-popover-item.selected {
+  background: var(--festos-primary);
+  color: #ffffff;
+}
+
+.festos-dp-badge {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  flex-shrink: 0;
+  border-radius: 16px;
+  background: linear-gradient(145deg, #10b981 0%, #059669 100%);
+  box-shadow: 0 10px 22px -6px rgba(16, 185, 129, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+}
+
+.festos-dp-badge::before,
+.festos-dp-badge::after {
+  content: "";
+  position: absolute;
+  top: -5px;
+  width: 6px;
+  height: 11px;
+  border-radius: 9999px;
+  background: #e2e8f0;
+  border: 1.5px solid #047857;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+.festos-dp-badge::before {
+  left: 14px;
+}
+
+.festos-dp-badge::after {
+  right: 14px;
+}
+
+.festos-dp-badge-month {
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  opacity: 0.9;
+  margin-top: 3px;
+}
+
+.festos-dp-badge-day {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.05;
+}
+
+/* 7-Column Calendar Grid */
+.festos-dp-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  margin-bottom: 6px;
+  text-align: center;
+}
+
+.festos-dp-weekday {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--festos-text-muted);
+  padding: 4px 0;
+}
+
+.festos-dp-weekday.is-sun {
+  color: var(--festos-primary-dark);
+}
+
+.festos-dp-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+}
+
+.festos-dp-day {
+  aspect-ratio: 1;
+  border: 0;
+  background: transparent;
+  border-radius: 9999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--festos-text);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.12s ease;
+}
+
+.festos-dp-day:hover:not(.selected) {
+  background: var(--festos-primary-light);
+  color: var(--festos-primary-dark);
+}
+
+.festos-dp-day.other-month {
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.festos-dp-day.today:not(.selected) {
+  border: 1.5px solid var(--festos-primary);
+  color: var(--festos-primary-dark);
+}
+
+.festos-dp-day.selected {
+  background: linear-gradient(145deg, #10b981, #059669);
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 6px 14px -4px rgba(16, 185, 129, 0.55);
+}
+
+/* Time Picker Digital Header & Radial Dial */
+.festos-tp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.festos-tp-digital {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.festos-tp-digit-btn {
+  border: 1.5px solid transparent;
+  background: var(--festos-surface-muted);
+  color: var(--festos-text);
+  border-radius: 16px;
+  padding: 6px 12px;
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.1;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.festos-tp-digit-btn.active {
+  background: var(--festos-primary-light);
+  border-color: var(--festos-primary);
+  color: var(--festos-primary-dark);
+}
+
+.festos-tp-colon {
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--festos-text-muted);
+  padding: 0 2px;
+}
+
+.festos-tp-ampm-box {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--festos-border);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--festos-surface-muted);
+}
+
+.festos-tp-ampm-btn {
+  border: 0;
+  background: transparent;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--festos-text-muted);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.festos-tp-ampm-btn.active {
+  background: var(--festos-primary);
+  color: #ffffff;
+}
+
+.festos-tp-badge {
+  width: 46px;
+  height: 46px;
+  border-radius: 15px;
+  background: linear-gradient(145deg, #10b981, #059669);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 18px -5px rgba(16, 185, 129, 0.5);
+  flex-shrink: 0;
+}
+
+.festos-tp-clock-wrap {
+  position: relative;
+  width: 210px;
+  height: 210px;
+  margin: 4px auto 18px;
+  border-radius: 9999px;
+  background: var(--festos-surface-muted);
+  border: 1px solid var(--festos-border);
+  touch-action: none;
+  cursor: pointer;
+}
+
+.festos-tp-clock-center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  background: var(--festos-primary-dark);
+  z-index: 3;
+}
+
+.festos-tp-clock-hand {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 76px;
+  background: var(--festos-primary);
+  transform-origin: bottom center;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.festos-tp-hand-knob {
+  position: absolute;
+  top: -15px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+  background: var(--festos-primary);
+  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.45);
+}
+
+.festos-tp-clock-num {
+  position: absolute;
+  width: 30px;
+  height: 30px;
+  margin-left: -15px;
+  margin-top: -15px;
+  border: 0;
+  background: transparent;
+  border-radius: 9999px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--festos-text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.festos-tp-clock-num.active {
+  color: #ffffff;
+}
+
+/* Modal Footer Actions */
+.festos-picker-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--festos-border);
+}
+
+.festos-picker-btn {
+  border: 0;
+  border-radius: 9999px;
+  padding: 8px 16px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.festos-picker-btn-ghost {
+  background: transparent;
+  color: var(--festos-text-muted);
+}
+
+.festos-picker-btn-ghost:hover {
+  background: var(--festos-surface-muted);
+  color: var(--festos-text);
+}
+
+.festos-picker-btn-primary {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+  box-shadow: 0 6px 14px -4px rgba(16, 185, 129, 0.5);
+}
+
+.festos-picker-btn-primary:hover {
+  filter: brightness(1.05);
+}
+
+/* Dark Mode (body.dark-hall-mode / html.dark-hall-mode) */
+body.dark-hall-mode,
+html.dark-hall-mode body {
+  --festos-surface: #18181b;
+  --festos-surface-muted: #121215;
+  --festos-border: #27272a;
+  --festos-text: #f8fafc;
+  --festos-text-muted: #94a3b8;
+  --festos-primary-light: rgba(16, 185, 129, 0.16);
+}
+
+body.dark-hall-mode .festos-custom-select-trigger,
+html.dark-hall-mode .festos-custom-select-trigger {
+  background: #18181b;
+  border-color: #27272a;
+  color: #f8fafc;
+}
+
+body.dark-hall-mode #festosFloatingSelectMenu,
+html.dark-hall-mode #festosFloatingSelectMenu {
+  background: #18181b;
+  border-color: #27272a;
+}
+
+body.dark-hall-mode .festos-select-option.selected,
+html.dark-hall-mode .festos-select-option.selected {
+  background: rgba(59, 130, 246, 0.2);
+  color: #60a5fa;
+}
+
+body.dark-hall-mode .festos-datepicker-card,
+body.dark-hall-mode .festos-timepicker-card,
+html.dark-hall-mode .festos-datepicker-card,
+html.dark-hall-mode .festos-timepicker-card {
+  background: #18181b;
+  border-color: #27272a;
+  color: #f8fafc;
+}
+
+body.dark-hall-mode .festos-dp-popover,
+html.dark-hall-mode .festos-dp-popover {
+  background: #121215;
+  border-color: #27272a;
+}
+
+body.dark-hall-mode .festos-dp-day.selected,
+body.dark-hall-mode .festos-tp-ampm-btn.active,
+html.dark-hall-mode .festos-dp-day.selected,
+html.dark-hall-mode .festos-tp-ampm-btn.active {
+  background: #10b981;
+}
+
+@keyframes festosFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes festosFadeScale {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}

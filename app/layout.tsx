@@ -1,6 +1,8 @@
 import "./globals.css";
+import "./custom-pickers.css";
 import { Providers } from "@/components/Providers";
 import AppFrame from "@/components/AppFrame";
+import CustomPickersInit from "@/components/CustomPickersInit";
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 
@@ -23,6 +25,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={anekMalayalam.variable}>
       <body className={anekMalayalam.className}>
         <Providers>
+          <CustomPickersInit />
           <AppFrame>{children}</AppFrame>
         </Providers>
       </body>
