@@ -1341,24 +1341,33 @@ export default function UsersPage() {
               </div>
             </div>
 
-            <div className="flex justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => setModalMode(null)}
-              >
-                Cancel
-              </button>
-              <button
-                disabled={saving || (modalMode === "create" && !serverApiReady)}
-                className="btn"
-              >
-                {saving
-                  ? "Saving..."
-                  : modalMode === "create"
-                  ? "Create user"
-                  : "Save user"}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              {modalMode === "create" && !serverApiReady ? (
+                <span className="text-xs font-semibold text-amber-700">
+                  Disabled: add SUPABASE_SERVICE_ROLE_KEY in Vercel & Redeploy
+                </span>
+              ) : (
+                <span />
+              )}
+              <div className="flex gap-2.5">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setModalMode(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  disabled={saving || (modalMode === "create" && !serverApiReady)}
+                  className="btn"
+                >
+                  {saving
+                    ? "Saving..."
+                    : modalMode === "create"
+                    ? "Create user"
+                    : "Save user"}
+                </button>
+              </div>
             </div>
           </form>
         </div>
