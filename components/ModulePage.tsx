@@ -1,11 +1,41 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { Plus, RefreshCw, Search, X, CheckCircle2, AlertCircle } from "lucide-react";
+import { useAuth } from "@/components/Providers";
+import type { ModuleKey } from "@/lib/permissions";
+import { exportRowsToCsv, exportRowsToPdf } from "@/lib/export";
+import {
+  Plus,
+  RefreshCw,
+  Search,
+  X,
+  CheckCircle2,
+  AlertCircle,
+  Eye,
+  Pencil,
+  Trash2,
+  Download,
+  FileText,
+  SlidersHorizontal,
+  Check,
+} from "lucide-react";
 
-type Column = { key: string; label: string };
-type Field = { key: string; label: string; type?: string; required?: boolean };
+export type ModuleColumn = {
+  key: string;
+  label: string;
+  defaultVisible?: boolean;
+  format?: (val: any, row: any) => string;
+};
+
+export type ModuleField = {
+  key: string;
+  label: string;
+  type?: "text" | "number" | "date" | "time" | "select" | "textarea";
+  required?: boolean;
+  placeholder?: string;
+  options?: { value: string; label: string }[];
+};
 
 const statusColors: Record<string, string> = {
   approved: "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -13,6 +43,7 @@ const statusColors: Record<string, string> = {
   procured: "bg-emerald-50 text-emerald-700 border-emerald-200",
   ready: "bg-emerald-50 text-emerald-700 border-emerald-200",
   assigned: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  present: "bg-emerald-50 text-emerald-700 border-emerald-200",
   pending: "bg-amber-50 text-amber-800 border-amber-200",
   quantity_to_confirm: "bg-orange-50 text-orange-800 border-orange-200",
   waitlisted: "bg-slate-100 text-slate-700 border-slate-200",
@@ -23,20 +54,49 @@ export default function ModulePage({
   title,
   description,
   table,
+  moduleKey,
   columns,
   fields = [],
+  selectQuery = "*",
+  statusFilterKey,
+  statusFilterOptions = [],
+  headerExtras,
+  refreshKey = 0,
 }: {
   title: string;
   description: string;
   table: string;
-  columns: Column[];
-  fields?: Field[];
+  moduleKey?: ModuleKey;
+  columns: ModuleColumn[];
+  fields?: ModuleField[];
+  selectQuery?: string;
+  statusFilterKey?: string;
+  statusFilterOptions?: string[];
+  headerExtras?: React.ReactNode;
+  refreshKey?: number;
 }) {
+  const { can } = useAuth();
+  const canCreate = moduleKey ? can(moduleKey, "create") : true;
+  const canEdit = moduleKey ? can(moduleKey, "edit") : true;
+  const canDelete = moduleKey ? can(moduleKey, "delete") : true;
+  const canExport = moduleKey ? can(moduleKey, "export") : true;
+
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
-  const [show, setShow] = useState(false);
+  const [statusFilter, setStatusFilter] = useState("all");
+
+  const [visibleKeys, setVisibleKeys] = useState<string[]>(() =>
+    columns.filter((c) => c.defaultVisible !== false).map((c) => c.key)
+  );
+  const [showColMenu, setShowColMenu] = useState(false);
+
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [modalMode, setModalMode] = useState<"create" | "edit" | null>(null);
+  const [editingRow, setEditingRow] = useState<any | null>(null);
+  const [viewingRow, setViewingRow] = useState<any | null>(null);
+  const [deleteTargets, setDeleteTargets] = useState<string[] | null>(null);
   const [form, setForm] = useState<Record<string, any>>({});
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(
     null
@@ -46,23 +106,82 @@ export default function ModulePage({
     setLoading(true);
     const { data, error } = await supabase
       .from(table)
-      .select("*")
+      .select(selectQuery)
       .order("created_at", { ascending: false })
-      .limit(300);
+      .limit(500);
 
     if (error) {
       setFeedback({ type: "err", text: error.message });
     } else {
       setRows(data || []);
+      setSelectedIds(new Set());
     }
     setLoading(false);
   };
 
   useEffect(() => {
     load();
-  }, [table]);
+  }, [table, refreshKey]);
 
-  const save = async (e: React.FormEvent) => {
+  const visibleColumns = useMemo(
+    () => columns.filter((c) => visibleKeys.includes(c.key)),
+    [columns, visibleKeys]
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (statusFilterKey && statusFilter !== "all") {
+        if (String(r[statusFilterKey] ?? "").toLowerCase() !== statusFilter.toLowerCase()) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return columns.some((c) => {
+        const display = c.format ? c.format(r[c.key], r) : String(r[c.key] ?? "");
+        return display.toLowerCase().includes(q);
+      });
+    });
+  }, [rows, search, statusFilter, statusFilterKey, columns]);
+
+  const allVisibleSelected =
+    filtered.length > 0 && filtered.every((r) => selectedIds.has(r.id));
+
+  const toggleSelectAll = () => {
+    const next = new Set(selectedIds);
+    if (allVisibleSelected) {
+      filtered.forEach((r) => next.delete(r.id));
+    } else {
+      filtered.forEach((r) => r.id && next.add(r.id));
+    }
+    setSelectedIds(next);
+  };
+
+  const toggleSelectRow = (id: string) => {
+    const next = new Set(selectedIds);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelectedIds(next);
+  };
+
+  const openCreate = () => {
+    setEditingRow(null);
+    setForm({});
+    setModalMode("create");
+  };
+
+  const openEdit = (row: any) => {
+    setEditingRow(row);
+    const initial: Record<string, any> = {};
+    fields.forEach((f) => {
+      initial[f.key] = row[f.key] ?? "";
+    });
+    setForm(initial);
+    setViewingRow(null);
+    setModalMode("edit");
+  };
+
+  const saveForm = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setFeedback(null);
@@ -70,59 +189,142 @@ export default function ModulePage({
     const payload: Record<string, any> = {};
     for (const f of fields) {
       const raw = form[f.key];
-      if (raw === undefined || raw === "") continue;
-      payload[f.key] = f.type === "number" ? Number(raw) : raw;
+      if (modalMode === "create") {
+        if (raw === undefined || raw === "") continue;
+        payload[f.key] = f.type === "number" ? Number(raw) : raw;
+      } else {
+        if (raw === undefined || raw === "") {
+          payload[f.key] = f.type === "number" ? 0 : null;
+        } else {
+          payload[f.key] = f.type === "number" ? Number(raw) : raw;
+        }
+      }
     }
 
-    const { error } = await supabase.from(table).insert(payload);
-    if (error) {
-      setFeedback({ type: "err", text: error.message });
+    const res =
+      modalMode === "edit" && editingRow
+        ? await supabase.from(table).update(payload).eq("id", editingRow.id)
+        : await supabase.from(table).insert(payload);
+
+    if (res.error) {
+      setFeedback({ type: "err", text: res.error.message });
     } else {
-      setFeedback({ type: "ok", text: "Record saved successfully." });
+      setFeedback({
+        type: "ok",
+        text:
+          modalMode === "edit"
+            ? "Record updated successfully."
+            : "Record created successfully.",
+      });
+      setModalMode(null);
+      setEditingRow(null);
       setForm({});
-      setShow(false);
       await load();
     }
     setSaving(false);
   };
 
-  const filtered = rows.filter((r) =>
-    columns.some((c) =>
-      String(r[c.key] ?? "")
-        .toLowerCase()
-        .includes(search.toLowerCase())
-    )
-  );
+  const confirmDelete = async () => {
+    if (!deleteTargets?.length) return;
+    setSaving(true);
+    const { error } = await supabase.from(table).delete().in("id", deleteTargets);
+    if (error) {
+      setFeedback({ type: "err", text: error.message });
+    } else {
+      setFeedback({
+        type: "ok",
+        text: `Deleted ${deleteTargets.length} ${
+          deleteTargets.length === 1 ? "record" : "records"
+        }.`,
+      });
+      setViewingRow(null);
+      await load();
+    }
+    setDeleteTargets(null);
+    setSaving(false);
+  };
 
-  const renderCell = (col: Column, row: any) => {
+  const bulkUpdateStatus = async (newStatus: string) => {
+    if (!statusFilterKey || !selectedIds.size || !newStatus) return;
+    setSaving(true);
+    const ids = Array.from(selectedIds);
+    const { error } = await supabase
+      .from(table)
+      .update({ [statusFilterKey]: newStatus })
+      .in("id", ids);
+    if (error) {
+      setFeedback({ type: "err", text: error.message });
+    } else {
+      setFeedback({
+        type: "ok",
+        text: `Updated ${ids.length} records to "${newStatus.replaceAll("_", " ")}".`,
+      });
+      await load();
+    }
+    setSaving(false);
+  };
+
+  const getExportRows = () =>
+    selectedIds.size > 0 ? filtered.filter((r) => selectedIds.has(r.id)) : filtered;
+
+  const handleExportCsv = () => {
+    const targetRows = getExportRows();
+    exportRowsToCsv(
+      targetRows,
+      visibleColumns,
+      `induccion-${table}-${new Date().toISOString().slice(0, 10)}.csv`
+    );
+  };
+
+  const handleExportPdf = () => {
+    const targetRows = getExportRows();
+    exportRowsToPdf(targetRows, visibleColumns, {
+      title,
+      subtitle: description,
+      filename: `induccion-${table}-${new Date().toISOString().slice(0, 10)}.pdf`,
+    });
+  };
+
+  const toggleColumn = (key: string) => {
+    setVisibleKeys((prev) => {
+      if (prev.includes(key)) {
+        if (prev.length === 1) return prev;
+        return prev.filter((k) => k !== key);
+      }
+      return [...prev, key];
+    });
+  };
+
+  const renderCell = (col: ModuleColumn, row: any) => {
     const val = row[col.key];
-    if (val === null || val === undefined || val === "") {
+    const formatted = col.format ? col.format(val, row) : val;
+    if (formatted === null || formatted === undefined || formatted === "") {
       return <span className="text-slate-300">—</span>;
     }
     if (col.key === "status") {
-      const normalized = String(val).toLowerCase();
+      const normalized = String(formatted).toLowerCase();
       const cls =
         statusColors[normalized] || "bg-slate-100 text-slate-700 border-slate-200";
       return (
         <span
           className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold capitalize ${cls}`}
         >
-          {String(val).replaceAll("_", " ")}
+          {String(formatted).replaceAll("_", " ")}
         </span>
       );
     }
     if (col.key === "registration_no" || col.key === "code") {
       return (
         <span className="rounded-md bg-slate-100 px-2 py-1 font-mono text-xs font-semibold text-slate-700">
-          {String(val)}
+          {String(formatted)}
         </span>
       );
     }
-    return <span className="text-slate-700">{String(val)}</span>;
+    return <span className="text-slate-700">{String(formatted)}</span>;
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
@@ -135,21 +337,42 @@ export default function ModulePage({
           <p className="mt-1.5 text-sm text-slate-500">{description}</p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {canExport && (
+            <>
+              <button
+                onClick={handleExportCsv}
+                disabled={!getExportRows().length}
+                className="btn-secondary"
+              >
+                <Download size={15} />
+                CSV
+              </button>
+              <button
+                onClick={handleExportPdf}
+                disabled={!getExportRows().length}
+                className="btn-secondary"
+              >
+                <FileText size={15} />
+                PDF
+              </button>
+            </>
+          )}
           <button onClick={load} disabled={loading} className="btn-secondary">
             <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
             Refresh
           </button>
-          {fields.length > 0 && (
-            <button onClick={() => setShow((v) => !v)} className="btn">
-              {show ? <X size={16} /> : <Plus size={16} />}
-              {show ? "Close form" : "Add record"}
+          {canCreate && headerExtras}
+          {fields.length > 0 && canCreate && (
+            <button onClick={openCreate} className="btn">
+              <Plus size={16} />
+              Add record
             </button>
           )}
         </div>
       </div>
 
-      {/* Feedback Toast */}
+      {/* Feedback Banner */}
       {feedback && (
         <div
           className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm font-medium ${
@@ -175,55 +398,68 @@ export default function ModulePage({
         </div>
       )}
 
-      {/* Slide-down Form */}
-      {show && (
-        <form onSubmit={save} className="card p-6 shadow-elevated">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-5">
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                New {title.toLowerCase()} record
-              </h2>
-              <p className="text-xs text-slate-500">
-                Fields marked with * are required
-              </p>
-            </div>
-          </div>
-
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {fields.map((f) => (
-              <label key={f.key} className="block text-xs font-semibold text-slate-700">
-                {f.label}
-                {f.required && <span className="ml-1 text-red-500">*</span>}
-                <input
-                  className="input mt-1.5"
-                  type={f.type || "text"}
-                  required={f.required}
-                  value={form[f.key] ?? ""}
-                  onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
-                />
-              </label>
-            ))}
-          </div>
-
-          <div className="mt-6 flex items-center gap-2.5 border-t border-slate-100 pt-4">
-            <button disabled={saving} className="btn">
-              {saving ? "Saving..." : "Save record"}
-            </button>
+      {/* Bulk Selection Bar */}
+      {selectedIds.size > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-forest/20 bg-mint-soft px-4 py-3 shadow-sm">
+          <div className="flex items-center gap-3">
+            <span className="rounded-lg bg-forest px-2.5 py-1 text-xs font-bold text-white">
+              {selectedIds.size} selected
+            </span>
             <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => setShow(false)}
+              onClick={() => setSelectedIds(new Set())}
+              className="text-xs font-semibold text-forest underline-offset-2 hover:underline"
             >
-              Cancel
+              Clear selection
             </button>
           </div>
-        </form>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {statusFilterKey && statusFilterOptions.length > 0 && canEdit && (
+              <select
+                defaultValue=""
+                disabled={saving}
+                onChange={(e) => {
+                  if (e.target.value) bulkUpdateStatus(e.target.value);
+                  e.target.value = "";
+                }}
+                className="rounded-xl border border-[#c7d7cf] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+              >
+                <option value="" disabled>
+                  Set status…
+                </option>
+                {statusFilterOptions.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt.replaceAll("_", " ")}
+                  </option>
+                ))}
+              </select>
+            )}
+            {canExport && (
+              <>
+                <button onClick={handleExportCsv} className="btn-secondary py-1.5 text-xs">
+                  <Download size={13} /> Export CSV
+                </button>
+                <button onClick={handleExportPdf} className="btn-secondary py-1.5 text-xs">
+                  <FileText size={13} /> Export PDF
+                </button>
+              </>
+            )}
+            {canDelete && (
+              <button
+                onClick={() => setDeleteTargets(Array.from(selectedIds))}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+              >
+                <Trash2 size={13} /> Delete selected
+              </button>
+            )}
+          </div>
+        </div>
       )}
 
-      {/* Search & Table Card */}
+      {/* Search, Filter & Column Customizer Card */}
       <div className="card overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8eeea] px-5 py-3.5">
-          <div className="flex flex-1 items-center gap-2.5 min-w-[220px]">
+          <div className="flex flex-1 items-center gap-2.5 min-w-[200px]">
             <Search size={16} className="text-slate-400 shrink-0" />
             <input
               className="w-full bg-transparent text-sm text-slate-800 placeholder:text-slate-400 outline-none"
@@ -240,43 +476,169 @@ export default function ModulePage({
               </button>
             )}
           </div>
-          <span className="rounded-full bg-mint-soft px-3 py-1 text-xs font-semibold text-forest">
-            {filtered.length} {filtered.length === 1 ? "record" : "records"}
-          </span>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {statusFilterKey && statusFilterOptions.length > 0 && (
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+              >
+                <option value="all">All statuses</option>
+                {statusFilterOptions.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt.replaceAll("_", " ")}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowColMenu((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-mint-soft"
+              >
+                <SlidersHorizontal size={13} />
+                Columns ({visibleColumns.length}/{columns.length})
+              </button>
+              {showColMenu && (
+                <>
+                  <div
+                    className="fixed inset-0 z-20"
+                    onClick={() => setShowColMenu(false)}
+                  />
+                  <div className="absolute right-0 z-30 mt-2 w-56 rounded-2xl border border-[#dce4df] bg-white p-2 shadow-elevated">
+                    <div className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Visible & Exported Columns
+                    </div>
+                    <div className="max-h-64 overflow-y-auto space-y-0.5">
+                      {columns.map((c) => {
+                        const checked = visibleKeys.includes(c.key);
+                        return (
+                          <button
+                            key={c.key}
+                            type="button"
+                            onClick={() => toggleColumn(c.key)}
+                            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-mint-soft"
+                          >
+                            <span>{c.label}</span>
+                            {checked && <Check size={13} className="text-forest" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <span className="rounded-full bg-mint-soft px-3 py-1 text-xs font-semibold text-forest">
+              {filtered.length} {filtered.length === 1 ? "record" : "records"}
+            </span>
+          </div>
         </div>
 
+        {/* Data Table */}
         <div className="overflow-x-auto">
           <table className="table w-full">
             <thead>
               <tr>
-                {columns.map((c) => (
+                <th className="w-10">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all visible rows"
+                    checked={allVisibleSelected}
+                    onChange={toggleSelectAll}
+                    className="h-4 w-4 rounded border-slate-300 accent-forest cursor-pointer"
+                  />
+                </th>
+                {visibleColumns.map((c) => (
                   <th key={c.key}>{c.label}</th>
                 ))}
+                <th className="text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                Array.from({ length: 4 }).map((_, idx) => (
+                Array.from({ length: 5 }).map((_, idx) => (
                   <tr key={idx}>
-                    {columns.map((c) => (
+                    <td>
+                      <div className="h-4 w-4 animate-pulse rounded bg-slate-100" />
+                    </td>
+                    {visibleColumns.map((c) => (
                       <td key={c.key}>
                         <div className="h-4 w-24 animate-pulse rounded bg-slate-100" />
                       </td>
                     ))}
+                    <td />
                   </tr>
                 ))
               ) : filtered.length ? (
-                filtered.map((r, i) => (
-                  <tr key={r.id || i}>
-                    {columns.map((c) => (
-                      <td key={c.key}>{renderCell(c, r)}</td>
-                    ))}
-                  </tr>
-                ))
+                filtered.map((r, i) => {
+                  const selected = r.id && selectedIds.has(r.id);
+                  return (
+                    <tr
+                      key={r.id || i}
+                      className={selected ? "bg-mint-soft/60" : undefined}
+                    >
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label="Select row"
+                          checked={Boolean(selected)}
+                          onChange={() => r.id && toggleSelectRow(r.id)}
+                          className="h-4 w-4 rounded border-slate-300 accent-forest cursor-pointer"
+                        />
+                      </td>
+                      {visibleColumns.map((c) => (
+                        <td
+                          key={c.key}
+                          onClick={() => setViewingRow(r)}
+                          className="cursor-pointer"
+                        >
+                          {renderCell(c, r)}
+                        </td>
+                      ))}
+                      <td>
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            title="View full record"
+                            onClick={() => setViewingRow(r)}
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-mint-soft hover:text-forest"
+                          >
+                            <Eye size={15} />
+                          </button>
+                          {fields.length > 0 && canEdit && (
+                            <button
+                              type="button"
+                              title="Edit record"
+                              onClick={() => openEdit(r)}
+                              className="rounded-lg p-1.5 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
+                            >
+                              <Pencil size={15} />
+                            </button>
+                          )}
+                          {canDelete && r.id && (
+                            <button
+                              type="button"
+                              title="Delete record"
+                              onClick={() => setDeleteTargets([r.id])}
+                              className="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               ) : (
                 <tr>
                   <td
-                    colSpan={columns.length}
+                    colSpan={visibleColumns.length + 2}
                     className="py-12 text-center text-sm text-slate-400"
                   >
                     No matching records found.
@@ -287,6 +649,234 @@ export default function ModulePage({
           </table>
         </div>
       </div>
+
+      {/* Add / Edit Modal */}
+      {modalMode && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={saveForm}
+            className="card w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {modalMode === "edit"
+                    ? `Edit ${title.toLowerCase()} record`
+                    : `New ${title.toLowerCase()} record`}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Fields marked with * are required
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalMode(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6">
+              <div className="grid gap-4 sm:grid-cols-2">
+                {fields.map((f) => (
+                  <label
+                    key={f.key}
+                    className={`block text-xs font-semibold text-slate-700 ${
+                      f.type === "textarea" ? "sm:col-span-2" : ""
+                    }`}
+                  >
+                    {f.label}
+                    {f.required && <span className="ml-1 text-red-500">*</span>}
+                    {f.type === "select" ? (
+                      <select
+                        className="input mt-1.5"
+                        required={f.required}
+                        value={form[f.key] ?? ""}
+                        onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
+                      >
+                        <option value="">Select…</option>
+                        {(f.options || []).map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : f.type === "textarea" ? (
+                      <textarea
+                        rows={3}
+                        className="input mt-1.5"
+                        required={f.required}
+                        placeholder={f.placeholder}
+                        value={form[f.key] ?? ""}
+                        onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
+                      />
+                    ) : (
+                      <input
+                        className="input mt-1.5"
+                        type={f.type || "text"}
+                        required={f.required}
+                        placeholder={f.placeholder}
+                        value={form[f.key] ?? ""}
+                        onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
+                      />
+                    )}
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setModalMode(null)}
+              >
+                Cancel
+              </button>
+              <button disabled={saving} className="btn">
+                {saving
+                  ? "Saving..."
+                  : modalMode === "edit"
+                  ? "Save changes"
+                  : "Create record"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* View Detail Slide-Over Drawer */}
+      {viewingRow && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-sm">
+          <div className="flex h-full w-full max-w-lg flex-col bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-gold">
+                  Record Inspector
+                </div>
+                <h2 className="mt-0.5 text-lg font-bold text-slate-900">
+                  {viewingRow.full_name ||
+                    viewingRow.title ||
+                    viewingRow.item_name ||
+                    viewingRow.staff_name ||
+                    viewingRow.name ||
+                    "Record details"}
+                </h2>
+              </div>
+              <button
+                onClick={() => setViewingRow(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-3">
+              {columns.map((c) => {
+                const raw = viewingRow[c.key];
+                const display = c.format ? c.format(raw, viewingRow) : raw;
+                return (
+                  <div
+                    key={c.key}
+                    className="flex items-start justify-between gap-4 rounded-xl border border-[#edf2ef] bg-[#f9fbfa] px-4 py-3"
+                  >
+                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                      {c.label}
+                    </span>
+                    <span className="text-right text-sm font-medium text-slate-900">
+                      {display !== null && display !== undefined && display !== ""
+                        ? String(display)
+                        : "—"}
+                    </span>
+                  </div>
+                );
+              })}
+              {viewingRow.id && (
+                <div className="rounded-xl border border-[#edf2ef] bg-slate-50 px-4 py-3">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Record UUID
+                  </div>
+                  <div className="mt-1 font-mono text-xs text-slate-600 break-all">
+                    {viewingRow.id}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              <div className="flex gap-2">
+                {canExport && (
+                  <button
+                    onClick={() =>
+                      exportRowsToPdf([viewingRow], columns, {
+                        title: `${title} Record`,
+                        filename: `induccion-${table}-record.pdf`,
+                      })
+                    }
+                    className="btn-secondary text-xs"
+                  >
+                    <FileText size={14} /> Export PDF
+                  </button>
+                )}
+              </div>
+              <div className="flex gap-2">
+                {fields.length > 0 && canEdit && (
+                  <button
+                    onClick={() => openEdit(viewingRow)}
+                    className="btn text-xs"
+                  >
+                    <Pencil size={14} /> Edit
+                  </button>
+                )}
+                {canDelete && viewingRow.id && (
+                  <button
+                    onClick={() => setDeleteTargets([viewingRow.id])}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-700"
+                  >
+                    <Trash2 size={14} /> Delete
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleteTargets && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="card w-full max-w-md p-6 shadow-2xl">
+            <h3 className="text-lg font-bold text-slate-900">Confirm deletion</h3>
+            <p className="mt-2 text-sm text-slate-600">
+              Are you sure you want to permanently delete{" "}
+              <span className="font-semibold text-slate-900">
+                {deleteTargets.length}{" "}
+                {deleteTargets.length === 1 ? "record" : "records"}
+              </span>
+              ? This action cannot be undone.
+            </p>
+            <div className="mt-6 flex justify-end gap-2.5">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setDeleteTargets(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={confirmDelete}
+                className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                <Trash2 size={15} />
+                {saving ? "Deleting..." : "Delete permanently"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

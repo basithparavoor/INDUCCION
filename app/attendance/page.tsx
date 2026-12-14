@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { useAuth } from "@/components/Providers";
+import { exportRowsToCsv, exportRowsToPdf } from "@/lib/export";
 import {
   ClipboardCheck,
   QrCode,
@@ -9,6 +11,9 @@ import {
   CheckCircle2,
   AlertCircle,
   Calendar,
+  Download,
+  FileText,
+  Trash2,
 } from "lucide-react";
 
 const presets = [
@@ -19,15 +24,20 @@ const presets = [
 ];
 
 export default function Attendance() {
+  const { can } = useAuth();
+  const canEdit = can("attendance", "edit");
+  const canDelete = can("attendance", "delete");
+  const canExport = can("attendance", "export");
+
   const [students, setStudents] = useState<any[]>([]);
   const [session, setSession] = useState("General attendance");
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [status, setStatus] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(
     null
   );
   const [qr, setQr] = useState("");
   const [search, setSearch] = useState("");
-  const today = new Date().toISOString().slice(0, 10);
 
   useEffect(() => {
     supabase
@@ -37,13 +47,13 @@ export default function Attendance() {
       .then(({ data }) => setStudents(data || []));
   }, []);
 
-  useEffect(() => {
+  const loadSessionStatus = () => {
     const label = session.trim() || "General attendance";
     supabase
       .from("attendance_records")
       .select("student_id,status")
       .eq("session_label", label)
-      .eq("attendance_date", today)
+      .eq("attendance_date", date)
       .then(({ data }) => {
         const map: Record<string, string> = {};
         (data || []).forEach((row) => {
@@ -51,7 +61,11 @@ export default function Attendance() {
         });
         setStatus(map);
       });
-  }, [session, today]);
+  };
+
+  useEffect(() => {
+    loadSessionStatus();
+  }, [session, date]);
 
   const mark = async (id: string, value: string, studentName?: string) => {
     setStatus((s) => ({ ...s, [id]: value }));
@@ -60,7 +74,7 @@ export default function Attendance() {
       {
         student_id: id,
         session_label: session.trim() || "General attendance",
-        attendance_date: today,
+        attendance_date: date,
         status: value,
         marked_by: user.user?.id,
       },
@@ -75,6 +89,25 @@ export default function Attendance() {
           ? `Marked ${studentName} as ${value}.`
           : `Attendance saved (${value}).`,
       });
+    }
+  };
+
+  const clearMark = async (id: string, studentName: string) => {
+    const { error } = await supabase
+      .from("attendance_records")
+      .delete()
+      .eq("student_id", id)
+      .eq("session_label", session.trim() || "General attendance")
+      .eq("attendance_date", date);
+    if (error) {
+      setFeedback({ type: "err", text: error.message });
+    } else {
+      setStatus((s) => {
+        const next = { ...s };
+        delete next[id];
+        return next;
+      });
+      setFeedback({ type: "ok", text: `Cleared mark for ${studentName}.` });
     }
   };
 
@@ -111,6 +144,22 @@ export default function Attendance() {
       s.registration_no?.toLowerCase().includes(search.toLowerCase())
   );
 
+  const exportRows = filtered.map((s) => ({
+    registration_no: s.registration_no || "—",
+    full_name: s.full_name,
+    attendance_date: date,
+    session_label: session.trim() || "General attendance",
+    status: status[s.id] || "unmarked",
+  }));
+
+  const exportCols = [
+    { key: "registration_no", label: "Registration ID" },
+    { key: "full_name", label: "Student Name" },
+    { key: "attendance_date", label: "Date" },
+    { key: "session_label", label: "Session" },
+    { key: "status", label: "Status" },
+  ];
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -122,12 +171,49 @@ export default function Attendance() {
             Attendance Desk
           </h1>
           <p className="mt-1.5 text-sm text-slate-500">
-            Scan student QR codes or mark session attendance manually.
+            Scan student QR codes, mark session attendance, and export CSV/PDF logs.
           </p>
         </div>
-        <div className="inline-flex items-center gap-2 rounded-xl border border-[#dce6e0] bg-white px-4 py-2 text-xs font-semibold text-slate-600 shadow-sm">
-          <Calendar size={14} className="text-gold" />
-          Date: <span className="font-mono text-slate-900">{today}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          {canExport && (
+            <>
+              <button
+                onClick={() =>
+                  exportRowsToCsv(
+                    exportRows,
+                    exportCols,
+                    `induccion-attendance-${date}.csv`
+                  )
+                }
+                disabled={!exportRows.length}
+                className="btn-secondary"
+              >
+                <Download size={15} /> CSV
+              </button>
+              <button
+                onClick={() =>
+                  exportRowsToPdf(exportRows, exportCols, {
+                    title: "Attendance Register",
+                    subtitle: `Session: ${session || "General attendance"} · Date: ${date}`,
+                    filename: `induccion-attendance-${date}.pdf`,
+                  })
+                }
+                disabled={!exportRows.length}
+                className="btn-secondary"
+              >
+                <FileText size={15} /> PDF
+              </button>
+            </>
+          )}
+          <div className="inline-flex items-center gap-2 rounded-xl border border-[#dce6e0] bg-white px-3 py-2 text-xs font-semibold text-slate-600 shadow-sm">
+            <Calendar size={14} className="text-gold" />
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="bg-transparent font-mono text-slate-900 outline-none"
+            />
+          </div>
         </div>
       </div>
 
@@ -173,8 +259,11 @@ export default function Attendance() {
               value={qr}
               onChange={(e) => setQr(e.target.value)}
               placeholder="IND26-00001"
+              disabled={!canEdit}
             />
-            <button className="btn whitespace-nowrap">Mark present</button>
+            <button disabled={!canEdit} className="btn whitespace-nowrap">
+              Mark present
+            </button>
           </form>
         </div>
 
@@ -186,7 +275,7 @@ export default function Attendance() {
             <div>
               <h2 className="text-sm font-bold text-slate-900">Active Session</h2>
               <p className="text-xs text-slate-500">
-                Each mark is saved under this session label for today
+                Each mark is saved under this session label for {date}
               </p>
             </div>
           </div>
@@ -271,7 +360,7 @@ export default function Attendance() {
                     </span>
                   </td>
                   <td>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {[
                         {
                           key: "present",
@@ -300,14 +389,24 @@ export default function Attendance() {
                       ].map((opt) => (
                         <button
                           key={opt.key}
+                          disabled={!canEdit}
                           onClick={() => mark(s.id, opt.key, s.full_name)}
-                          className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                          className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
                             status[s.id] === opt.key ? opt.active : opt.idle
                           }`}
                         >
                           {opt.label}
                         </button>
                       ))}
+                      {status[s.id] && canDelete && (
+                        <button
+                          title="Clear mark"
+                          onClick={() => clearMark(s.id, s.full_name)}
+                          className="ml-1 rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>

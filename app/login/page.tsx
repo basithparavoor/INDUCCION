@@ -51,8 +51,12 @@ export default function Login() {
         <div className="pointer-events-none absolute -bottom-32 right-0 h-[420px] w-[420px] rounded-full bg-emerald-400/10 blur-3xl" />
 
         <div className="relative z-10 flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-gold/40 bg-white/10 text-gold-light backdrop-blur-sm">
-            <ShieldCheck size={22} />
+          <div className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-2xl bg-white p-1.5 shadow-md ring-1 ring-gold/40">
+            <img
+              src="/logo.jpg"
+              alt="INDUCCION 5.0 Logo"
+              className="h-full w-full object-contain"
+            />
           </div>
           <div>
             <div className="text-lg font-extrabold tracking-tight">
@@ -106,8 +110,12 @@ export default function Login() {
       <div className="flex lg:col-span-6 xl:col-span-5 items-center justify-center p-6 sm:p-10">
         <div className="w-full max-w-md">
           <div className="mb-8 lg:hidden flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-forest text-gold-light shadow-soft">
-              <ShieldCheck size={22} />
+            <div className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-2xl bg-white p-1.5 shadow-soft ring-1 ring-forest/10">
+              <img
+                src="/logo.jpg"
+                alt="INDUCCION 5.0 Logo"
+                className="h-full w-full object-contain"
+              />
             </div>
             <div>
               <div className="text-xl font-extrabold tracking-tight text-forest">

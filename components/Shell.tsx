@@ -15,50 +15,61 @@ import {
   Menu,
   X,
   ShieldCheck,
-  Sparkles,
   ChevronRight,
+  UserCog,
 } from "lucide-react";
 import { useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "./Providers";
+import type { ModuleKey } from "@/lib/permissions";
 
-const navGroups = [
+const navGroups: {
+  title: string;
+  items: { label: string; href: string; mod: ModuleKey; icon: any }[];
+}[] = [
   {
     title: "Operations",
     items: [
-      { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-      { label: "Students", href: "/students", icon: Users },
-      { label: "Attendance", href: "/attendance", icon: ClipboardCheck },
-      { label: "Teams & Volunteers", href: "/teams", icon: UsersRound },
+      { label: "Dashboard", href: "/dashboard", mod: "dashboard", icon: LayoutDashboard },
+      { label: "Students", href: "/students", mod: "students", icon: Users },
+      { label: "Attendance", href: "/attendance", mod: "attendance", icon: ClipboardCheck },
+      { label: "Teams & Volunteers", href: "/teams", mod: "teams", icon: UsersRound },
     ],
   },
   {
     title: "Logistics & Insights",
     items: [
-      { label: "Programme", href: "/schedule", icon: CalendarDays },
-      { label: "Staff & Duties", href: "/staff", icon: BriefcaseBusiness },
-      { label: "Inventory", href: "/inventory", icon: Package },
-      { label: "Reports", href: "/reports", icon: ChartNoAxesCombined },
+      { label: "Programme", href: "/schedule", mod: "schedule", icon: CalendarDays },
+      { label: "Staff & Duties", href: "/staff", mod: "staff", icon: BriefcaseBusiness },
+      { label: "Inventory", href: "/inventory", mod: "inventory", icon: Package },
+      { label: "Reports", href: "/reports", mod: "reports", icon: ChartNoAxesCombined },
+    ],
+  },
+  {
+    title: "Administration",
+    items: [
+      { label: "Users & Roles", href: "/users", mod: "users", icon: UserCog },
     ],
   },
 ];
 
 const pageTitles: Record<string, { title: string; subtitle: string }> = {
   "/dashboard": { title: "Executive Dashboard", subtitle: "Live operational overview" },
-  "/students": { title: "Student Registry", subtitle: "Registrations & guardian contacts" },
+  "/students": { title: "Student Registry", subtitle: "Registrations, edits & exports" },
   "/attendance": { title: "Attendance Desk", subtitle: "QR scan & session register" },
   "/teams": { title: "Teams & Houses", subtitle: "Team structure & mentorship" },
   "/schedule": { title: "Programme Schedule", subtitle: "Sessions, venues & leads" },
   "/staff": { title: "Staff & Duties", subtitle: "Departments & shift assignments" },
   "/inventory": { title: "Inventory & Procurement", subtitle: "Supplies & stock readiness" },
-  "/reports": { title: "Reports & Analytics", subtitle: "Operational data exports" },
+  "/reports": { title: "Reports & Analytics", subtitle: "PDF & CSV data exports" },
+  "/users": { title: "Users, Roles & Permissions", subtitle: "Access governance & roles" },
 };
 
 export default function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const { profile, session } = useAuth();
+  const { profile, session, can } = useAuth();
 
   const logout = async () => {
     await supabase.auth.signOut();
@@ -86,13 +97,16 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           open ? "fixed inset-y-0 left-0 z-50 flex" : "hidden"
         } w-72 flex-col bg-gradient-to-b from-[#0c2b24] via-forest to-[#0e322a] text-white shadow-2xl md:sticky md:top-0 md:flex md:h-screen`}
       >
-        {/* Brand Header */}
         <div className="relative overflow-hidden border-b border-white/10 px-6 py-6">
           <div className="pointer-events-none absolute -right-8 -top-8 h-28 w-28 rounded-full bg-gold/15 blur-2xl" />
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-gold/30 bg-white/10 text-gold-light shadow-inner">
-                <Sparkles size={18} />
+              <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-white p-1 shadow-sm ring-1 ring-gold/30">
+                <img
+                  src="/logo.jpg"
+                  alt="INDUCCION 5.0 Logo"
+                  className="h-full w-full object-contain"
+                />
               </div>
               <div>
                 <div className="text-lg font-extrabold tracking-tight text-white">
@@ -113,48 +127,50 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
 
-        {/* Navigation Groups */}
         <nav className="flex-1 space-y-6 overflow-y-auto px-3.5 py-5">
-          {navGroups.map((group) => (
-            <div key={group.title}>
-              <div className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-white/40">
-                {group.title}
+          {navGroups.map((group) => {
+            const visibleItems = group.items.filter((it) => can(it.mod, "view"));
+            if (!visibleItems.length) return null;
+            return (
+              <div key={group.title}>
+                <div className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-white/40">
+                  {group.title}
+                </div>
+                <div className="space-y-1">
+                  {visibleItems.map(({ label, href, icon: Icon }) => {
+                    const active = path === href;
+                    return (
+                      <Link
+                        key={href}
+                        href={href}
+                        onClick={() => setOpen(false)}
+                        className={`group flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 ${
+                          active
+                            ? "bg-white font-semibold text-forest shadow-md"
+                            : "text-white/75 hover:bg-white/10 hover:text-white"
+                        }`}
+                      >
+                        <span className="flex items-center gap-3">
+                          <Icon
+                            size={17}
+                            className={
+                              active
+                                ? "text-forest"
+                                : "text-white/60 transition-colors group-hover:text-gold-light"
+                            }
+                          />
+                          {label}
+                        </span>
+                        {active && <ChevronRight size={14} className="text-gold" />}
+                      </Link>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="space-y-1">
-                {group.items.map(({ label, href, icon: Icon }) => {
-                  const active = path === href;
-                  return (
-                    <Link
-                      key={href}
-                      href={href}
-                      onClick={() => setOpen(false)}
-                      className={`group flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 ${
-                        active
-                          ? "bg-white font-semibold text-forest shadow-md"
-                          : "text-white/75 hover:bg-white/10 hover:text-white"
-                      }`}
-                    >
-                      <span className="flex items-center gap-3">
-                        <Icon
-                          size={17}
-                          className={
-                            active
-                              ? "text-forest"
-                              : "text-white/60 transition-colors group-hover:text-gold-light"
-                          }
-                        />
-                        {label}
-                      </span>
-                      {active && <ChevronRight size={14} className="text-gold" />}
-                    </Link>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </nav>
 
-        {/* User Profile Footer */}
         <div className="border-t border-white/10 bg-black/15 p-4">
           <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gold/20 text-xs font-bold text-gold-light ring-1 ring-gold/30">

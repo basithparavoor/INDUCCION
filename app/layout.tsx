@@ -2,35 +2,26 @@ import "./globals.css";
 import { Providers } from "@/components/Providers";
 import AppFrame from "@/components/AppFrame";
 import type { Metadata } from "next";
-import { Plus_Jakarta_Sans, Instrument_Serif, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 
-const sans = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  variable: "--font-sans",
-  weight: ["400", "500", "600", "700", "800"],
-});
-
-const serif = Instrument_Serif({
-  subsets: ["latin"],
-  variable: "--font-serif",
-  weight: "400",
-});
-
-const mono = JetBrains_Mono({
-  subsets: ["latin"],
-  variable: "--font-mono",
-  weight: ["400", "500", "600"],
+const anekMalayalam = localFont({
+  src: "./fonts/AnekMalayalam-Regular.ttf",
+  variable: "--font-anek",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
   title: "INDUCCION 5.0 | Camp Management",
   description: "Thaiba Garden College of Integrated Studies camp management portal",
+  icons: {
+    icon: "/logo.jpg",
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${sans.variable} ${serif.variable} ${mono.variable}`}>
-      <body>
+    <html lang="en" className={anekMalayalam.variable}>
+      <body className={anekMalayalam.className}>
         <Providers>
           <AppFrame>{children}</AppFrame>
         </Providers>

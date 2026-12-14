@@ -14,7 +14,7 @@ body {
   margin: 0;
   background: #f6f8f6;
   color: #132520;
-  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+  font-family: var(--font-anek), system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }

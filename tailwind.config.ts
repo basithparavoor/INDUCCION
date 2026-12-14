@@ -20,9 +20,9 @@ export default {
         },
       },
       fontFamily: {
-        sans: ["var(--font-sans)", "system-ui", "sans-serif"],
-        serif: ["var(--font-serif)", "Georgia", "serif"],
-        mono: ["var(--font-mono)", "monospace"],
+        sans: ["var(--font-anek)", "system-ui", "sans-serif"],
+        serif: ["var(--font-anek)", "system-ui", "sans-serif"],
+        mono: ["var(--font-anek)", "monospace"],
       },
       boxShadow: {
         soft: "0 10px 30px -5px rgba(18, 61, 53, 0.06), 0 4px 10px -4px rgba(18, 61, 53, 0.03)",

@@ -201,3 +201,25 @@ insert into public.inventory_items(category,item_name,quantity_required,status) 
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
+
+-- Granular permissions, user emails, and role permission templates.
+alter table public.profiles add column if not exists email text;
+alter table public.profiles add column if not exists permissions jsonb not null default '{}'::jsonb;
+
+create table if not exists public.role_permissions (
+ role public.app_role primary key,
+ permissions jsonb not null default '{}'::jsonb,
+ updated_at timestamptz not null default now()
+);
+alter table public.role_permissions enable row level security;
+
+drop policy if exists "staff read role_permissions" on public.role_permissions;
+create policy "staff read role_permissions" on public.role_permissions for select to authenticated using (public.can_read_camp());
+
+drop policy if exists "admin manages role_permissions" on public.role_permissions;
+create policy "admin manages role_permissions" on public.role_permissions for all to authenticated using (public.has_role(array['super_admin']::public.app_role[])) with check (public.has_role(array['super_admin']::public.app_role[]));
+
+drop policy if exists "admin delete attendance" on public.attendance_records;
+create policy "admin delete attendance" on public.attendance_records for delete to authenticated using (public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]));
+
+grant select, insert, update, delete on public.role_permissions to authenticated;
