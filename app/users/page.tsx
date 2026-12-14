@@ -1075,6 +1075,16 @@ export default function UsersPage() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              {modalMode === "create" && !serverApiReady && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
+                  Server configuration required: add{" "}
+                  <code className="font-mono font-bold">SUPABASE_SERVICE_ROLE_KEY</code>{" "}
+                  (without <code className="font-mono">NEXT_PUBLIC_</code>) in{" "}
+                  <strong>Vercel → Environment Variables</strong> and click{" "}
+                  <strong>Redeploy</strong> before creating new Auth users.
+                </div>
+              )}
+
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-xs font-semibold text-slate-700">
                   Full name <span className="text-red-500">*</span>
@@ -1339,7 +1349,10 @@ export default function UsersPage() {
               >
                 Cancel
               </button>
-              <button disabled={saving} className="btn">
+              <button
+                disabled={saving || (modalMode === "create" && !serverApiReady)}
+                className="btn"
+              >
                 {saving
                   ? "Saving..."
                   : modalMode === "create"
