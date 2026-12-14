@@ -74,6 +74,7 @@ create table public.attendance_records (
 create table public.staff_assignments (
  id uuid primary key default gen_random_uuid(),
  camp_id uuid references public.camps(id) on delete cascade default public.default_camp_id(),
+ profile_id uuid references public.profiles(id) on delete set null,
  staff_name text not null, department text not null, duty text not null, venue text, shift text,
  created_at timestamptz not null default now()
 );
@@ -83,13 +84,6 @@ create table public.volunteers (
  department text not null, supervisor_id uuid references public.profiles(id),
  duty text, status text not null default 'assigned',
  created_at timestamptz not null default now()
-);
-create table public.inventory_items (
- id uuid primary key default gen_random_uuid(),
- camp_id uuid references public.camps(id) on delete cascade default public.default_camp_id(),
- category text not null, item_name text not null,
- quantity_required numeric not null default 0, quantity_available numeric not null default 0,
- status text not null default 'pending', notes text, created_at timestamptz not null default now()
 );
 create table public.tasks (
  id uuid primary key default gen_random_uuid(), title text not null, description text,
@@ -124,13 +118,12 @@ alter table public.sessions enable row level security;
 alter table public.attendance_records enable row level security;
 alter table public.staff_assignments enable row level security;
 alter table public.volunteers enable row level security;
-alter table public.inventory_items enable row level security;
 alter table public.tasks enable row level security;
 alter table public.announcements enable row level security;
 alter table public.audit_logs enable row level security;
 
--- Profiles: users can see own profile; admins can see all.
-create policy "profile self or admin read" on public.profiles for select to authenticated using (id=auth.uid() or public.has_role(array['super_admin','camp_director']::public.app_role[]));
+-- Profiles: users can see own profile; admins & coordinators can see all.
+create policy "profile self or admin read" on public.profiles for select to authenticated using (id=auth.uid() or public.has_role(array['super_admin','camp_director','camp_coordinator','volunteer_coordinator']::public.app_role[]));
 create policy "admin manages profiles" on public.profiles for all to authenticated using (public.has_role(array['super_admin']::public.app_role[])) with check (public.has_role(array['super_admin']::public.app_role[]));
 
 create policy "signed-in staff read camps" on public.camps for select to authenticated using(public.can_read_camp());
@@ -155,9 +148,6 @@ create policy "coord manage assignments" on public.staff_assignments for all to 
 create policy "staff read volunteers" on public.volunteers for select to authenticated using(public.can_read_camp());
 create policy "coord manage volunteers" on public.volunteers for all to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator','volunteer_coordinator']::public.app_role[])) with check(public.has_role(array['super_admin','camp_director','camp_coordinator','volunteer_coordinator']::public.app_role[]));
 
-create policy "staff read inventory" on public.inventory_items for select to authenticated using(public.can_read_camp());
-create policy "ops manage inventory" on public.inventory_items for all to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator','department_supervisor']::public.app_role[])) with check(public.has_role(array['super_admin','camp_director','camp_coordinator','department_supervisor']::public.app_role[]));
-
 create policy "staff read tasks" on public.tasks for select to authenticated using(public.can_read_camp());
 create policy "coord manage tasks" on public.tasks for all to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator','department_supervisor']::public.app_role[])) with check(public.has_role(array['super_admin','camp_director','camp_coordinator','department_supervisor']::public.app_role[]));
 
@@ -172,30 +162,6 @@ insert into public.teams(name,code) values
 ('Team 1','T01'),('Team 2','T02'),('Team 3','T03'),
 ('Team 4','T04'),('Team 5','T05'),('Team 6','T06')
 on conflict(camp_id,code) do nothing;
-
--- Starter procurement items transcribed from the camp list; verify quantities before purchase.
-insert into public.inventory_items(category,item_name,quantity_required,status) values
-('Accommodation','Beds',120,'pending'),
-('Student supplies','Drinking glasses',500,'pending'),
-('Stationery','Files',120,'pending'),
-('Stationery','Pens',120,'pending'),
-('Student supplies','Sticker plates',80,'pending'),
-('Sports','Shuttle-bat set',1,'pending'),
-('Sports','Carrom boards',2,'pending'),
-('Sports','Cricket balls',0,'quantity_to_confirm'),
-('Sports','Chess boards',0,'quantity_to_confirm'),
-('Sports','Volleyballs',0,'quantity_to_confirm'),
-('Academic materials','Charts',12,'pending'),
-('Academic materials','Pencils',12,'pending'),
-('Academic materials','Sharpeners',12,'pending'),
-('Academic materials','Erasers',12,'pending'),
-('Academic materials','Certificate paper',120,'pending'),
-('Academic materials','Notepads',100,'pending'),
-('ID cards','ID card photo prints',40,'pending'),
-('Cleaning','Waste bins',6,'pending'),
-('Cleaning','Brooms',6,'pending'),
-('Cleaning','Mops',6,'pending'),
-('Health & Safety','First-aid supplies',0,'quantity_to_confirm');
 
 -- Ensure authenticated users have table/sequence privileges (enforced by RLS policies above).
 grant usage on schema public to authenticated;
@@ -223,3 +189,5 @@ drop policy if exists "admin delete attendance" on public.attendance_records;
 create policy "admin delete attendance" on public.attendance_records for delete to authenticated using (public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]));
 
 grant select, insert, update, delete on public.role_permissions to authenticated;
+
+alter table public.staff_assignments add column if not exists profile_id uuid references public.profiles(id) on delete set null;

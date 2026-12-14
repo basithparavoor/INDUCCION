@@ -62,6 +62,7 @@ export default function ModulePage({
   statusFilterOptions = [],
   headerExtras,
   refreshKey = 0,
+  onFieldChange,
 }: {
   title: string;
   description: string;
@@ -74,6 +75,11 @@ export default function ModulePage({
   statusFilterOptions?: string[];
   headerExtras?: React.ReactNode;
   refreshKey?: number;
+  onFieldChange?: (
+    key: string,
+    value: any,
+    nextForm: Record<string, any>
+  ) => Record<string, any>;
 }) {
   const { can } = useAuth();
   const canCreate = moduleKey ? can(moduleKey, "create") : true;
@@ -168,6 +174,13 @@ export default function ModulePage({
     setEditingRow(null);
     setForm({});
     setModalMode("create");
+  };
+
+  const updateFormField = (key: string, value: any) => {
+    setForm((prev) => {
+      const next = { ...prev, [key]: value };
+      return onFieldChange ? onFieldChange(key, value, next) : next;
+    });
   };
 
   const openEdit = (row: any) => {
@@ -693,7 +706,7 @@ export default function ModulePage({
                         className="input mt-1.5"
                         required={f.required}
                         value={form[f.key] ?? ""}
-                        onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
+                        onChange={(e) => updateFormField(f.key, e.target.value)}
                       >
                         <option value="">Select…</option>
                         {(f.options || []).map((opt) => (
@@ -709,7 +722,7 @@ export default function ModulePage({
                         required={f.required}
                         placeholder={f.placeholder}
                         value={form[f.key] ?? ""}
-                        onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
+                        onChange={(e) => updateFormField(f.key, e.target.value)}
                       />
                     ) : (
                       <input
@@ -718,7 +731,7 @@ export default function ModulePage({
                         required={f.required}
                         placeholder={f.placeholder}
                         value={form[f.key] ?? ""}
-                        onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
+                        onChange={(e) => updateFormField(f.key, e.target.value)}
                       />
                     )}
                   </label>

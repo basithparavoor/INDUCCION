@@ -9,7 +9,6 @@ import {
   UsersRound,
   CalendarDays,
   BriefcaseBusiness,
-  Package,
   ChartNoAxesCombined,
   LogOut,
   Menu,
@@ -41,7 +40,6 @@ const navGroups: {
     items: [
       { label: "Programme", href: "/schedule", mod: "schedule", icon: CalendarDays },
       { label: "Staff & Duties", href: "/staff", mod: "staff", icon: BriefcaseBusiness },
-      { label: "Inventory", href: "/inventory", mod: "inventory", icon: Package },
       { label: "Reports", href: "/reports", mod: "reports", icon: ChartNoAxesCombined },
     ],
   },
@@ -60,7 +58,6 @@ const pageTitles: Record<string, { title: string; subtitle: string }> = {
   "/teams": { title: "Teams & Houses", subtitle: "Team structure & mentorship" },
   "/schedule": { title: "Programme Schedule", subtitle: "Sessions, venues & leads" },
   "/staff": { title: "Staff & Duties", subtitle: "Departments & shift assignments" },
-  "/inventory": { title: "Inventory & Procurement", subtitle: "Supplies & stock readiness" },
   "/reports": { title: "Reports & Analytics", subtitle: "PDF & CSV data exports" },
   "/users": { title: "Users, Roles & Permissions", subtitle: "Access governance & roles" },
 };

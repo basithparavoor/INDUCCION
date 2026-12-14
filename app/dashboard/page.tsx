@@ -13,7 +13,6 @@ import {
   Plus,
   QrCode,
   CheckCircle2,
-  Package,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -41,8 +40,7 @@ export default function Dashboard() {
     staff: 0,
     present: 0,
     sessions: 0,
-    inventory: 0,
-    inventoryReady: 0,
+    approvedStudents: 0,
   });
   const [recent, setRecent] = useState<any[]>([]);
   const [statusChart, setStatusChart] = useState<{ name: string; count: number }[]>([]);
@@ -51,7 +49,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     (async () => {
-      const [s, t, f, a, r, sess, inv, allStudents] = await Promise.all([
+      const [s, t, f, a, r, sess, allStudents] = await Promise.all([
         supabase.from("students").select("*", { count: "exact", head: true }),
         supabase.from("teams").select("*", { count: "exact", head: true }),
         supabase.from("profiles").select("*", { count: "exact", head: true }),
@@ -65,13 +63,11 @@ export default function Dashboard() {
           .order("created_at", { ascending: false })
           .limit(6),
         supabase.from("sessions").select("*", { count: "exact", head: true }),
-        supabase.from("inventory_items").select("status"),
         supabase.from("students").select("status"),
       ]);
 
-      const invRows = inv.data || [];
-      const readyCount = invRows.filter(
-        (x) => !["pending", "quantity_to_confirm"].includes((x.status || "").toLowerCase())
+      const approvedCount = (allStudents.data || []).filter((st) =>
+        ["verified", "approved"].includes((st.status || "").toLowerCase())
       ).length;
 
       setStats({
@@ -80,8 +76,7 @@ export default function Dashboard() {
         staff: f.count || 0,
         present: a.count || 0,
         sessions: sess.count || 0,
-        inventory: invRows.length,
-        inventoryReady: readyCount,
+        approvedStudents: approvedCount,
       });
 
       setRecent(r.data || []);
@@ -137,8 +132,8 @@ export default function Dashboard() {
     },
   ];
 
-  const invPct = stats.inventory
-    ? Math.round((stats.inventoryReady / stats.inventory) * 100)
+  const readyPct = stats.students
+    ? Math.round((stats.approvedStudents / stats.students) * 100)
     : 0;
 
   return (
@@ -157,7 +152,7 @@ export default function Dashboard() {
             </h1>
             <p className="mt-1.5 max-w-2xl text-sm text-white/75">
               Monitor live student intake, session attendance, team allocation, and
-              procurement readiness across Thaiba Garden College.
+              programme schedules across Thaiba Garden College.
             </p>
           </div>
 
@@ -351,7 +346,7 @@ export default function Dashboard() {
                 { label: "Mark attendance", href: "/attendance", desc: "QR or manual check-in" },
                 { label: "Manage teams", href: "/teams", desc: "Assign house leaders" },
                 { label: "Programme schedule", href: "/schedule", desc: "Sessions & venues" },
-                { label: "Inventory checklist", href: "/inventory", desc: "Track procurement" },
+                { label: "Reports & exports", href: "/reports", desc: "Download CSV & PDF" },
               ].map((item) => (
                 <Link
                   href={item.href}
@@ -376,22 +371,21 @@ export default function Dashboard() {
           <div className="card p-6">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                <Package size={16} className="text-gold" />
-                Procurement readiness
+                <CheckCircle2 size={16} className="text-gold" />
+                Registration readiness
               </div>
               <span className="font-mono text-xs font-semibold text-forest">
-                {invPct}%
+                {readyPct}%
               </span>
             </div>
             <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-forest to-emerald-500 transition-all duration-500"
-                style={{ width: `${invPct}%` }}
+                style={{ width: `${readyPct}%` }}
               />
             </div>
             <p className="mt-2.5 text-xs text-slate-500">
-              {stats.inventoryReady} of {stats.inventory} inventory items marked ready or
-              procured.
+              {stats.approvedStudents} of {stats.students} students verified or approved.
             </p>
 
             <div className="mt-5 space-y-2.5 border-t border-slate-100 pt-4">
@@ -406,8 +400,8 @@ export default function Dashboard() {
               <div className="flex items-start gap-2 rounded-xl border border-amber-200/80 bg-amber-50/70 p-3 text-xs text-amber-900">
                 <Clock3 size={14} className="mt-0.5 shrink-0" />
                 <span>
-                  Verify student approvals, duty rosters, and first-aid stock before camp
-                  opening.
+                  Verify student approvals, team assignments, and staff duty rosters
+                  before camp opening.
                 </span>
               </div>
             </div>

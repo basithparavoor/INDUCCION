@@ -12,7 +12,6 @@ A reusable multi-camp management web app built with Next.js, Supabase and Vercel
 - Staff duty assignments
 - Manual and QR-scanner/registration-code attendance (USB/Bluetooth scanner input)
 - Automatic student registration IDs (IND26-00001 sequence)
-- Inventory and procurement checklist
 - CSV student export
 - Responsive premium institutional UI
 

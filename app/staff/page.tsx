@@ -1,26 +1,103 @@
-import ModulePage from "@/components/ModulePage";
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import ModulePage, { type ModuleColumn, type ModuleField } from "@/components/ModulePage";
+import { supabase } from "@/lib/supabase";
+import { UserCog } from "lucide-react";
 
 export default function Staff() {
+  const [profiles, setProfiles] = useState<
+    { id: string; full_name: string; email: string | null; role: string }[]
+  >([]);
+
+  useEffect(() => {
+    supabase
+      .from("profiles")
+      .select("id,full_name,email,role")
+      .eq("active", true)
+      .order("full_name")
+      .then(({ data }) => setProfiles(data || []));
+  }, []);
+
+  const profileMap = useMemo(
+    () =>
+      new Map(
+        profiles.map((p) => [
+          p.id,
+          `${p.full_name} (${(p.role || "").replaceAll("_", " ")})`,
+        ])
+      ),
+    [profiles]
+  );
+
+  const profileById = useMemo(
+    () => new Map(profiles.map((p) => [p.id, p])),
+    [profiles]
+  );
+
+  const columns: ModuleColumn[] = [
+    { key: "staff_name", label: "Staff Member" },
+    {
+      key: "profile_id",
+      label: "Linked User Account",
+      format: (v) => (v ? profileMap.get(v) || v : "Unlinked"),
+    },
+    { key: "department", label: "Department" },
+    { key: "duty", label: "Responsibility" },
+    { key: "venue", label: "Venue" },
+    { key: "shift", label: "Shift" },
+  ];
+
+  const fields: ModuleField[] = [
+    {
+      key: "profile_id",
+      label: "Link user account (auto-fills staff name)",
+      type: "select",
+      options: profiles.map((p) => ({
+        value: p.id,
+        label: `${p.full_name}${p.email ? ` · ${p.email}` : ""} (${p.role.replaceAll(
+          "_",
+          " "
+        )})`,
+      })),
+    },
+    { key: "staff_name", label: "Staff name", required: true },
+    { key: "department", label: "Department", required: true },
+    { key: "duty", label: "Duty / responsibility", required: true },
+    { key: "venue", label: "Venue" },
+    { key: "shift", label: "Shift / time" },
+  ];
+
+  const handleFieldChange = (
+    key: string,
+    value: any,
+    nextForm: Record<string, any>
+  ) => {
+    if (key === "profile_id" && value) {
+      const user = profileById.get(value);
+      if (user) {
+        return { ...nextForm, staff_name: user.full_name };
+      }
+    }
+    return nextForm;
+  };
+
   return (
     <ModulePage
       title="Staff & Duties"
-      description="Record staff members, departments, venues, shifts, and duty assignments."
+      description="Assign staff duties and link records directly to portal user accounts."
       table="staff_assignments"
       moduleKey="staff"
-      columns={[
-        { key: "staff_name", label: "Staff Member" },
-        { key: "department", label: "Department" },
-        { key: "duty", label: "Responsibility" },
-        { key: "venue", label: "Venue" },
-        { key: "shift", label: "Shift" },
-      ]}
-      fields={[
-        { key: "staff_name", label: "Staff name", required: true },
-        { key: "department", label: "Department", required: true },
-        { key: "duty", label: "Duty / responsibility", required: true },
-        { key: "venue", label: "Venue" },
-        { key: "shift", label: "Shift / time" },
-      ]}
+      columns={columns}
+      fields={fields}
+      onFieldChange={handleFieldChange}
+      headerExtras={
+        <Link href="/users" className="btn-secondary">
+          <UserCog size={15} />
+          Manage Users
+        </Link>
+      }
     />
   );
 }

@@ -7,7 +7,6 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
-  Package,
   Users,
   MapPin,
   CalendarDays,
@@ -17,7 +16,6 @@ import {
 
 export default function Reports() {
   const [students, setStudents] = useState<any[]>([]);
-  const [inventory, setInventory] = useState<any[]>([]);
   const [sessions, setSessions] = useState<any[]>([]);
   const [staff, setStaff] = useState<any[]>([]);
   const [attendance, setAttendance] = useState<any[]>([]);
@@ -32,10 +30,6 @@ export default function Reports() {
         )
         .order("full_name"),
       supabase
-        .from("inventory_items")
-        .select("category,item_name,quantity_required,quantity_available,status,notes")
-        .order("category"),
-      supabase
         .from("sessions")
         .select("session_date,start_time,end_time,title,venue,lead_name")
         .order("session_date"),
@@ -48,9 +42,8 @@ export default function Reports() {
         .select("attendance_date,session_label,status,students(registration_no,full_name)")
         .order("attendance_date", { ascending: false })
         .limit(500),
-    ]).then(([s, i, sess, st, att]) => {
+    ]).then(([s, sess, st, att]) => {
       setStudents(s.data || []);
-      setInventory(i.data || []);
       setSessions(sess.data || []);
       setStaff(st.data || []);
       setAttendance(
@@ -80,15 +73,6 @@ export default function Reports() {
     { key: "parent_name", label: "Guardian" },
     { key: "parent_phone", label: "Guardian Phone" },
     { key: "status", label: "Status" },
-  ];
-
-  const inventoryCols: ExportColumn[] = [
-    { key: "category", label: "Category" },
-    { key: "item_name", label: "Item" },
-    { key: "quantity_required", label: "Required" },
-    { key: "quantity_available", label: "Available" },
-    { key: "status", label: "Status" },
-    { key: "notes", label: "Notes" },
   ];
 
   const sessionCols: ExportColumn[] = [
@@ -134,15 +118,6 @@ export default function Reports() {
       rows: attendance,
       cols: attendanceCols,
       base: "induccion-attendance-report",
-    },
-    {
-      title: "Inventory & Procurement Report",
-      desc: `Stock required vs available and purchasing status (${inventory.length} items).`,
-      icon: Package,
-      accent: "bg-amber-50 text-amber-800",
-      rows: inventory,
-      cols: inventoryCols,
-      base: "induccion-inventory-report",
     },
     {
       title: "Programme Schedule Report",

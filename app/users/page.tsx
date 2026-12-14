@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import {
@@ -29,6 +30,8 @@ import {
   RefreshCw,
   KeyRound,
   RotateCcw,
+  BriefcaseBusiness,
+  Plus,
 } from "lucide-react";
 
 type UserRow = {
@@ -42,6 +45,16 @@ type UserRow = {
   created_at?: string;
 };
 
+type StaffAssignment = {
+  id: string;
+  profile_id: string | null;
+  staff_name: string;
+  department: string;
+  duty: string;
+  venue: string | null;
+  shift: string | null;
+};
+
 export default function UsersPage() {
   const { session, profile, roleTemplates, can, refresh } = useAuth();
   const isSuperAdmin = profile?.role === "super_admin";
@@ -49,6 +62,7 @@ export default function UsersPage() {
 
   const [tab, setTab] = useState<"users" | "roles">("users");
   const [users, setUsers] = useState<UserRow[]>([]);
+  const [duties, setDuties] = useState<StaffAssignment[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [serverApiReady, setServerApiReady] = useState(true);
@@ -67,6 +81,13 @@ export default function UsersPage() {
   const [formPerms, setFormPerms] = useState<PermissionMatrix>(() =>
     getDefaultRolePermissions("registration")
   );
+
+  // Linked Staff Duty form inside User Modal
+  const [dutyDept, setDutyDept] = useState("");
+  const [dutyTitle, setDutyTitle] = useState("");
+  const [dutyVenue, setDutyVenue] = useState("");
+  const [dutyShift, setDutyShift] = useState("");
+
   const [deleteTarget, setDeleteTarget] = useState<UserRow | null>(null);
 
   // Role Template Editor State
@@ -79,8 +100,17 @@ export default function UsersPage() {
     setRoleMatrix(resolvePermissions(selectedRole, roleTemplates));
   }, [selectedRole, roleTemplates]);
 
+  const loadDuties = async () => {
+    const { data } = await supabase
+      .from("staff_assignments")
+      .select("id,profile_id,staff_name,department,duty,venue,shift")
+      .order("created_at", { ascending: false });
+    setDuties(data || []);
+  };
+
   const loadUsers = async () => {
     setLoading(true);
+    await loadDuties();
     const token = session?.access_token;
     if (token && isSuperAdmin) {
       const res = await fetch("/api/admin/users", {
@@ -126,6 +156,22 @@ export default function UsersPage() {
     if (canView) loadUsers();
   }, [canView, isSuperAdmin, session?.access_token]);
 
+  const dutiesByUser = useMemo(() => {
+    const map = new Map<string, StaffAssignment[]>();
+    duties.forEach((d) => {
+      if (!d.profile_id) return;
+      const arr = map.get(d.profile_id) || [];
+      arr.push(d);
+      map.set(d.profile_id, arr);
+    });
+    return map;
+  }, [duties]);
+
+  const unlinkedDuties = useMemo(
+    () => duties.filter((d) => !d.profile_id),
+    [duties]
+  );
+
   const openCreate = () => {
     setEditingId(null);
     setFormName("");
@@ -134,6 +180,10 @@ export default function UsersPage() {
     setFormRole("registration");
     setFormActive(true);
     setFormPerms(resolvePermissions("registration", roleTemplates));
+    setDutyDept("");
+    setDutyTitle("");
+    setDutyVenue("");
+    setDutyShift("");
     setModalMode("create");
   };
 
@@ -145,6 +195,10 @@ export default function UsersPage() {
     setFormRole(u.role);
     setFormActive(u.active);
     setFormPerms(resolvePermissions(u.role, roleTemplates, u.permissions));
+    setDutyDept("");
+    setDutyTitle("");
+    setDutyVenue("");
+    setDutyShift("");
     setModalMode("edit");
   };
 
@@ -159,6 +213,45 @@ export default function UsersPage() {
       ...prev,
       [mod]: { ...prev[mod], [act]: !prev[mod][act] },
     }));
+  };
+
+  const addLinkedDuty = async (profileId: string, staffName: string) => {
+    if (!dutyDept.trim() || !dutyTitle.trim()) return;
+    const { error } = await supabase.from("staff_assignments").insert({
+      profile_id: profileId,
+      staff_name: staffName,
+      department: dutyDept.trim(),
+      duty: dutyTitle.trim(),
+      venue: dutyVenue.trim() || null,
+      shift: dutyShift.trim() || null,
+    });
+    if (error) {
+      setFeedback({ type: "err", text: error.message });
+    } else {
+      setDutyDept("");
+      setDutyTitle("");
+      setDutyVenue("");
+      setDutyShift("");
+      await loadDuties();
+    }
+  };
+
+  const linkExistingDuty = async (dutyId: string, profileId: string, staffName: string) => {
+    const { error } = await supabase
+      .from("staff_assignments")
+      .update({ profile_id: profileId, staff_name: staffName })
+      .eq("id", dutyId);
+    if (error) setFeedback({ type: "err", text: error.message });
+    else await loadDuties();
+  };
+
+  const unlinkDuty = async (dutyId: string) => {
+    const { error } = await supabase
+      .from("staff_assignments")
+      .update({ profile_id: null })
+      .eq("id", dutyId);
+    if (error) setFeedback({ type: "err", text: error.message });
+    else await loadDuties();
   };
 
   const saveUser = async (e: React.FormEvent) => {
@@ -189,6 +282,9 @@ export default function UsersPage() {
       if (!res.ok) {
         setFeedback({ type: "err", text: json.error || "Failed to create user." });
       } else {
+        if (dutyDept.trim() && dutyTitle.trim() && json.id) {
+          await addLinkedDuty(json.id, formName.trim());
+        }
         setFeedback({ type: "ok", text: `User ${formEmail} created successfully.` });
         setModalMode(null);
         await loadUsers();
@@ -219,6 +315,10 @@ export default function UsersPage() {
         if (!res.ok) {
           setFeedback({ type: "err", text: json.error || "Failed to update user." });
         } else {
+          await supabase
+            .from("staff_assignments")
+            .update({ staff_name: formName.trim() })
+            .eq("profile_id", editingId);
           setFeedback({ type: "ok", text: `Updated ${formName}.` });
           setModalMode(null);
           await Promise.all([loadUsers(), refresh()]);
@@ -236,6 +336,10 @@ export default function UsersPage() {
         if (error) {
           setFeedback({ type: "err", text: error.message });
         } else {
+          await supabase
+            .from("staff_assignments")
+            .update({ staff_name: formName.trim() })
+            .eq("profile_id", editingId);
           setFeedback({ type: "ok", text: `Updated ${formName} profile.` });
           setModalMode(null);
           await Promise.all([loadUsers(), refresh()]);
@@ -307,12 +411,22 @@ export default function UsersPage() {
     );
   }
 
+  const exportRows = users.map((u) => ({
+    ...u,
+    duties: (dutiesByUser.get(u.id) || [])
+      .map((d) => `${d.department}: ${d.duty}`)
+      .join("; "),
+  }));
+
   const exportCols = [
     { key: "full_name", label: "Full Name" },
     { key: "email", label: "Email" },
     { key: "role", label: "Role", format: (v: string) => (v || "").replaceAll("_", " ") },
+    { key: "duties", label: "Linked Staff Duties" },
     { key: "active", label: "Status", format: (v: boolean) => (v ? "Active" : "Disabled") },
   ];
+
+  const editingUserDuties = editingId ? dutiesByUser.get(editingId) || [] : [];
 
   return (
     <div className="space-y-6">
@@ -322,18 +436,21 @@ export default function UsersPage() {
             Administration
           </div>
           <h1 className="mt-1 font-serif text-3xl sm:text-4xl tracking-tight text-slate-900">
-            Users, Roles & Permissions
+            Users, Staff & Permissions
           </h1>
           <p className="mt-1.5 text-sm text-slate-500">
-            Provision staff accounts, assign roles, and customize module-level
+            Provision user accounts, link staff duty assignments, and customize role
             permissions.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Link href="/staff" className="btn-secondary">
+            <BriefcaseBusiness size={15} /> Staff Duties
+          </Link>
           <button
             onClick={() =>
-              exportRowsToCsv(users, exportCols, "induccion-users.csv")
+              exportRowsToCsv(exportRows, exportCols, "induccion-users.csv")
             }
             disabled={!users.length}
             className="btn-secondary"
@@ -342,8 +459,8 @@ export default function UsersPage() {
           </button>
           <button
             onClick={() =>
-              exportRowsToPdf(users, exportCols, {
-                title: "Staff Users & Roles",
+              exportRowsToPdf(exportRows, exportCols, {
+                title: "Staff Users, Duties & Roles",
                 filename: "induccion-users.pdf",
               })
             }
@@ -369,8 +486,8 @@ export default function UsersPage() {
           Server key notice: Add server-only{" "}
           <code className="font-mono font-bold">SUPABASE_SERVICE_ROLE_KEY</code> (without{" "}
           <code className="font-mono">NEXT_PUBLIC_</code>) in Vercel Environment Variables
-          to create or delete Supabase Auth accounts from this screen. Role and
-          permission edits on existing profiles work immediately.
+          to create or delete Supabase Auth accounts from this screen. Role, permission, and
+          staff-duty links on existing profiles work immediately.
         </div>
       )}
 
@@ -429,15 +546,14 @@ export default function UsersPage() {
                   <th>Staff Member</th>
                   <th>Email</th>
                   <th>Role</th>
+                  <th>Linked Staff Duties</th>
                   <th>Status</th>
-                  <th>Custom Overrides</th>
                   <th className="text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {users.map((u) => {
-                  const hasOverrides =
-                    u.permissions && Object.keys(u.permissions).length > 0;
+                  const userDuties = dutiesByUser.get(u.id) || [];
                   return (
                     <tr key={u.id}>
                       <td className="font-semibold text-slate-900">{u.full_name}</td>
@@ -450,6 +566,22 @@ export default function UsersPage() {
                         </span>
                       </td>
                       <td>
+                        {userDuties.length ? (
+                          <div className="flex flex-wrap gap-1">
+                            {userDuties.map((d) => (
+                              <span
+                                key={d.id}
+                                className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs text-slate-700"
+                              >
+                                {d.department}: {d.duty}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-400">No linked duty</span>
+                        )}
+                      </td>
+                      <td>
                         <span
                           className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
                             u.active
@@ -460,19 +592,12 @@ export default function UsersPage() {
                           {u.active ? "Active" : "Disabled"}
                         </span>
                       </td>
-                      <td className="text-xs text-slate-500">
-                        {u.role === "super_admin"
-                          ? "Full access"
-                          : hasOverrides
-                          ? "Custom permissions"
-                          : "Role default"}
-                      </td>
                       <td>
                         <div className="flex items-center justify-end gap-1">
                           {isSuperAdmin && (
                             <>
                               <button
-                                title="Edit user & permissions"
+                                title="Edit user, duties & permissions"
                                 onClick={() => openEdit(u)}
                                 className="rounded-lg p-1.5 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
                               >
@@ -507,7 +632,6 @@ export default function UsersPage() {
         </div>
       ) : (
         <div className="grid gap-6 lg:grid-cols-12">
-          {/* Role selector */}
           <div className="card p-4 lg:col-span-4 space-y-1.5 max-h-[600px] overflow-y-auto">
             <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
               Select Role to Configure
@@ -534,7 +658,6 @@ export default function UsersPage() {
             ))}
           </div>
 
-          {/* Permission Matrix */}
           <div className="card p-6 lg:col-span-8">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
               <div>
@@ -619,7 +742,7 @@ export default function UsersPage() {
                     : `Edit user: ${formName}`}
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Configure login credentials, role assignment, and module permissions
+                  Configure login credentials, linked staff duties, role, and permissions
                 </p>
               </div>
               <button
@@ -699,6 +822,124 @@ export default function UsersPage() {
                 />
                 Account active (uncheck to suspend access)
               </label>
+
+              {/* Linked Staff Duties Section */}
+              <div className="rounded-xl border border-[#e3eae6] bg-[#f9fbfa] p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Linked Staff Duties
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      {modalMode === "create"
+                        ? "Optional: assign an initial department duty when creating this account"
+                        : "Duties linked to this user in Staff & Duties"}
+                    </p>
+                  </div>
+                </div>
+
+                {modalMode === "edit" && editingId && (
+                  <>
+                    {editingUserDuties.length > 0 ? (
+                      <div className="space-y-1.5">
+                        {editingUserDuties.map((d) => (
+                          <div
+                            key={d.id}
+                            className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+                          >
+                            <div>
+                              <span className="font-bold text-slate-900">
+                                {d.department}
+                              </span>{" "}
+                              — {d.duty}
+                              {(d.venue || d.shift) && (
+                                <span className="ml-2 text-slate-400">
+                                  ({[d.venue, d.shift].filter(Boolean).join(" · ")})
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => unlinkDuty(d.id)}
+                              className="text-red-600 hover:underline font-semibold"
+                            >
+                              Unlink
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-xs text-slate-400">
+                        No duties linked yet.
+                      </div>
+                    )}
+
+                    {unlinkedDuties.length > 0 && (
+                      <div className="pt-1">
+                        <select
+                          defaultValue=""
+                          onChange={(e) => {
+                            if (e.target.value) {
+                              linkExistingDuty(e.target.value, editingId, formName);
+                              e.target.value = "";
+                            }
+                          }}
+                          className="input text-xs"
+                        >
+                          <option value="" disabled>
+                            Link an existing unassigned staff duty…
+                          </option>
+                          {unlinkedDuties.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.staff_name} — {d.department}: {d.duty}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                <div className="grid gap-2 sm:grid-cols-4 pt-1">
+                  <input
+                    className="input text-xs"
+                    placeholder="Department"
+                    value={dutyDept}
+                    onChange={(e) => setDutyDept(e.target.value)}
+                  />
+                  <input
+                    className="input text-xs"
+                    placeholder="Duty / role"
+                    value={dutyTitle}
+                    onChange={(e) => setDutyTitle(e.target.value)}
+                  />
+                  <input
+                    className="input text-xs"
+                    placeholder="Venue (optional)"
+                    value={dutyVenue}
+                    onChange={(e) => setDutyVenue(e.target.value)}
+                  />
+                  <div className="flex gap-1.5">
+                    <input
+                      className="input text-xs"
+                      placeholder="Shift"
+                      value={dutyShift}
+                      onChange={(e) => setDutyShift(e.target.value)}
+                    />
+                    {modalMode === "edit" && editingId && (
+                      <button
+                        type="button"
+                        onClick={() => addLinkedDuty(editingId, formName)}
+                        disabled={!dutyDept.trim() || !dutyTitle.trim()}
+                        className="btn px-2.5 py-2 text-xs shrink-0"
+                        title="Add linked duty"
+                      >
+                        <Plus size={14} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
 
               {/* Per-user Permission Matrix */}
               <div>
