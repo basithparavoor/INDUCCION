@@ -56,3 +56,84 @@ body {
     @apply bg-[#f9fbfa];
   }
 }
+
+/* Dark Hall Mode global overrides */
+body.dark-hall-mode,
+html.dark-hall-mode body {
+  background: #0f1113;
+  color: #f8fafc;
+}
+
+body.dark-hall-mode main,
+html.dark-hall-mode main {
+  background: #0f1113;
+}
+
+body.dark-hall-mode header,
+html.dark-hall-mode header {
+  background: rgba(24, 24, 27, 0.88) !important;
+  border-color: #27272a !important;
+}
+
+body.dark-hall-mode .card,
+html.dark-hall-mode .card {
+  background: #18181b;
+  border-color: #27272a;
+  color: #f8fafc;
+}
+
+body.dark-hall-mode .input,
+html.dark-hall-mode .input {
+  background: #121215;
+  border-color: #27272a;
+  color: #f8fafc;
+}
+
+body.dark-hall-mode .btn-secondary,
+html.dark-hall-mode .btn-secondary {
+  background: #18181b;
+  border-color: #27272a;
+  color: #e2e8f0;
+}
+
+body.dark-hall-mode .btn-secondary:hover,
+html.dark-hall-mode .btn-secondary:hover {
+  background: #27272a;
+}
+
+body.dark-hall-mode .table th,
+html.dark-hall-mode .table th {
+  background: #121215;
+  color: #94a3b8;
+  border-color: #27272a;
+}
+
+body.dark-hall-mode .table td,
+html.dark-hall-mode .table td {
+  color: #e2e8f0;
+  border-color: #27272a;
+}
+
+body.dark-hall-mode .table tbody tr:hover td,
+html.dark-hall-mode .table tbody tr:hover td {
+  background: #1f2024;
+}
+
+body.dark-hall-mode .text-slate-900,
+body.dark-hall-mode .text-slate-800,
+html.dark-hall-mode .text-slate-900,
+html.dark-hall-mode .text-slate-800 {
+  color: #f8fafc !important;
+}
+
+body.dark-hall-mode .text-slate-700,
+body.dark-hall-mode .text-slate-600,
+html.dark-hall-mode .text-slate-700,
+html.dark-hall-mode .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+
+body.dark-hall-mode .text-slate-500,
+html.dark-hall-mode .text-slate-500 {
+  color: #94a3b8 !important;
+}

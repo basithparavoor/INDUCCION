@@ -1,0 +1,450 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import {
+  SHORTCUT_DEFINITIONS,
+  formatKeyEvent,
+  getDefaultShortcutsConfig,
+  type ShortcutActionId,
+  type ShortcutsConfig,
+} from "@/lib/shortcuts";
+import type { ModuleKey } from "@/lib/permissions";
+import {
+  Command,
+  Keyboard,
+  Search,
+  X,
+  RotateCcw,
+  Pin,
+  ArrowRight,
+  Moon,
+  Sun,
+  PanelLeft,
+  LogOut,
+  Check,
+} from "lucide-react";
+
+export default function ShortcutsModal({
+  mode,
+  config,
+  can,
+  onClose,
+  onModeChange,
+  onConfigChange,
+  onRunAction,
+}: {
+  mode: "palette" | "setup" | null;
+  config: ShortcutsConfig;
+  can: (mod: ModuleKey, action?: "view") => boolean;
+  onClose: () => void;
+  onModeChange: (m: "palette" | "setup") => void;
+  onConfigChange: (next: ShortcutsConfig) => void;
+  onRunAction: (id: ShortcutActionId | "logout") => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [recordingId, setRecordingId] = useState<ShortcutActionId | null>(null);
+
+  useEffect(() => {
+    if (mode) {
+      setQuery("");
+      setActiveIdx(0);
+      setRecordingId(null);
+    }
+  }, [mode]);
+
+  useEffect(() => {
+    if (!recordingId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        setRecordingId(null);
+        return;
+      }
+      const combo = formatKeyEvent(e);
+      if (!combo) return;
+
+      const updatedBindings = { ...config.bindings };
+      (Object.keys(updatedBindings) as ShortcutActionId[]).forEach((k) => {
+        if (k !== recordingId && updatedBindings[k]?.toLowerCase() === combo.toLowerCase()) {
+          updatedBindings[k] = "";
+        }
+      });
+      updatedBindings[recordingId] = combo;
+
+      onConfigChange({ ...config, bindings: updatedBindings });
+      setRecordingId(null);
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [recordingId, config, onConfigChange]);
+
+  const paletteItems = useMemo(() => {
+    const allowedDefs = SHORTCUT_DEFINITIONS.filter((d) =>
+      d.mod ? can(d.mod, "view") : d.id !== "open_palette"
+    );
+    const list: {
+      id: ShortcutActionId | "logout";
+      label: string;
+      category: string;
+      keys?: string;
+    }[] = allowedDefs.map((d) => ({
+      id: d.id,
+      label: d.label,
+      category: d.category,
+      keys: config.bindings[d.id] || "",
+    }));
+
+    list.push({
+      id: "logout",
+      label: "Sign out of workspace",
+      category: "Workspace",
+      keys: "",
+    });
+
+    const q = query.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q)
+    );
+  }, [query, can, config.bindings]);
+
+  useEffect(() => {
+    if (mode !== "palette") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setActiveIdx((i) => (paletteItems.length ? (i + 1) % paletteItems.length : 0));
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setActiveIdx((i) =>
+          paletteItems.length ? (i - 1 + paletteItems.length) % paletteItems.length : 0
+        );
+      } else if (e.key === "Enter" && paletteItems[activeIdx]) {
+        e.preventDefault();
+        onRunAction(paletteItems[activeIdx].id);
+        onClose();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mode, paletteItems, activeIdx, onRunAction, onClose]);
+
+  if (!mode) return null;
+
+  const togglePinned = (id: ShortcutActionId) => {
+    const exists = config.pinnedNav.includes(id);
+    if (exists) {
+      onConfigChange({
+        ...config,
+        pinnedNav: config.pinnedNav.filter((x) => x !== id),
+      });
+    } else if (config.pinnedNav.length < 4) {
+      onConfigChange({
+        ...config,
+        pinnedNav: [...config.pinnedNav, id],
+      });
+    }
+  };
+
+  const resetDefaults = () => {
+    const def = getDefaultShortcutsConfig();
+    onConfigChange({
+      ...config,
+      enabled: true,
+      bindings: def.bindings,
+      pinnedNav: def.pinnedNav,
+    });
+  };
+
+  const navDefs = SHORTCUT_DEFINITIONS.filter(
+    (d) => d.category === "Navigation" && (!d.mod || can(d.mod, "view"))
+  );
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/50 p-4 pt-14 sm:pt-20 backdrop-blur-sm"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !recordingId) onClose();
+      }}
+    >
+      <div className="card w-full max-w-2xl overflow-hidden shadow-2xl">
+        {/* Top Mode Tabs */}
+        <div className="flex items-center justify-between border-b border-[#e8eeea] bg-[#f8faf9] px-5 py-3">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onModeChange("palette")}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+                mode === "palette"
+                  ? "bg-forest text-white shadow-sm"
+                  : "text-slate-600 hover:bg-mint-soft"
+              }`}
+            >
+              <Command size={13} />
+              Quick Command
+            </button>
+            <button
+              type="button"
+              onClick={() => onModeChange("setup")}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+                mode === "setup"
+                  ? "bg-forest text-white shadow-sm"
+                  : "text-slate-600 hover:bg-mint-soft"
+              }`}
+            >
+              <Keyboard size={13} />
+              Shortcuts Setup
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        {mode === "palette" ? (
+          <div>
+            <div className="flex items-center gap-3 border-b border-[#edf2ef] px-5 py-3.5">
+              <Search size={17} className="text-slate-400 shrink-0" />
+              <input
+                autoFocus
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setActiveIdx(0);
+                }}
+                placeholder="Jump to a page or run a workspace command..."
+                className="w-full bg-transparent text-sm text-slate-900 placeholder:text-slate-400 outline-none"
+              />
+              <kbd className="hidden sm:inline-block rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-500">
+                ESC
+              </kbd>
+            </div>
+
+            <div className="max-h-96 overflow-y-auto p-2.5 space-y-1">
+              {paletteItems.length ? (
+                paletteItems.map((item, idx) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onMouseEnter={() => setActiveIdx(idx)}
+                    onClick={() => {
+                      onRunAction(item.id);
+                      onClose();
+                    }}
+                    className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left transition ${
+                      idx === activeIdx
+                        ? "bg-mint-soft text-forest"
+                        : "text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      {item.id === "toggle_dark" ? (
+                        config.darkMode ? (
+                          <Sun size={15} className="text-gold" />
+                        ) : (
+                          <Moon size={15} className="text-slate-400" />
+                        )
+                      ) : item.id === "toggle_sidebar" ? (
+                        <PanelLeft size={15} className="text-slate-400" />
+                      ) : item.id === "logout" ? (
+                        <LogOut size={15} className="text-red-500" />
+                      ) : (
+                        <ArrowRight size={15} className="text-emerald-600" />
+                      )}
+                      <div>
+                        <div className="text-sm font-semibold">{item.label}</div>
+                        <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                          {item.category}
+                        </div>
+                      </div>
+                    </div>
+                    {item.keys && (
+                      <kbd className="rounded-lg border border-[#d6e2dc] bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 shadow-sm">
+                        {item.keys}
+                      </kbd>
+                    )}
+                  </button>
+                ))
+              ) : (
+                <div className="py-10 text-center text-sm text-slate-400">
+                  No matching pages or commands.
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="max-h-[75vh] overflow-y-auto p-6 space-y-6">
+            {/* Master Toggles */}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="flex items-center justify-between rounded-2xl border border-[#e3eae6] bg-[#f8faf9] px-4 py-3 cursor-pointer">
+                <div>
+                  <div className="text-sm font-bold text-slate-900">
+                    Keyboard Shortcuts
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    Enable global key combinations
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.enabled}
+                  onChange={(e) =>
+                    onConfigChange({ ...config, enabled: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-forest"
+                />
+              </label>
+
+              <label className="flex items-center justify-between rounded-2xl border border-[#e3eae6] bg-[#f8faf9] px-4 py-3 cursor-pointer">
+                <div>
+                  <div className="text-sm font-bold text-slate-900">Dark Mode</div>
+                  <div className="text-xs text-slate-500">
+                    OLED dark theme (with pickers)
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.darkMode}
+                  onChange={(e) =>
+                    onConfigChange({ ...config, darkMode: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-forest"
+                />
+              </label>
+            </div>
+
+            {/* Pinned Header Shortcuts */}
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <div>
+                  <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                    <Pin size={14} className="text-gold" />
+                    Pinned Top-Bar Shortcuts
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    Choose up to 4 quick-jump pills displayed in the top bar
+                  </p>
+                </div>
+                <span className="text-xs font-semibold text-forest">
+                  {config.pinnedNav.length}/4 pinned
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {navDefs.map((d) => {
+                  const pinned = config.pinnedNav.includes(d.id);
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => togglePinned(d.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                        pinned
+                          ? "border-forest bg-mint-soft text-forest"
+                          : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                      }`}
+                    >
+                      {pinned && <Check size={12} />}
+                      {d.label.replace("Go to ", "")}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Keybinding Editor */}
+            <div>
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Keybinding Customization
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Click any key badge to record a new shortcut combination
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={resetDefaults}
+                  className="btn-secondary py-1.5 text-xs"
+                >
+                  <RotateCcw size={13} /> Reset defaults
+                </button>
+              </div>
+
+              <div className="overflow-hidden rounded-2xl border border-[#e3eae6]">
+                <table className="table w-full">
+                  <thead>
+                    <tr>
+                      <th>Action</th>
+                      <th>Category</th>
+                      <th className="text-right">Shortcut</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {SHORTCUT_DEFINITIONS.filter((d) =>
+                      d.mod ? can(d.mod, "view") : true
+                    ).map((d) => {
+                      const isRec = recordingId === d.id;
+                      const current = config.bindings[d.id] || "";
+                      return (
+                        <tr key={d.id}>
+                          <td className="font-semibold text-slate-800">{d.label}</td>
+                          <td className="text-xs text-slate-500">{d.category}</td>
+                          <td className="text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setRecordingId(isRec ? null : d.id)}
+                                className={`rounded-full border px-3 py-1 text-xs font-bold transition ${
+                                  isRec
+                                    ? "border-emerald-500 bg-emerald-50 text-emerald-700 animate-pulse"
+                                    : "border-slate-200 bg-white text-slate-700 hover:border-forest"
+                                }`}
+                              >
+                                {isRec
+                                  ? "Press keys…"
+                                  : current || "Unbound (click to set)"}
+                              </button>
+                              {current && !isRec && (
+                                <button
+                                  type="button"
+                                  title="Clear shortcut"
+                                  onClick={() =>
+                                    onConfigChange({
+                                      ...config,
+                                      bindings: { ...config.bindings, [d.id]: "" },
+                                    })
+                                  }
+                                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-red-600"
+                                >
+                                  <X size={13} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -16,11 +16,28 @@ import {
   ShieldCheck,
   ChevronRight,
   UserCog,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Command,
+  Keyboard,
+  Moon,
+  Sun,
 } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "./Providers";
 import type { ModuleKey } from "@/lib/permissions";
+import {
+  SHORTCUT_DEFINITIONS,
+  getDefaultShortcutsConfig,
+  isTypingTarget,
+  loadShortcutsConfig,
+  matchesShortcut,
+  saveShortcutsConfig,
+  type ShortcutActionId,
+  type ShortcutsConfig,
+} from "@/lib/shortcuts";
+import ShortcutsModal from "./ShortcutsModal";
 
 const navGroups: {
   title: string;
@@ -59,19 +76,99 @@ const pageTitles: Record<string, { title: string; subtitle: string }> = {
   "/schedule": { title: "Programme Schedule", subtitle: "Sessions, venues & leads" },
   "/staff": { title: "Staff & Duties", subtitle: "Departments & shift assignments" },
   "/reports": { title: "Reports & Analytics", subtitle: "PDF & CSV data exports" },
-  "/users": { title: "Users, Roles & Permissions", subtitle: "Access governance & roles" },
+  "/users": { title: "Users, Staff & Permissions", subtitle: "Access governance & roles" },
 };
 
 export default function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [modalMode, setModalMode] = useState<"palette" | "setup" | null>(null);
+  const [config, setConfig] = useState<ShortcutsConfig>(() =>
+    getDefaultShortcutsConfig()
+  );
+  const [hydrated, setHydrated] = useState(false);
+
   const { profile, session, can } = useAuth();
 
-  const logout = async () => {
+  useEffect(() => {
+    setConfig(loadShortcutsConfig());
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveShortcutsConfig(config);
+    document.documentElement.classList.toggle("dark-hall-mode", config.darkMode);
+    document.body.classList.toggle("dark-hall-mode", config.darkMode);
+  }, [config, hydrated]);
+
+  const logout = useCallback(async () => {
     await supabase.auth.signOut();
     router.push("/login");
-  };
+  }, [router]);
+
+  const updateConfig = useCallback((next: ShortcutsConfig) => {
+    setConfig(next);
+  }, []);
+
+  const runAction = useCallback(
+    (id: ShortcutActionId | "logout") => {
+      if (id === "logout") {
+        logout();
+        return;
+      }
+      if (id === "toggle_sidebar") {
+        setConfig((c) => ({ ...c, sidebarCollapsed: !c.sidebarCollapsed }));
+        return;
+      }
+      if (id === "open_palette") {
+        setModalMode((m) => (m === "palette" ? null : "palette"));
+        return;
+      }
+      if (id === "open_setup") {
+        setModalMode((m) => (m === "setup" ? null : "setup"));
+        return;
+      }
+      if (id === "toggle_dark") {
+        setConfig((c) => ({ ...c, darkMode: !c.darkMode }));
+        return;
+      }
+      const def = SHORTCUT_DEFINITIONS.find((d) => d.id === id);
+      if (def?.href && (!def.mod || can(def.mod, "view"))) {
+        router.push(def.href);
+      }
+    },
+    [can, logout, router]
+  );
+
+  useEffect(() => {
+    if (!config.enabled) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (modalMode) return;
+      const typing = isTypingTarget(e.target);
+      const hasModifier = e.ctrlKey || e.metaKey || e.altKey;
+      if (typing && !hasModifier) return;
+
+      for (const def of SHORTCUT_DEFINITIONS) {
+        const binding = config.bindings[def.id];
+        if (!binding) continue;
+        if (matchesShortcut(e, binding)) {
+          if (typing && !["open_palette", "toggle_sidebar"].includes(def.id)) {
+            continue;
+          }
+          e.preventDefault();
+          runAction(def.id);
+          return;
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [config.enabled, config.bindings, modalMode, runAction]);
+
+  const collapsed = config.sidebarCollapsed && !open;
 
   const displayName =
     profile?.full_name || session?.user?.email?.split("@")[0] || "Camp User";
@@ -87,33 +184,70 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     subtitle: "21–24 December 2026 · Thaiba Garden College",
   };
 
+  const pinnedItems = config.pinnedNav
+    .map((id) => SHORTCUT_DEFINITIONS.find((d) => d.id === id))
+    .filter(
+      (d): d is NonNullable<typeof d> =>
+        Boolean(d && d.href && (!d.mod || can(d.mod, "view")))
+    );
+
   return (
     <div className="min-h-screen bg-[#f6f8f6] md:flex">
       <aside
         className={`${
-          open ? "fixed inset-y-0 left-0 z-50 flex" : "hidden"
-        } w-72 flex-col bg-gradient-to-b from-[#0c2b24] via-forest to-[#0e322a] text-white shadow-2xl md:sticky md:top-0 md:flex md:h-screen`}
+          open ? "fixed inset-y-0 left-0 z-50 flex w-72" : "hidden"
+        } ${
+          collapsed ? "md:w-[78px]" : "md:w-72"
+        } flex-col bg-gradient-to-b from-[#0c2b24] via-forest to-[#0e322a] text-white shadow-2xl transition-all duration-200 md:sticky md:top-0 md:flex md:h-screen`}
       >
-        <div className="relative overflow-hidden border-b border-white/10 px-6 py-6">
+        {/* Brand Header */}
+        <div
+          className={`relative overflow-hidden border-b border-white/10 ${
+            collapsed ? "px-3 py-5" : "px-5 py-5"
+          }`}
+        >
           <div className="pointer-events-none absolute -right-8 -top-8 h-28 w-28 rounded-full bg-gold/15 blur-2xl" />
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-white p-1 shadow-sm ring-1 ring-gold/30">
+          <div
+            className={`flex items-center ${
+              collapsed ? "flex-col gap-3" : "justify-between"
+            }`}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white p-1 shadow-sm ring-1 ring-gold/30">
                 <img
                   src="/logo.jpg"
                   alt="INDUCCION 5.0 Logo"
                   className="h-full w-full object-contain"
                 />
               </div>
-              <div>
-                <div className="text-lg font-extrabold tracking-tight text-white">
-                  INDUCCION <span className="text-gold-light">5.0</span>
+              {!collapsed && (
+                <div className="min-w-0">
+                  <div className="truncate text-lg font-extrabold tracking-tight text-white">
+                    INDUCCION <span className="text-gold-light">5.0</span>
+                  </div>
+                  <div className="truncate text-[10px] font-semibold uppercase tracking-[0.2em] text-white/55">
+                    Camp Management
+                  </div>
                 </div>
-                <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/55">
-                  Camp Management
-                </div>
-              </div>
+              )}
             </div>
+
+            <button
+              type="button"
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              title={
+                collapsed
+                  ? `Expand sidebar (${config.bindings.toggle_sidebar || "Ctrl+B"})`
+                  : `Collapse sidebar (${config.bindings.toggle_sidebar || "Ctrl+B"})`
+              }
+              onClick={() =>
+                setConfig((c) => ({ ...c, sidebarCollapsed: !c.sidebarCollapsed }))
+              }
+              className="hidden md:inline-flex rounded-lg p-1.5 text-white/65 hover:bg-white/10 hover:text-white transition"
+            >
+              {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+            </button>
+
             <button
               aria-label="Close navigation"
               onClick={() => setOpen(false)}
@@ -124,15 +258,20 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
 
-        <nav className="flex-1 space-y-6 overflow-y-auto px-3.5 py-5">
+        {/* Navigation Groups */}
+        <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-5">
           {navGroups.map((group) => {
             const visibleItems = group.items.filter((it) => can(it.mod, "view"));
             if (!visibleItems.length) return null;
             return (
               <div key={group.title}>
-                <div className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-white/40">
-                  {group.title}
-                </div>
+                {!collapsed ? (
+                  <div className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-white/40">
+                    {group.title}
+                  </div>
+                ) : (
+                  <div className="mx-3 mb-2 border-t border-white/10" />
+                )}
                 <div className="space-y-1">
                   {visibleItems.map(({ label, href, icon: Icon }) => {
                     const active = path === href;
@@ -140,25 +279,32 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                       <Link
                         key={href}
                         href={href}
+                        title={collapsed ? label : undefined}
                         onClick={() => setOpen(false)}
-                        className={`group flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 ${
+                        className={`group flex items-center rounded-xl transition-all duration-150 ${
+                          collapsed
+                            ? "justify-center px-2 py-2.5"
+                            : "justify-between px-3.5 py-2.5"
+                        } text-sm ${
                           active
                             ? "bg-white font-semibold text-forest shadow-md"
                             : "text-white/75 hover:bg-white/10 hover:text-white"
                         }`}
                       >
-                        <span className="flex items-center gap-3">
+                        <span className="flex items-center gap-3 min-w-0">
                           <Icon
-                            size={17}
-                            className={
+                            size={18}
+                            className={`shrink-0 ${
                               active
                                 ? "text-forest"
                                 : "text-white/60 transition-colors group-hover:text-gold-light"
-                            }
+                            }`}
                           />
-                          {label}
+                          {!collapsed && <span className="truncate">{label}</span>}
                         </span>
-                        {active && <ChevronRight size={14} className="text-gold" />}
+                        {!collapsed && active && (
+                          <ChevronRight size={14} className="text-gold shrink-0" />
+                        )}
                       </Link>
                     );
                   })}
@@ -168,25 +314,71 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        <div className="border-t border-white/10 bg-black/15 p-4">
-          <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gold/20 text-xs font-bold text-gold-light ring-1 ring-gold/30">
-              {initials || "CU"}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-semibold text-white">{displayName}</div>
-              <div className="truncate text-[11px] font-medium capitalize text-emerald-200/70">
-                {roleLabel}
+        {/* Footer Controls */}
+        <div className="border-t border-white/10 bg-black/15 p-3 space-y-2">
+          {!collapsed ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setModalMode("setup")}
+                className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-white/80 transition hover:bg-white/10 hover:text-white"
+              >
+                <span className="flex items-center gap-2">
+                  <Keyboard size={14} className="text-gold-light" />
+                  Shortcuts Setup
+                </span>
+                <kbd className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-white/70">
+                  {config.bindings.open_setup || "Alt+/"}
+                </kbd>
+              </button>
+
+              <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gold/20 text-xs font-bold text-gold-light ring-1 ring-gold/30">
+                  {initials || "CU"}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-semibold text-white">
+                    {displayName}
+                  </div>
+                  <div className="truncate text-[11px] font-medium capitalize text-emerald-200/70">
+                    {roleLabel}
+                  </div>
+                </div>
               </div>
+
+              <button
+                onClick={logout}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 px-3 py-2 text-xs font-semibold text-white/75 transition hover:border-white/20 hover:bg-white/10 hover:text-white"
+              >
+                <LogOut size={14} />
+                Sign out
+              </button>
+            </>
+          ) : (
+            <div className="flex flex-col items-center gap-2">
+              <button
+                type="button"
+                title="Shortcuts Setup"
+                onClick={() => setModalMode("setup")}
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-gold-light hover:bg-white/10"
+              >
+                <Keyboard size={16} />
+              </button>
+              <div
+                title={`${displayName} (${roleLabel})`}
+                className="flex h-10 w-10 items-center justify-center rounded-xl bg-gold/20 text-xs font-bold text-gold-light ring-1 ring-gold/30"
+              >
+                {initials || "CU"}
+              </div>
+              <button
+                title="Sign out"
+                onClick={logout}
+                className="flex h-9 w-10 items-center justify-center rounded-xl border border-white/10 text-white/75 hover:bg-white/10 hover:text-white"
+              >
+                <LogOut size={15} />
+              </button>
             </div>
-          </div>
-          <button
-            onClick={logout}
-            className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 px-3 py-2 text-xs font-semibold text-white/75 transition hover:border-white/20 hover:bg-white/10 hover:text-white"
-          >
-            <LogOut size={14} />
-            Sign out
-          </button>
+          )}
         </div>
       </aside>
 
@@ -199,8 +391,8 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       )}
 
       <main className="min-w-0 flex-1">
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-[#e4ebe7] bg-white/85 px-5 backdrop-blur-md md:px-8">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-[#e4ebe7] bg-white/85 px-4 backdrop-blur-md md:px-8">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               aria-label="Open menu"
               className="rounded-xl border border-slate-200 p-2 text-slate-700 hover:bg-slate-50 md:hidden"
@@ -208,27 +400,106 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             >
               {open ? <X size={18} /> : <Menu size={18} />}
             </button>
-            <div>
-              <div className="text-sm font-bold text-slate-900">{activeMeta.title}</div>
-              <div className="text-xs text-slate-500">{activeMeta.subtitle}</div>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-bold text-slate-900">
+                {activeMeta.title}
+              </div>
+              <div className="truncate text-xs text-slate-500">
+                {activeMeta.subtitle}
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="hidden items-center gap-2 rounded-full border border-[#dce6e0] bg-[#f7faf8] px-3.5 py-1.5 text-xs font-medium text-slate-600 sm:flex">
-              <CalendarDays size={13} className="text-gold" />
-              21–24 Dec 2026 · Thaiba Garden
-            </div>
-            <div className="flex items-center gap-2 rounded-full border border-emerald-200/80 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-forest">
+          {/* Pinned Shortcuts + Quick Command + Dark Mode */}
+          <div className="flex items-center gap-2">
+            {pinnedItems.length > 0 && (
+              <div className="hidden xl:flex items-center gap-1.5 rounded-full border border-[#e3eae6] bg-[#f7faf8] px-2 py-1">
+                {pinnedItems.map((item) => {
+                  const isActive = path === item.href;
+                  const bind = config.bindings[item.id];
+                  return (
+                    <Link
+                      key={item.id}
+                      href={item.href!}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold transition ${
+                        isActive
+                          ? "bg-forest text-white shadow-sm"
+                          : "text-slate-600 hover:bg-mint-soft hover:text-forest"
+                      }`}
+                    >
+                      <span>{item.label.replace("Go to ", "")}</span>
+                      {bind && (
+                        <span
+                          className={`text-[10px] ${
+                            isActive ? "text-white/75" : "text-slate-400"
+                          }`}
+                        >
+                          {bind}
+                        </span>
+                      )}
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setModalMode("palette")}
+              title="Quick Command Palette"
+              className="inline-flex items-center gap-2 rounded-full border border-[#dce6e0] bg-[#f7faf8] px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-forest hover:bg-mint-soft"
+            >
+              <Command size={13} className="text-forest" />
+              <span className="hidden sm:inline">Quick Jump</span>
+              <kbd className="hidden md:inline-block rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-500 border border-slate-200">
+                {config.bindings.open_palette || "Ctrl+K"}
+              </kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setModalMode("setup")}
+              title="Shortcuts Setup"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#dce6e0] bg-[#f7faf8] p-2 text-slate-600 transition hover:border-forest hover:bg-mint-soft hover:text-forest"
+            >
+              <Keyboard size={14} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setConfig((c) => ({ ...c, darkMode: !c.darkMode }))
+              }
+              title={config.darkMode ? "Switch to Light Mode" : "Switch to Dark Mode"}
+              className="inline-flex items-center justify-center rounded-full border border-[#dce6e0] bg-[#f7faf8] p-2 text-slate-600 transition hover:border-forest hover:bg-mint-soft hover:text-forest"
+            >
+              {config.darkMode ? (
+                <Sun size={14} className="text-gold" />
+              ) : (
+                <Moon size={14} />
+              )}
+            </button>
+
+            <div className="hidden lg:flex items-center gap-2 rounded-full border border-emerald-200/80 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-forest">
               <span className="h-2 w-2 rounded-full bg-emerald-500" />
               <ShieldCheck size={13} />
-              <span className="hidden sm:inline">Secure workspace</span>
+              <span>Secure</span>
             </div>
           </div>
         </header>
 
         <div className="mx-auto max-w-[1440px] p-5 md:p-8">{children}</div>
       </main>
+
+      <ShortcutsModal
+        mode={modalMode}
+        config={config}
+        can={can}
+        onClose={() => setModalMode(null)}
+        onModeChange={setModalMode}
+        onConfigChange={updateConfig}
+        onRunAction={runAction}
+      />
     </div>
   );
 }
