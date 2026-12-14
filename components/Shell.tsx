@@ -194,7 +194,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-[#f6f8f6] md:flex">
       <aside
-        className={`${
+        className={`festos-sidebar ${
           open ? "fixed inset-y-0 left-0 z-50 flex w-72" : "hidden"
         } ${
           collapsed ? "md:w-[78px]" : "md:w-72"
@@ -259,7 +259,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         </div>
 
         {/* Navigation Groups */}
-        <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-5">
+        <nav className="no-scrollbar flex-1 space-y-4 overflow-y-auto px-3 py-4">
           {navGroups.map((group) => {
             const visibleItems = group.items.filter((it) => can(it.mod, "view"));
             if (!visibleItems.length) return null;
@@ -283,11 +283,11 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                         onClick={() => setOpen(false)}
                         className={`group flex items-center rounded-xl transition-all duration-150 ${
                           collapsed
-                            ? "justify-center px-2 py-2.5"
-                            : "justify-between px-3.5 py-2.5"
+                            ? "justify-center px-2 py-2"
+                            : "justify-between px-3.5 py-2"
                         } text-sm ${
                           active
-                            ? "bg-white font-semibold text-forest shadow-md"
+                            ? "festos-nav-active bg-white font-semibold text-forest shadow-md"
                             : "text-white/75 hover:bg-white/10 hover:text-white"
                         }`}
                       >
@@ -423,7 +423,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                       href={item.href!}
                       className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold transition ${
                         isActive
-                          ? "bg-forest text-white shadow-sm"
+                          ? "festos-nav-active bg-forest text-white shadow-sm"
                           : "text-slate-600 hover:bg-mint-soft hover:text-forest"
                       }`}
                     >
