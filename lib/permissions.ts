@@ -16,20 +16,27 @@ export type ModulePermission = Record<ActionKey, boolean>;
 export type PermissionMatrix = Record<ModuleKey, ModulePermission>;
 export type PartialPermissionMatrix = Partial<Record<ModuleKey, Partial<ModulePermission>>>;
 
-export const ALL_ROLES: { value: Role; label: string; description: string }[] = [
-  { value: "super_admin", label: "Super Admin", description: "Full system, user, role & data control" },
-  { value: "camp_director", label: "Camp Director", description: "Full camp operations & audit visibility" },
-  { value: "camp_coordinator", label: "Camp Coordinator", description: "Manage students, teams, schedule & staff" },
-  { value: "registration", label: "Registration", description: "Student intake & attendance desk" },
-  { value: "academic", label: "Academic", description: "Programme schedule & sessions" },
-  { value: "volunteer_coordinator", label: "Volunteer Coordinator", description: "Teams & volunteer allocation" },
-  { value: "team_mentor", label: "Team Mentor", description: "Student roster & attendance marking" },
-  { value: "department_supervisor", label: "Department Supervisor", description: "Department tasks & attendance marking" },
-  { value: "finance", label: "Finance", description: "Operational & financial reporting" },
-  { value: "medical", label: "Medical", description: "Read camp & student emergency contacts" },
-  { value: "accommodation", label: "Accommodation", description: "Read student & team allocation" },
-  { value: "dining", label: "Dining", description: "Read student & headcount records" },
-  { value: "viewer", label: "Viewer", description: "Read-only operational visibility" },
+export type RoleDefinition = {
+  value: Role;
+  label: string;
+  description: string;
+  isSystem: boolean;
+};
+
+export const ALL_ROLES: RoleDefinition[] = [
+  { value: "super_admin", label: "Super Admin", description: "Full system, user, role & data control", isSystem: true },
+  { value: "camp_director", label: "Camp Director", description: "Full camp operations & audit visibility", isSystem: true },
+  { value: "camp_coordinator", label: "Camp Coordinator", description: "Manage students, teams, schedule & staff", isSystem: true },
+  { value: "registration", label: "Registration", description: "Student intake & attendance desk", isSystem: true },
+  { value: "academic", label: "Academic", description: "Programme schedule & sessions", isSystem: true },
+  { value: "volunteer_coordinator", label: "Volunteer Coordinator", description: "Teams & volunteer allocation", isSystem: true },
+  { value: "team_mentor", label: "Team Mentor", description: "Student roster & attendance marking", isSystem: true },
+  { value: "department_supervisor", label: "Department Supervisor", description: "Department tasks & attendance marking", isSystem: true },
+  { value: "finance", label: "Finance", description: "Operational & financial reporting", isSystem: true },
+  { value: "medical", label: "Medical", description: "Read camp & student emergency contacts", isSystem: true },
+  { value: "accommodation", label: "Accommodation", description: "Read student & team allocation", isSystem: true },
+  { value: "dining", label: "Dining", description: "Read student & headcount records", isSystem: true },
+  { value: "viewer", label: "Viewer", description: "Read-only operational visibility", isSystem: true },
 ];
 
 export const PERMISSION_MODULES: { key: ModuleKey; label: string }[] = [
@@ -158,7 +165,7 @@ export function resolvePermissions(
   roleTemplates: Record<string, PartialPermissionMatrix> = {},
   userOverrides: PartialPermissionMatrix | null | undefined = null
 ): PermissionMatrix {
-  const safeRole = (ALL_ROLES.some((r) => r.value === role) ? role : "viewer") as Role;
+  const safeRole = (role || "viewer") as Role;
   if (safeRole === "super_admin") return buildAllPermissions();
 
   const defaults = getDefaultRolePermissions(safeRole);
@@ -174,4 +181,37 @@ export function resolvePermissions(
     };
   }
   return result;
+}
+
+export function slugifyRoleName(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+export function mergeRolesList(
+  dbRows: { role: string; display_name?: string | null; description?: string | null; is_system?: boolean }[]
+): RoleDefinition[] {
+  const map = new Map<string, RoleDefinition>();
+  ALL_ROLES.forEach((r) => map.set(r.value, { ...r }));
+  dbRows.forEach((row) => {
+    const existing = map.get(row.role);
+    if (existing) {
+      map.set(row.role, {
+        ...existing,
+        label: row.display_name || existing.label,
+        description: row.description || existing.description,
+      });
+    } else {
+      map.set(row.role, {
+        value: row.role,
+        label: row.display_name || row.role.replaceAll("_", " "),
+        description: row.description || "Custom camp role",
+        isSystem: Boolean(row.is_system),
+      });
+    }
+  });
+  return Array.from(map.values());
 }

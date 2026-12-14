@@ -4,9 +4,11 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import ModulePage, { type ModuleColumn, type ModuleField } from "@/components/ModulePage";
 import { supabase } from "@/lib/supabase";
+import { useAuth } from "@/components/Providers";
 import { UserCog } from "lucide-react";
 
 export default function Staff() {
+  const { rolesList } = useAuth();
   const [profiles, setProfiles] = useState<
     { id: string; full_name: string; email: string | null; role: string }[]
   >([]);
@@ -20,15 +22,20 @@ export default function Staff() {
       .then(({ data }) => setProfiles(data || []));
   }, []);
 
+  const roleLabelMap = useMemo(
+    () => new Map(rolesList.map((r) => [r.value, r.label])),
+    [rolesList]
+  );
+
   const profileMap = useMemo(
     () =>
       new Map(
         profiles.map((p) => [
           p.id,
-          `${p.full_name} (${(p.role || "").replaceAll("_", " ")})`,
+          `${p.full_name} (${roleLabelMap.get(p.role) || (p.role || "").replaceAll("_", " ")})`,
         ])
       ),
-    [profiles]
+    [profiles, roleLabelMap]
   );
 
   const profileById = useMemo(
@@ -56,10 +63,9 @@ export default function Staff() {
       type: "select",
       options: profiles.map((p) => ({
         value: p.id,
-        label: `${p.full_name}${p.email ? ` · ${p.email}` : ""} (${p.role.replaceAll(
-          "_",
-          " "
-        )})`,
+        label: `${p.full_name}${p.email ? ` · ${p.email}` : ""} (${
+          roleLabelMap.get(p.role) || p.role.replaceAll("_", " ")
+        })`,
       })),
     },
     { key: "staff_name", label: "Staff name", required: true },

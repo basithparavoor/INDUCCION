@@ -89,7 +89,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   );
   const [hydrated, setHydrated] = useState(false);
 
-  const { profile, session, can } = useAuth();
+  const { profile, session, can, rolesList } = useAuth();
 
   useEffect(() => {
     setConfig(loadShortcutsConfig());
@@ -178,7 +178,9 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     .slice(0, 2)
     .map((p: string) => p[0]?.toUpperCase())
     .join("");
-  const roleLabel = (profile?.role || "staff").replaceAll("_", " ");
+  const roleLabel =
+    rolesList.find((r) => r.value === profile?.role)?.label ||
+    (profile?.role || "staff").replaceAll("_", " ");
   const activeMeta = pageTitles[path] || {
     title: "Camp Operations",
     subtitle: "21–24 December 2026 · Thaiba Garden College",

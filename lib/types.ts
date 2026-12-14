@@ -1,4 +1,4 @@
-export type Role =
+export type SystemRole =
   | "super_admin"
   | "camp_director"
   | "camp_coordinator"
@@ -12,6 +12,8 @@ export type Role =
   | "accommodation"
   | "dining"
   | "viewer";
+
+export type Role = SystemRole | (string & {});
 
 export type Student = {
   id: string;

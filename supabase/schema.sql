@@ -191,3 +191,65 @@ create policy "admin delete attendance" on public.attendance_records for delete 
 grant select, insert, update, delete on public.role_permissions to authenticated;
 
 alter table public.staff_assignments add column if not exists profile_id uuid references public.profiles(id) on delete set null;
+
+-- Custom roles with display names and module-level RLS support.
+alter table public.profiles alter column role drop default;
+alter table public.profiles alter column role type text using role::text;
+alter table public.profiles alter column role set default 'viewer';
+
+alter table public.role_permissions alter column role type text using role::text;
+alter table public.role_permissions add column if not exists display_name text;
+alter table public.role_permissions add column if not exists description text;
+alter table public.role_permissions add column if not exists is_system boolean not null default false;
+alter table public.role_permissions add column if not exists created_at timestamptz not null default now();
+
+create or replace function public.has_role(allowed public.app_role[])
+returns boolean language sql stable security definer set search_path=public
+as $$ select exists(select 1 from public.profiles p where p.id=auth.uid() and p.active=true and p.role = any(allowed::text[])) $$;
+
+create or replace function public.has_module_access(mod text, act text)
+returns boolean language sql stable security definer set search_path=public
+as $$
+  select exists(
+    select 1
+    from public.profiles p
+    left join public.role_permissions rp on rp.role = p.role
+    where p.id = auth.uid()
+      and p.active = true
+      and (
+        p.role = 'super_admin'
+        or coalesce(
+          (p.permissions -> mod ->> act)::boolean,
+          (rp.permissions -> mod ->> act)::boolean,
+          false
+        )
+      )
+  )
+$$;
+
+drop policy if exists "coord manage teams" on public.teams;
+create policy "coord insert teams" on public.teams for insert to authenticated with check(public.has_role(array['super_admin','camp_director','camp_coordinator','volunteer_coordinator']::public.app_role[]) or public.has_module_access('teams','create'));
+create policy "coord update teams" on public.teams for update to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator','volunteer_coordinator']::public.app_role[]) or public.has_module_access('teams','edit')) with check(public.has_role(array['super_admin','camp_director','camp_coordinator','volunteer_coordinator']::public.app_role[]) or public.has_module_access('teams','edit'));
+create policy "coord delete teams" on public.teams for delete to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator','volunteer_coordinator']::public.app_role[]) or public.has_module_access('teams','delete'));
+
+drop policy if exists "registration and admin manage students" on public.students;
+create policy "students insert policy" on public.students for insert to authenticated with check(public.has_role(array['super_admin','camp_director','camp_coordinator','registration']::public.app_role[]) or public.has_module_access('students','create'));
+create policy "students update policy" on public.students for update to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator','registration']::public.app_role[]) or public.has_module_access('students','edit')) with check(public.has_role(array['super_admin','camp_director','camp_coordinator','registration']::public.app_role[]) or public.has_module_access('students','edit'));
+create policy "students delete policy" on public.students for delete to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator','registration']::public.app_role[]) or public.has_module_access('students','delete'));
+
+drop policy if exists "academic and admin manage sessions" on public.sessions;
+create policy "sessions insert policy" on public.sessions for insert to authenticated with check(public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[]) or public.has_module_access('schedule','create'));
+create policy "sessions update policy" on public.sessions for update to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[]) or public.has_module_access('schedule','edit')) with check(public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[]) or public.has_module_access('schedule','edit'));
+create policy "sessions delete policy" on public.sessions for delete to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[]) or public.has_module_access('schedule','delete'));
+
+drop policy if exists "staff mark attendance" on public.attendance_records;
+drop policy if exists "staff update attendance" on public.attendance_records;
+drop policy if exists "admin delete attendance" on public.attendance_records;
+create policy "staff mark attendance" on public.attendance_records for insert to authenticated with check(public.has_role(array['super_admin','camp_director','camp_coordinator','registration','team_mentor','department_supervisor']::public.app_role[]) or public.has_module_access('attendance','create'));
+create policy "staff update attendance" on public.attendance_records for update to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator','registration','team_mentor','department_supervisor']::public.app_role[]) or public.has_module_access('attendance','edit')) with check(public.has_role(array['super_admin','camp_director','camp_coordinator','registration','team_mentor','department_supervisor']::public.app_role[]) or public.has_module_access('attendance','edit'));
+create policy "admin delete attendance" on public.attendance_records for delete to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]) or public.has_module_access('attendance','delete'));
+
+drop policy if exists "coord manage assignments" on public.staff_assignments;
+create policy "staff insert policy" on public.staff_assignments for insert to authenticated with check(public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]) or public.has_module_access('staff','create'));
+create policy "staff update policy" on public.staff_assignments for update to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]) or public.has_module_access('staff','edit')) with check(public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]) or public.has_module_access('staff','edit'));
+create policy "staff delete policy" on public.staff_assignments for delete to authenticated using(public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]) or public.has_module_access('staff','delete'));

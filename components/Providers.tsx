@@ -4,11 +4,14 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import type { Session } from "@supabase/supabase-js";
 import {
+  ALL_ROLES,
+  mergeRolesList,
   resolvePermissions,
   type ActionKey,
   type ModuleKey,
   type PartialPermissionMatrix,
   type PermissionMatrix,
+  type RoleDefinition,
 } from "@/lib/permissions";
 
 type Ctx = {
@@ -16,6 +19,7 @@ type Ctx = {
   profile: any;
   permissions: PermissionMatrix;
   roleTemplates: Record<string, PartialPermissionMatrix>;
+  rolesList: RoleDefinition[];
   loading: boolean;
   can: (mod: ModuleKey, action?: ActionKey) => boolean;
   refresh: () => Promise<void>;
@@ -28,6 +32,7 @@ const AuthContext = createContext<Ctx>({
   profile: null,
   permissions: defaultPerms,
   roleTemplates: {},
+  rolesList: ALL_ROLES,
   loading: true,
   can: () => false,
   refresh: async () => {},
@@ -39,6 +44,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [roleTemplates, setRoleTemplates] = useState<
     Record<string, PartialPermissionMatrix>
   >({});
+  const [rolesList, setRolesList] = useState<RoleDefinition[]>(ALL_ROLES);
   const [loading, setLoading] = useState(true);
 
   const refresh = async () => {
@@ -51,7 +57,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
           .select("*")
           .eq("id", data.session.user.id)
           .single(),
-        supabase.from("role_permissions").select("role,permissions"),
+        supabase
+          .from("role_permissions")
+          .select("role,display_name,description,is_system,permissions")
+          .order("created_at", { ascending: true }),
       ]);
       setProfile(p || null);
       const tplMap: Record<string, PartialPermissionMatrix> = {};
@@ -59,9 +68,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
         tplMap[row.role] = row.permissions || {};
       });
       setRoleTemplates(tplMap);
+      setRolesList(mergeRolesList(rps || []));
     } else {
       setProfile(null);
       setRoleTemplates({});
+      setRolesList(ALL_ROLES);
     }
     setLoading(false);
   };
@@ -89,7 +100,16 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ session, profile, permissions, roleTemplates, loading, can, refresh }}
+      value={{
+        session,
+        profile,
+        permissions,
+        roleTemplates,
+        rolesList,
+        loading,
+        can,
+        refresh,
+      }}
     >
       {children}
     </AuthContext.Provider>

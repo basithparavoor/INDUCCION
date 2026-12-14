@@ -5,11 +5,11 @@ import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import {
-  ALL_ROLES,
   PERMISSION_ACTIONS,
   PERMISSION_MODULES,
   getDefaultRolePermissions,
   resolvePermissions,
+  slugifyRoleName,
   type ActionKey,
   type ModuleKey,
   type PartialPermissionMatrix,
@@ -32,6 +32,7 @@ import {
   RotateCcw,
   BriefcaseBusiness,
   Plus,
+  Tag,
 } from "lucide-react";
 
 type UserRow = {
@@ -56,7 +57,7 @@ type StaffAssignment = {
 };
 
 export default function UsersPage() {
-  const { session, profile, roleTemplates, can, refresh } = useAuth();
+  const { session, profile, roleTemplates, rolesList, can, refresh } = useAuth();
   const isSuperAdmin = profile?.role === "super_admin";
   const canView = can("users", "view");
 
@@ -95,10 +96,35 @@ export default function UsersPage() {
   const [roleMatrix, setRoleMatrix] = useState<PermissionMatrix>(() =>
     resolvePermissions("camp_coordinator", roleTemplates)
   );
+  const [editRoleName, setEditRoleName] = useState("");
+  const [editRoleDesc, setEditRoleDesc] = useState("");
+
+  // Add Custom Role Modal State
+  const [roleModalOpen, setRoleModalOpen] = useState(false);
+  const [newRoleName, setNewRoleName] = useState("");
+  const [newRoleSlug, setNewRoleSlug] = useState("");
+  const [newRoleSlugEdited, setNewRoleSlugEdited] = useState(false);
+  const [newRoleDesc, setNewRoleDesc] = useState("");
+  const [copyFromRole, setCopyFromRole] = useState<Role>("viewer");
+
+  const roleMap = useMemo(
+    () => new Map(rolesList.map((r) => [r.value, r])),
+    [rolesList]
+  );
+
+  const selectedRoleDef = roleMap.get(selectedRole) || {
+    value: selectedRole,
+    label: selectedRole.replaceAll("_", " "),
+    description: "Custom camp role",
+    isSystem: false,
+  };
 
   useEffect(() => {
     setRoleMatrix(resolvePermissions(selectedRole, roleTemplates));
-  }, [selectedRole, roleTemplates]);
+    const def = roleMap.get(selectedRole);
+    setEditRoleName(def?.label || selectedRole.replaceAll("_", " "));
+    setEditRoleDesc(def?.description || "");
+  }, [selectedRole, roleTemplates, roleMap]);
 
   const loadDuties = async () => {
     const { data } = await supabase
@@ -380,6 +406,9 @@ export default function UsersPage() {
     setFeedback(null);
     const { error } = await supabase.from("role_permissions").upsert({
       role: selectedRole,
+      display_name: editRoleName.trim() || selectedRoleDef.label,
+      description: editRoleDesc.trim() || selectedRoleDef.description,
+      is_system: selectedRoleDef.isSystem,
       permissions: roleMatrix,
       updated_at: new Date().toISOString(),
     });
@@ -388,7 +417,7 @@ export default function UsersPage() {
     } else {
       setFeedback({
         type: "ok",
-        text: `Saved permission template for role "${selectedRole.replaceAll("_", " ")}".`,
+        text: `Saved role "${editRoleName.trim() || selectedRoleDef.label}".`,
       });
       await refresh();
     }
@@ -397,6 +426,89 @@ export default function UsersPage() {
 
   const resetRoleTemplate = () => {
     setRoleMatrix(getDefaultRolePermissions(selectedRole));
+  };
+
+  const openCreateRoleModal = () => {
+    setNewRoleName("");
+    setNewRoleSlug("");
+    setNewRoleSlugEdited(false);
+    setNewRoleDesc("");
+    setCopyFromRole("viewer");
+    setRoleModalOpen(true);
+  };
+
+  const createCustomRole = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const displayName = newRoleName.trim();
+    const slug = slugifyRoleName(newRoleSlug || displayName);
+    if (!displayName || !slug) {
+      setFeedback({ type: "err", text: "Please enter a valid role name." });
+      return;
+    }
+    if (roleMap.has(slug)) {
+      setFeedback({
+        type: "err",
+        text: `A role with key "${slug}" already exists.`,
+      });
+      return;
+    }
+
+    setSaving(true);
+    setFeedback(null);
+    const starterPerms = resolvePermissions(copyFromRole, roleTemplates);
+
+    const { error } = await supabase.from("role_permissions").insert({
+      role: slug,
+      display_name: displayName,
+      description: newRoleDesc.trim() || "Custom camp role",
+      is_system: false,
+      permissions: starterPerms,
+      updated_at: new Date().toISOString(),
+    });
+
+    if (error) {
+      setFeedback({ type: "err", text: error.message });
+    } else {
+      setRoleModalOpen(false);
+      await refresh();
+      setSelectedRole(slug);
+      setTab("roles");
+      setFeedback({
+        type: "ok",
+        text: `Custom role "${displayName}" (${slug}) created.`,
+      });
+    }
+    setSaving(false);
+  };
+
+  const deleteCustomRole = async () => {
+    if (selectedRoleDef.isSystem) return;
+    const assignedCount = users.filter((u) => u.role === selectedRole).length;
+    if (assignedCount > 0) {
+      setFeedback({
+        type: "err",
+        text: `Cannot delete "${selectedRoleDef.label}" while ${assignedCount} user(s) are assigned to it. Reassign those users first.`,
+      });
+      return;
+    }
+
+    setSaving(true);
+    const { error } = await supabase
+      .from("role_permissions")
+      .delete()
+      .eq("role", selectedRole);
+
+    if (error) {
+      setFeedback({ type: "err", text: error.message });
+    } else {
+      setFeedback({
+        type: "ok",
+        text: `Deleted custom role "${selectedRoleDef.label}".`,
+      });
+      setSelectedRole("camp_coordinator");
+      await refresh();
+    }
+    setSaving(false);
   };
 
   if (!canView) {
@@ -411,8 +523,12 @@ export default function UsersPage() {
     );
   }
 
+  const systemRoles = rolesList.filter((r) => r.isSystem);
+  const customRoles = rolesList.filter((r) => !r.isSystem);
+
   const exportRows = users.map((u) => ({
     ...u,
+    role_label: roleMap.get(u.role)?.label || u.role.replaceAll("_", " "),
     duties: (dutiesByUser.get(u.id) || [])
       .map((d) => `${d.department}: ${d.duty}`)
       .join("; "),
@@ -421,7 +537,7 @@ export default function UsersPage() {
   const exportCols = [
     { key: "full_name", label: "Full Name" },
     { key: "email", label: "Email" },
-    { key: "role", label: "Role", format: (v: string) => (v || "").replaceAll("_", " ") },
+    { key: "role_label", label: "Role" },
     { key: "duties", label: "Linked Staff Duties" },
     { key: "active", label: "Status", format: (v: boolean) => (v ? "Active" : "Disabled") },
   ];
@@ -436,11 +552,11 @@ export default function UsersPage() {
             Administration
           </div>
           <h1 className="mt-1 font-serif text-3xl sm:text-4xl tracking-tight text-slate-900">
-            Users, Staff & Permissions
+            Users, Staff & Custom Roles
           </h1>
           <p className="mt-1.5 text-sm text-slate-500">
-            Provision user accounts, link staff duty assignments, and customize role
-            permissions.
+            Create user accounts, link staff duties, add custom named roles, and
+            configure permissions.
           </p>
         </div>
 
@@ -474,9 +590,14 @@ export default function UsersPage() {
             Refresh
           </button>
           {isSuperAdmin && (
-            <button onClick={openCreate} className="btn">
-              <UserPlus size={16} /> Add user
-            </button>
+            <>
+              <button onClick={openCreateRoleModal} className="btn-secondary">
+                <Tag size={15} /> Add role
+              </button>
+              <button onClick={openCreate} className="btn">
+                <UserPlus size={16} /> Add user
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -486,8 +607,8 @@ export default function UsersPage() {
           Server key notice: Add server-only{" "}
           <code className="font-mono font-bold">SUPABASE_SERVICE_ROLE_KEY</code> (without{" "}
           <code className="font-mono">NEXT_PUBLIC_</code>) in Vercel Environment Variables
-          to create or delete Supabase Auth accounts from this screen. Role, permission, and
-          staff-duty links on existing profiles work immediately.
+          to create or delete Supabase Auth accounts from this screen. Custom roles,
+          permissions, and staff-duty links work immediately.
         </div>
       )}
 
@@ -514,27 +635,29 @@ export default function UsersPage() {
       )}
 
       {/* Tabs */}
-      <div className="flex gap-2 border-b border-[#e4ebe7] pb-3">
-        <button
-          onClick={() => setTab("users")}
-          className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
-            tab === "users"
-              ? "bg-forest text-white shadow-sm"
-              : "bg-white text-slate-600 hover:bg-mint-soft"
-          }`}
-        >
-          Staff Accounts ({users.length})
-        </button>
-        <button
-          onClick={() => setTab("roles")}
-          className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
-            tab === "roles"
-              ? "bg-forest text-white shadow-sm"
-              : "bg-white text-slate-600 hover:bg-mint-soft"
-          }`}
-        >
-          Role Permission Matrix ({ALL_ROLES.length} roles)
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e4ebe7] pb-3">
+        <div className="flex gap-2">
+          <button
+            onClick={() => setTab("users")}
+            className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
+              tab === "users"
+                ? "bg-forest text-white shadow-sm"
+                : "bg-white text-slate-600 hover:bg-mint-soft"
+            }`}
+          >
+            Staff Accounts ({users.length})
+          </button>
+          <button
+            onClick={() => setTab("roles")}
+            className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
+              tab === "roles"
+                ? "bg-forest text-white shadow-sm"
+                : "bg-white text-slate-600 hover:bg-mint-soft"
+            }`}
+          >
+            Roles & Permission Matrix ({rolesList.length})
+          </button>
+        </div>
       </div>
 
       {tab === "users" ? (
@@ -554,6 +677,7 @@ export default function UsersPage() {
               <tbody>
                 {users.map((u) => {
                   const userDuties = dutiesByUser.get(u.id) || [];
+                  const rDef = roleMap.get(u.role);
                   return (
                     <tr key={u.id}>
                       <td className="font-semibold text-slate-900">{u.full_name}</td>
@@ -561,8 +685,13 @@ export default function UsersPage() {
                         {u.email || "—"}
                       </td>
                       <td>
-                        <span className="inline-flex items-center rounded-full border border-[#d6e2dc] bg-mint-soft px-2.5 py-0.5 text-xs font-semibold capitalize text-forest">
-                          {u.role.replaceAll("_", " ")}
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#d6e2dc] bg-mint-soft px-2.5 py-0.5 text-xs font-semibold text-forest">
+                          {rDef?.label || u.role.replaceAll("_", " ")}
+                          {rDef && !rDef.isSystem && (
+                            <span className="rounded bg-white/70 px-1 text-[9px] uppercase text-gold">
+                              Custom
+                            </span>
+                          )}
                         </span>
                       </td>
                       <td>
@@ -632,46 +761,119 @@ export default function UsersPage() {
         </div>
       ) : (
         <div className="grid gap-6 lg:grid-cols-12">
-          <div className="card p-4 lg:col-span-4 space-y-1.5 max-h-[600px] overflow-y-auto">
-            <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Select Role to Configure
+          {/* Role Selector */}
+          <div className="card p-4 lg:col-span-4 space-y-3 max-h-[640px] overflow-y-auto">
+            <div className="flex items-center justify-between px-2 pt-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Roles ({rolesList.length})
+              </span>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={openCreateRoleModal}
+                  className="inline-flex items-center gap-1 rounded-full bg-mint-soft px-2.5 py-1 text-[11px] font-bold text-forest hover:bg-emerald-100"
+                >
+                  <Plus size={12} /> Custom Role
+                </button>
+              )}
             </div>
-            {ALL_ROLES.map((r) => (
-              <button
-                key={r.value}
-                onClick={() => setSelectedRole(r.value)}
-                className={`w-full rounded-xl px-3.5 py-2.5 text-left transition ${
-                  selectedRole === r.value
-                    ? "bg-forest text-white shadow-sm"
-                    : "hover:bg-mint-soft text-slate-700"
-                }`}
-              >
-                <div className="text-sm font-semibold">{r.label}</div>
-                <div
-                  className={`text-xs mt-0.5 ${
-                    selectedRole === r.value ? "text-white/75" : "text-slate-400"
+
+            {customRoles.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-gold">
+                  Custom Roles
+                </div>
+                {customRoles.map((r) => (
+                  <button
+                    key={r.value}
+                    onClick={() => setSelectedRole(r.value)}
+                    className={`w-full rounded-xl px-3.5 py-2.5 text-left transition ${
+                      selectedRole === r.value
+                        ? "bg-forest text-white shadow-sm"
+                        : "hover:bg-mint-soft text-slate-700"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold">{r.label}</span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                          selectedRole === r.value
+                            ? "bg-white/20 text-white"
+                            : "bg-amber-50 text-amber-800"
+                        }`}
+                      >
+                        Custom
+                      </span>
+                    </div>
+                    <div
+                      className={`text-xs mt-0.5 ${
+                        selectedRole === r.value ? "text-white/75" : "text-slate-400"
+                      }`}
+                    >
+                      {r.description}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                System Roles
+              </div>
+              {systemRoles.map((r) => (
+                <button
+                  key={r.value}
+                  onClick={() => setSelectedRole(r.value)}
+                  className={`w-full rounded-xl px-3.5 py-2.5 text-left transition ${
+                    selectedRole === r.value
+                      ? "bg-forest text-white shadow-sm"
+                      : "hover:bg-mint-soft text-slate-700"
                   }`}
                 >
-                  {r.description}
-                </div>
-              </button>
-            ))}
+                  <div className="text-sm font-semibold">{r.label}</div>
+                  <div
+                    className={`text-xs mt-0.5 ${
+                      selectedRole === r.value ? "text-white/75" : "text-slate-400"
+                    }`}
+                  >
+                    {r.description}
+                  </div>
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="card p-6 lg:col-span-8">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          {/* Role Details + Permission Matrix */}
+          <div className="card p-6 lg:col-span-8 space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
               <div>
-                <h2 className="text-lg font-bold capitalize text-slate-900">
-                  {selectedRole.replaceAll("_", " ")} permissions
-                </h2>
-                <p className="text-xs text-slate-500">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-lg font-bold text-slate-900">
+                    {selectedRoleDef.label}
+                  </h2>
+                  <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-600">
+                    {selectedRole}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500">
                   {selectedRole === "super_admin"
                     ? "Super Admin always retains full access across all modules."
-                    : "Customize default module access for every user assigned this role."}
+                    : "Customize role name, description, and module access for users assigned this role."}
                 </p>
               </div>
               {isSuperAdmin && selectedRole !== "super_admin" && (
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  {!selectedRoleDef.isSystem && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={deleteCustomRole}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+                    >
+                      <Trash2 size={13} /> Delete role
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={resetRoleTemplate}
@@ -685,13 +887,34 @@ export default function UsersPage() {
                     onClick={saveRoleTemplate}
                     className="btn text-xs"
                   >
-                    {saving ? "Saving..." : "Save template"}
+                    {saving ? "Saving..." : "Save role"}
                   </button>
                 </div>
               )}
             </div>
 
-            <div className="mt-4 overflow-x-auto">
+            {isSuperAdmin && selectedRole !== "super_admin" && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Role Display Name
+                  <input
+                    className="input mt-1.5"
+                    value={editRoleName}
+                    onChange={(e) => setEditRoleName(e.target.value)}
+                  />
+                </label>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Role Description
+                  <input
+                    className="input mt-1.5"
+                    value={editRoleDesc}
+                    onChange={(e) => setEditRoleDesc(e.target.value)}
+                  />
+                </label>
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
               <table className="table w-full">
                 <thead>
                   <tr>
@@ -724,6 +947,103 @@ export default function UsersPage() {
               </table>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Create Custom Role Modal */}
+      {roleModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={createCustomRole}
+            className="card w-full max-w-lg overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  Create Custom Role
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Define a new named role and choose starter permissions
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRoleModalOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <label className="block text-xs font-semibold text-slate-700">
+                Role Name <span className="text-red-500">*</span>
+                <input
+                  className="input mt-1.5"
+                  required
+                  value={newRoleName}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setNewRoleName(val);
+                    if (!newRoleSlugEdited) setNewRoleSlug(slugifyRoleName(val));
+                  }}
+                  placeholder="e.g. Media & Publicity Lead"
+                />
+              </label>
+
+              <label className="block text-xs font-semibold text-slate-700">
+                Role Key (identifier)
+                <input
+                  className="input mt-1.5 font-mono"
+                  required
+                  value={newRoleSlug}
+                  onChange={(e) => {
+                    setNewRoleSlugEdited(true);
+                    setNewRoleSlug(slugifyRoleName(e.target.value));
+                  }}
+                  placeholder="media_publicity_lead"
+                />
+              </label>
+
+              <label className="block text-xs font-semibold text-slate-700">
+                Description
+                <input
+                  className="input mt-1.5"
+                  value={newRoleDesc}
+                  onChange={(e) => setNewRoleDesc(e.target.value)}
+                  placeholder="Short summary of responsibilities"
+                />
+              </label>
+
+              <label className="block text-xs font-semibold text-slate-700">
+                Copy Starter Permissions From
+                <select
+                  className="input mt-1.5"
+                  value={copyFromRole}
+                  onChange={(e) => setCopyFromRole(e.target.value as Role)}
+                >
+                  {rolesList.map((r) => (
+                    <option key={r.value} value={r.value}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setRoleModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <button disabled={saving} className="btn">
+                {saving ? "Creating..." : "Create Role"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -804,11 +1124,22 @@ export default function UsersPage() {
                     value={formRole}
                     onChange={(e) => handleRoleChangeInForm(e.target.value as Role)}
                   >
-                    {ALL_ROLES.map((r) => (
-                      <option key={r.value} value={r.value}>
-                        {r.label}
-                      </option>
-                    ))}
+                    {customRoles.length > 0 && (
+                      <optgroup label="Custom Roles">
+                        {customRoles.map((r) => (
+                          <option key={r.value} value={r.value}>
+                            {r.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup label="System Roles">
+                      {systemRoles.map((r) => (
+                        <option key={r.value} value={r.value}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                 </label>
               </div>
