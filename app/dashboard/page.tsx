@@ -1,10 +1,419 @@
- "use client";
-import {useEffect,useState} from "react";import {Users,ClipboardCheck,UserRoundCheck,CalendarDays,ArrowUpRight,Clock3,ShieldAlert} from "lucide-react";import {supabase} from "@/lib/supabase";
-export default function Dashboard(){const [stats,setStats]=useState({students:0,teams:0,staff:0,present:0}),[recent,setRecent]=useState<any[]>([]),[err,setErr]=useState("");
-useEffect(()=>{(async()=>{const [s,t,f,a,r]=await Promise.all([supabase.from("students").select("*",{count:"exact",head:true}),supabase.from("teams").select("*",{count:"exact",head:true}),supabase.from("profiles").select("*",{count:"exact",head:true}),supabase.from("attendance_records").select("*",{count:"exact",head:true}).eq("status","present"),supabase.from("students").select("id,full_name,registration_no,status,created_at").order("created_at",{ascending:false}).limit(5)]);setStats({students:s.count||0,teams:t.count||0,staff:f.count||0,present:a.count||0});setRecent(r.data||[]);if(s.error)setErr(s.error.message)})()},[]);
-const cards=[["Registered students",stats.students,Users,"All registrations"],["Active teams",stats.teams,UserRoundCheck,"Team structure"],["Staff accounts",stats.staff,ShieldAlert,"Authorised users"],["Attendance marked present",stats.present,ClipboardCheck,"All recorded sessions"]];
-return <div className="space-y-7"><div className="flex flex-wrap items-end justify-between gap-3"><div><div className="text-sm text-emerald-700 font-semibold">OVERVIEW</div><h1 className="text-3xl font-bold text-slate-900 mt-1">Camp dashboard</h1><p className="text-sm text-slate-500 mt-2">A live operational overview of INDUCCION 5.0.</p></div><div className="text-xs bg-white border rounded-xl px-4 py-3 text-slate-500 flex items-center gap-2"><CalendarDays size={15}/> 21–24 December 2026</div></div>
-{err&&<div className="bg-amber-50 text-amber-800 p-3 rounded-xl text-sm">Database setup required: {err}. Follow SETUP.md.</div>}
-<div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">{cards.map(([label,value,Icon,note]:any)=><div className="card p-5" key={label}><div className="flex justify-between"><div className="text-sm text-slate-500">{label}</div><div className="w-9 h-9 rounded-xl bg-mint text-forest flex items-center justify-center"><Icon size={18}/></div></div><div className="text-3xl font-bold mt-4">{value}</div><div className="text-xs text-slate-400 mt-1">{note}</div></div>)}</div>
-<div className="grid xl:grid-cols-3 gap-5"><div className="card xl:col-span-2 overflow-hidden"><div className="p-5 flex justify-between items-center"><div><h2 className="font-semibold">Recent registrations</h2><p className="text-xs text-slate-400 mt-1">Latest student records</p></div><a className="text-sm text-emerald-800 font-semibold" href="/students">View all <ArrowUpRight className="inline" size={15}/></a></div><table className="table w-full"><thead><tr><th>Student</th><th>Registration ID</th><th>Status</th></tr></thead><tbody>{recent.length?recent.map(x=><tr key={x.id}><td className="font-medium">{x.full_name}</td><td>{x.registration_no||"—"}</td><td><span className="rounded-full bg-emerald-50 text-emerald-800 px-2 py-1 text-xs">{x.status}</span></td></tr>):<tr><td colSpan={3} className="text-center text-slate-400 py-8">No registrations yet.</td></tr>}</tbody></table></div>
-<div className="card p-5"><h2 className="font-semibold">Operations shortcuts</h2><p className="text-xs text-slate-400 mt-1 mb-4">Common camp management actions</p><div className="space-y-2">{[["Register a student","/students"],["Mark attendance","/attendance"],["Manage teams","/teams"],["Update programme","/schedule"],["Manage inventory","/inventory"]].map(([x,y])=><a href={y} key={x} className="flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-mint text-sm">{x}<ArrowUpRight size={15}/></a>)}</div><div className="mt-5 p-3 rounded-xl bg-amber-50 text-amber-900"><div className="flex gap-2 items-center text-xs font-semibold"><Clock3 size={14}/> Camp readiness</div><p className="text-xs mt-1 leading-5">Complete student records, staff assignments, attendance setup and emergency checks before camp opening.</p></div></div></div></div>}
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  Users,
+  ClipboardCheck,
+  UserRoundCheck,
+  CalendarDays,
+  ArrowUpRight,
+  Clock3,
+  ShieldAlert,
+  Plus,
+  QrCode,
+  CheckCircle2,
+  Package,
+} from "lucide-react";
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+} from "recharts";
+import { supabase } from "@/lib/supabase";
+
+const statusStyle: Record<string, string> = {
+  approved: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  verified: "bg-teal-50 text-teal-700 border-teal-200",
+  pending: "bg-amber-50 text-amber-700 border-amber-200",
+  waitlisted: "bg-slate-100 text-slate-700 border-slate-200",
+  cancelled: "bg-red-50 text-red-700 border-red-200",
+};
+
+export default function Dashboard() {
+  const [stats, setStats] = useState({
+    students: 0,
+    teams: 0,
+    staff: 0,
+    present: 0,
+    sessions: 0,
+    inventory: 0,
+    inventoryReady: 0,
+  });
+  const [recent, setRecent] = useState<any[]>([]);
+  const [statusChart, setStatusChart] = useState<{ name: string; count: number }[]>([]);
+  const [err, setErr] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    (async () => {
+      const [s, t, f, a, r, sess, inv, allStudents] = await Promise.all([
+        supabase.from("students").select("*", { count: "exact", head: true }),
+        supabase.from("teams").select("*", { count: "exact", head: true }),
+        supabase.from("profiles").select("*", { count: "exact", head: true }),
+        supabase
+          .from("attendance_records")
+          .select("*", { count: "exact", head: true })
+          .eq("status", "present"),
+        supabase
+          .from("students")
+          .select("id,full_name,registration_no,status,district,created_at")
+          .order("created_at", { ascending: false })
+          .limit(6),
+        supabase.from("sessions").select("*", { count: "exact", head: true }),
+        supabase.from("inventory_items").select("status"),
+        supabase.from("students").select("status"),
+      ]);
+
+      const invRows = inv.data || [];
+      const readyCount = invRows.filter(
+        (x) => !["pending", "quantity_to_confirm"].includes((x.status || "").toLowerCase())
+      ).length;
+
+      setStats({
+        students: s.count || 0,
+        teams: t.count || 0,
+        staff: f.count || 0,
+        present: a.count || 0,
+        sessions: sess.count || 0,
+        inventory: invRows.length,
+        inventoryReady: readyCount,
+      });
+
+      setRecent(r.data || []);
+
+      const counts: Record<string, number> = {
+        Pending: 0,
+        Verified: 0,
+        Approved: 0,
+        Waitlisted: 0,
+      };
+      (allStudents.data || []).forEach((st) => {
+        const key = (st.status || "pending").toLowerCase();
+        if (key === "verified") counts.Verified += 1;
+        else if (key === "approved") counts.Approved += 1;
+        else if (key === "waitlisted") counts.Waitlisted += 1;
+        else if (key === "pending") counts.Pending += 1;
+      });
+      setStatusChart(Object.entries(counts).map(([name, count]) => ({ name, count })));
+
+      if (s.error) setErr(s.error.message);
+      setLoading(false);
+    })();
+  }, []);
+
+  const cards = [
+    {
+      label: "Registered students",
+      value: stats.students,
+      icon: Users,
+      note: "All camp registrations",
+      accent: "bg-emerald-50 text-forest border-emerald-100",
+    },
+    {
+      label: "Active teams",
+      value: stats.teams,
+      icon: UserRoundCheck,
+      note: "House & mentor groups",
+      accent: "bg-amber-50 text-amber-800 border-amber-100",
+    },
+    {
+      label: "Staff accounts",
+      value: stats.staff,
+      icon: ShieldAlert,
+      note: "Authorised portal users",
+      accent: "bg-sky-50 text-sky-800 border-sky-100",
+    },
+    {
+      label: "Attendance present",
+      value: stats.present,
+      icon: ClipboardCheck,
+      note: "Recorded check-ins",
+      accent: "bg-mint-soft text-forest border-emerald-100",
+    },
+  ];
+
+  const invPct = stats.inventory
+    ? Math.round((stats.inventoryReady / stats.inventory) * 100)
+    : 0;
+
+  return (
+    <div className="space-y-7">
+      {/* Top Hero Banner */}
+      <div className="relative overflow-hidden rounded-2xl border border-[#194d43]/20 bg-gradient-to-r from-[#0e3029] via-forest to-[#185247] p-6 sm:p-8 text-white shadow-elevated">
+        <div className="pointer-events-none absolute -right-12 -top-12 h-56 w-56 rounded-full bg-gold/20 blur-3xl" />
+        <div className="relative z-10 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <div className="inline-flex items-center gap-2 rounded-full border border-gold/30 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-gold-light">
+              <CalendarDays size={13} />
+              21–24 December 2026 · INDUCCION 5.0
+            </div>
+            <h1 className="mt-3 font-serif text-3xl sm:text-4xl tracking-tight text-white">
+              Camp Operations Command
+            </h1>
+            <p className="mt-1.5 max-w-2xl text-sm text-white/75">
+              Monitor live student intake, session attendance, team allocation, and
+              procurement readiness across Thaiba Garden College.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2.5">
+            <Link
+              href="/students"
+              className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-forest shadow-sm transition hover:bg-mint-soft"
+            >
+              <Plus size={16} />
+              Register student
+            </Link>
+            <Link
+              href="/attendance"
+              className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-sm transition hover:bg-white/20"
+            >
+              <QrCode size={16} />
+              Scan attendance
+            </Link>
+          </div>
+        </div>
+      </div>
+
+      {err && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">
+          Database notice: {err}. Follow SETUP.md if tables are not initialized.
+        </div>
+      )}
+
+      {/* KPI Grid */}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {cards.map(({ label, value, icon: Icon, note, accent }) => (
+          <div key={label} className="card card-hover p-5">
+            <div className="flex items-start justify-between">
+              <div>
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  {label}
+                </div>
+                <div className="mt-3 text-3xl font-extrabold tracking-tight text-slate-900">
+                  {loading ? "—" : value}
+                </div>
+              </div>
+              <div
+                className={`flex h-11 w-11 items-center justify-center rounded-xl border ${accent}`}
+              >
+                <Icon size={20} />
+              </div>
+            </div>
+            <div className="mt-3 flex items-center gap-1.5 text-xs text-slate-400">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500/70" />
+              {note}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Main Content Grid */}
+      <div className="grid gap-6 xl:grid-cols-3">
+        {/* Left 2 cols: Recent registrations + Registration chart */}
+        <div className="space-y-6 xl:col-span-2">
+          <div className="card overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[#eaf0ec] px-6 py-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Recent registrations
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Latest student profiles added to the camp registry
+                </p>
+              </div>
+              <Link
+                href="/students"
+                className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold text-forest hover:bg-mint-soft"
+              >
+                View all <ArrowUpRight size={14} />
+              </Link>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="table w-full">
+                <thead>
+                  <tr>
+                    <th>Student</th>
+                    <th>Registration ID</th>
+                    <th>District</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recent.length ? (
+                    recent.map((x) => {
+                      const badge =
+                        statusStyle[(x.status || "pending").toLowerCase()] ||
+                        statusStyle.pending;
+                      const initial = (x.full_name || "?").trim()[0]?.toUpperCase();
+                      return (
+                        <tr key={x.id}>
+                          <td>
+                            <div className="flex items-center gap-3">
+                              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-mint-soft text-xs font-bold text-forest">
+                                {initial}
+                              </div>
+                              <span className="font-semibold text-slate-900">
+                                {x.full_name}
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            <span className="rounded-md bg-slate-100 px-2 py-1 font-mono text-xs font-medium text-slate-700">
+                              {x.registration_no || "—"}
+                            </span>
+                          </td>
+                          <td className="text-slate-500">{x.district || "—"}</td>
+                          <td>
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold capitalize ${badge}`}
+                            >
+                              {x.status}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr>
+                      <td colSpan={4} className="py-10 text-center text-sm text-slate-400">
+                        {loading ? "Loading registrations..." : "No registrations yet."}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Student Pipeline Chart */}
+          <div className="card p-6">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Registration pipeline
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Student count by verification status
+                </p>
+              </div>
+              <span className="rounded-full bg-mint-soft px-3 py-1 text-xs font-semibold text-forest">
+                {stats.students} total
+              </span>
+            </div>
+            <div className="h-56 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={statusChart} barSize={40}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#edf2ef" vertical={false} />
+                  <XAxis
+                    dataKey="name"
+                    tick={{ fontSize: 12, fill: "#64748b" }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    allowDecimals={false}
+                    tick={{ fontSize: 12, fill: "#64748b" }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    cursor={{ fill: "#f2f7f4" }}
+                    contentStyle={{
+                      borderRadius: "12px",
+                      border: "1px solid #dce6e0",
+                      fontSize: "12px",
+                    }}
+                  />
+                  <Bar dataKey="count" fill="#123D35" radius={[8, 8, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Column: Shortcuts & Readiness */}
+        <div className="space-y-6">
+          <div className="card p-6">
+            <h2 className="text-base font-bold text-slate-900">Quick actions</h2>
+            <p className="mt-1 mb-4 text-xs text-slate-500">
+              Jump directly to common operational desks
+            </p>
+            <div className="space-y-2">
+              {[
+                { label: "Register a student", href: "/students", desc: "Add intake record" },
+                { label: "Mark attendance", href: "/attendance", desc: "QR or manual check-in" },
+                { label: "Manage teams", href: "/teams", desc: "Assign house leaders" },
+                { label: "Programme schedule", href: "/schedule", desc: "Sessions & venues" },
+                { label: "Inventory checklist", href: "/inventory", desc: "Track procurement" },
+              ].map((item) => (
+                <Link
+                  href={item.href}
+                  key={item.href}
+                  className="group flex items-center justify-between rounded-xl border border-transparent bg-[#f7faf8] px-4 py-3 transition hover:border-[#d5e3dc] hover:bg-mint-soft"
+                >
+                  <div>
+                    <div className="text-sm font-semibold text-slate-800 group-hover:text-forest">
+                      {item.label}
+                    </div>
+                    <div className="text-[11px] text-slate-500">{item.desc}</div>
+                  </div>
+                  <ArrowUpRight
+                    size={16}
+                    className="text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-forest"
+                  />
+                </Link>
+              ))}
+            </div>
+          </div>
+
+          <div className="card p-6">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <Package size={16} className="text-gold" />
+                Procurement readiness
+              </div>
+              <span className="font-mono text-xs font-semibold text-forest">
+                {invPct}%
+              </span>
+            </div>
+            <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-forest to-emerald-500 transition-all duration-500"
+                style={{ width: `${invPct}%` }}
+              />
+            </div>
+            <p className="mt-2.5 text-xs text-slate-500">
+              {stats.inventoryReady} of {stats.inventory} inventory items marked ready or
+              procured.
+            </p>
+
+            <div className="mt-5 space-y-2.5 border-t border-slate-100 pt-4">
+              <div className="flex items-center gap-2 text-xs text-slate-600">
+                <CheckCircle2 size={14} className="text-emerald-600" />
+                <span>{stats.teams} house teams configured</span>
+              </div>
+              <div className="flex items-center gap-2 text-xs text-slate-600">
+                <CheckCircle2 size={14} className="text-emerald-600" />
+                <span>{stats.sessions} programme sessions scheduled</span>
+              </div>
+              <div className="flex items-start gap-2 rounded-xl border border-amber-200/80 bg-amber-50/70 p-3 text-xs text-amber-900">
+                <Clock3 size={14} className="mt-0.5 shrink-0" />
+                <span>
+                  Verify student approvals, duty rosters, and first-aid stock before camp
+                  opening.
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

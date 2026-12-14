@@ -1,4 +1,58 @@
-@tailwind base;@tailwind components;@tailwind utilities;
-:root{color-scheme:light}*{box-sizing:border-box}body{margin:0;background:#f5f7f5;color:#172a25;font-family:Arial,Helvetica,sans-serif}
-.input{width:100%;border:1px solid #dce4df;border-radius:10px;padding:10px 12px;background:white;font-size:14px;outline:none}.input:focus{border-color:#287a68;box-shadow:0 0 0 3px #287a681a}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:#123d35;color:white;border-radius:10px;padding:10px 15px;font-size:13px;font-weight:600}.btn:hover{background:#1c584c}.btn-secondary{background:#e7efeb;color:#16463b}.card{background:white;border:1px solid #e5ebe7;border-radius:16px;box-shadow:0 8px 24px rgba(18,61,53,.04)}.table th{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#73817a;background:#f7f9f7;text-align:left;padding:12px}.table td{font-size:13px;padding:12px;border-top:1px solid #edf1ee}
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #f6f8f6;
+  color: #132520;
+  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@layer components {
+  .input {
+    @apply w-full rounded-xl border border-[#d9e2dd] bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all duration-150;
+  }
+
+  .input:focus {
+    @apply border-[#1d6b5b] ring-4 ring-[#1d6b5b]/10;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-forest px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-all duration-150 hover:bg-forest-light active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-[#d6e2dc] bg-white px-4 py-2.5 text-sm font-semibold text-forest shadow-sm transition-all duration-150 hover:bg-mint-soft active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .card {
+    @apply rounded-2xl border border-[#e3eae6] bg-white shadow-soft;
+  }
+
+  .card-hover {
+    @apply transition-all duration-200 hover:-translate-y-0.5 hover:border-[#cfdcd5] hover:shadow-elevated;
+  }
+
+  .table th {
+    @apply bg-[#f6f9f7] px-4 py-3.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-[#e8eeea];
+  }
+
+  .table td {
+    @apply px-4 py-3.5 text-sm text-slate-700 border-t border-[#eef2ef] transition-colors;
+  }
+
+  .table tbody tr:hover td {
+    @apply bg-[#f9fbfa];
+  }
+}

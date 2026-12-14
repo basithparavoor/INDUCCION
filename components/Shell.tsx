@@ -1,11 +1,221 @@
- "use client";
-import Link from "next/link";import {usePathname,useRouter} from "next/navigation";import {LayoutDashboard,Users,ClipboardCheck,UsersRound,CalendarDays,BriefcaseBusiness,Package,ChartNoAxesCombined,LogOut,Menu,X,ShieldCheck} from "lucide-react";import {useState} from "react";import {supabase} from "@/lib/supabase";import {useAuth} from "./Providers";
-const nav=[["Dashboard","/dashboard",LayoutDashboard],["Students","/students",Users],["Attendance","/attendance",ClipboardCheck],["Teams & Volunteers","/teams",UsersRound],["Programme","/schedule",CalendarDays],["Staff & Duties","/staff",BriefcaseBusiness],["Inventory","/inventory",Package],["Reports","/reports",ChartNoAxesCombined]];
-export default function Shell({children}:{children:React.ReactNode}){const path=usePathname(),router=useRouter(),[open,setOpen]=useState(false);const {profile}=useAuth();
-const logout=async()=>{await supabase.auth.signOut();router.push("/login")};
-return <div className="min-h-screen bg-[#F5F7F5] md:flex"><aside className={`${open?"fixed inset-y-0 left-0 z-50":"hidden"} w-64 bg-forest text-white md:sticky md:top-0 md:flex md:h-screen md:flex-col`}>
-<div className="px-6 py-7 border-b border-white/10"><div className="text-xl font-bold tracking-wide">INDUCCION <span className="text-gold">5.0</span></div><div className="text-[10px] tracking-[.18em] text-white/60 mt-1">CAMP MANAGEMENT</div></div>
-<nav className="p-3 space-y-1 flex-1">{nav.map(([label,href,Icon]:any)=><Link key={href} href={href} onClick={()=>setOpen(false)} className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm ${path===href?"bg-white text-forest font-semibold":"text-white/75 hover:bg-white/10"}`}><Icon size={17}/>{label}</Link>)}</nav>
-<div className="p-4 border-t border-white/10"><div className="text-sm font-semibold">{profile?.full_name||"Camp User"}</div><div className="text-xs text-white/60 mb-3">{(profile?.role||"").replaceAll("_"," ")}</div><button onClick={logout} className="flex items-center gap-2 text-sm text-white/70 hover:text-white"><LogOut size={16}/> Sign out</button></div></aside>
-{open&&<button aria-label="Close menu" onClick={()=>setOpen(false)} className="fixed inset-0 bg-black/40 z-40 md:hidden"/>}
-<main className="min-w-0 flex-1"><header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-5 md:px-8"><button className="md:hidden" onClick={()=>setOpen(!open)}>{open?<X/>:<Menu/>}</button><div><div className="text-sm font-semibold text-slate-800">Camp Operations</div><div className="text-xs text-slate-400">21–24 December 2026 · Thaiba Garden College</div></div><div className="rounded-full bg-mint text-forest px-3 py-1.5 text-xs font-semibold flex items-center gap-2"><ShieldCheck size={14}/> Secure workspace</div></header><div className="p-5 md:p-8 max-w-[1500px] mx-auto">{children}</div></main></div>}
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  LayoutDashboard,
+  Users,
+  ClipboardCheck,
+  UsersRound,
+  CalendarDays,
+  BriefcaseBusiness,
+  Package,
+  ChartNoAxesCombined,
+  LogOut,
+  Menu,
+  X,
+  ShieldCheck,
+  Sparkles,
+  ChevronRight,
+} from "lucide-react";
+import { useState } from "react";
+import { supabase } from "@/lib/supabase";
+import { useAuth } from "./Providers";
+
+const navGroups = [
+  {
+    title: "Operations",
+    items: [
+      { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
+      { label: "Students", href: "/students", icon: Users },
+      { label: "Attendance", href: "/attendance", icon: ClipboardCheck },
+      { label: "Teams & Volunteers", href: "/teams", icon: UsersRound },
+    ],
+  },
+  {
+    title: "Logistics & Insights",
+    items: [
+      { label: "Programme", href: "/schedule", icon: CalendarDays },
+      { label: "Staff & Duties", href: "/staff", icon: BriefcaseBusiness },
+      { label: "Inventory", href: "/inventory", icon: Package },
+      { label: "Reports", href: "/reports", icon: ChartNoAxesCombined },
+    ],
+  },
+];
+
+const pageTitles: Record<string, { title: string; subtitle: string }> = {
+  "/dashboard": { title: "Executive Dashboard", subtitle: "Live operational overview" },
+  "/students": { title: "Student Registry", subtitle: "Registrations & guardian contacts" },
+  "/attendance": { title: "Attendance Desk", subtitle: "QR scan & session register" },
+  "/teams": { title: "Teams & Houses", subtitle: "Team structure & mentorship" },
+  "/schedule": { title: "Programme Schedule", subtitle: "Sessions, venues & leads" },
+  "/staff": { title: "Staff & Duties", subtitle: "Departments & shift assignments" },
+  "/inventory": { title: "Inventory & Procurement", subtitle: "Supplies & stock readiness" },
+  "/reports": { title: "Reports & Analytics", subtitle: "Operational data exports" },
+};
+
+export default function Shell({ children }: { children: React.ReactNode }) {
+  const path = usePathname();
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const { profile, session } = useAuth();
+
+  const logout = async () => {
+    await supabase.auth.signOut();
+    router.push("/login");
+  };
+
+  const displayName =
+    profile?.full_name || session?.user?.email?.split("@")[0] || "Camp User";
+  const initials = displayName
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p: string) => p[0]?.toUpperCase())
+    .join("");
+  const roleLabel = (profile?.role || "staff").replaceAll("_", " ");
+  const activeMeta = pageTitles[path] || {
+    title: "Camp Operations",
+    subtitle: "21–24 December 2026 · Thaiba Garden College",
+  };
+
+  return (
+    <div className="min-h-screen bg-[#f6f8f6] md:flex">
+      <aside
+        className={`${
+          open ? "fixed inset-y-0 left-0 z-50 flex" : "hidden"
+        } w-72 flex-col bg-gradient-to-b from-[#0c2b24] via-forest to-[#0e322a] text-white shadow-2xl md:sticky md:top-0 md:flex md:h-screen`}
+      >
+        {/* Brand Header */}
+        <div className="relative overflow-hidden border-b border-white/10 px-6 py-6">
+          <div className="pointer-events-none absolute -right-8 -top-8 h-28 w-28 rounded-full bg-gold/15 blur-2xl" />
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-gold/30 bg-white/10 text-gold-light shadow-inner">
+                <Sparkles size={18} />
+              </div>
+              <div>
+                <div className="text-lg font-extrabold tracking-tight text-white">
+                  INDUCCION <span className="text-gold-light">5.0</span>
+                </div>
+                <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/55">
+                  Camp Management
+                </div>
+              </div>
+            </div>
+            <button
+              aria-label="Close navigation"
+              onClick={() => setOpen(false)}
+              className="rounded-lg p-1.5 text-white/70 hover:bg-white/10 md:hidden"
+            >
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+
+        {/* Navigation Groups */}
+        <nav className="flex-1 space-y-6 overflow-y-auto px-3.5 py-5">
+          {navGroups.map((group) => (
+            <div key={group.title}>
+              <div className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-white/40">
+                {group.title}
+              </div>
+              <div className="space-y-1">
+                {group.items.map(({ label, href, icon: Icon }) => {
+                  const active = path === href;
+                  return (
+                    <Link
+                      key={href}
+                      href={href}
+                      onClick={() => setOpen(false)}
+                      className={`group flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 ${
+                        active
+                          ? "bg-white font-semibold text-forest shadow-md"
+                          : "text-white/75 hover:bg-white/10 hover:text-white"
+                      }`}
+                    >
+                      <span className="flex items-center gap-3">
+                        <Icon
+                          size={17}
+                          className={
+                            active
+                              ? "text-forest"
+                              : "text-white/60 transition-colors group-hover:text-gold-light"
+                          }
+                        />
+                        {label}
+                      </span>
+                      {active && <ChevronRight size={14} className="text-gold" />}
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </nav>
+
+        {/* User Profile Footer */}
+        <div className="border-t border-white/10 bg-black/15 p-4">
+          <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gold/20 text-xs font-bold text-gold-light ring-1 ring-gold/30">
+              {initials || "CU"}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold text-white">{displayName}</div>
+              <div className="truncate text-[11px] font-medium capitalize text-emerald-200/70">
+                {roleLabel}
+              </div>
+            </div>
+          </div>
+          <button
+            onClick={logout}
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 px-3 py-2 text-xs font-semibold text-white/75 transition hover:border-white/20 hover:bg-white/10 hover:text-white"
+          >
+            <LogOut size={14} />
+            Sign out
+          </button>
+        </div>
+      </aside>
+
+      {open && (
+        <button
+          aria-label="Close menu"
+          onClick={() => setOpen(false)}
+          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm md:hidden"
+        />
+      )}
+
+      <main className="min-w-0 flex-1">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-[#e4ebe7] bg-white/85 px-5 backdrop-blur-md md:px-8">
+          <div className="flex items-center gap-3">
+            <button
+              aria-label="Open menu"
+              className="rounded-xl border border-slate-200 p-2 text-slate-700 hover:bg-slate-50 md:hidden"
+              onClick={() => setOpen(!open)}
+            >
+              {open ? <X size={18} /> : <Menu size={18} />}
+            </button>
+            <div>
+              <div className="text-sm font-bold text-slate-900">{activeMeta.title}</div>
+              <div className="text-xs text-slate-500">{activeMeta.subtitle}</div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <div className="hidden items-center gap-2 rounded-full border border-[#dce6e0] bg-[#f7faf8] px-3.5 py-1.5 text-xs font-medium text-slate-600 sm:flex">
+              <CalendarDays size={13} className="text-gold" />
+              21–24 Dec 2026 · Thaiba Garden
+            </div>
+            <div className="flex items-center gap-2 rounded-full border border-emerald-200/80 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-forest">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              <ShieldCheck size={13} />
+              <span className="hidden sm:inline">Secure workspace</span>
+            </div>
+          </div>
+        </header>
+
+        <div className="mx-auto max-w-[1440px] p-5 md:p-8">{children}</div>
+      </main>
+    </div>
+  );
+}
