@@ -54,6 +54,10 @@ async function verifySuperAdmin(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    return NextResponse.json({ configured: false, users: [] });
+  }
+
   const check = await verifySuperAdmin(req);
   if ("error" in check) return check.error;
 
@@ -82,7 +86,7 @@ export async function GET(req: NextRequest) {
     };
   });
 
-  return NextResponse.json({ users: combined });
+  return NextResponse.json({ configured: true, users: combined });
 }
 
 export async function POST(req: NextRequest) {

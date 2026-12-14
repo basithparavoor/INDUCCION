@@ -88,12 +88,14 @@ export default function UsersPage() {
       });
       if (res.ok) {
         const json = await res.json();
-        setUsers(json.users || []);
-        setServerApiReady(true);
-        setLoading(false);
-        return;
-      }
-      if (res.status === 501) {
+        if (json.configured !== false) {
+          setUsers(json.users || []);
+          setServerApiReady(true);
+          setLoading(false);
+          return;
+        }
+        setServerApiReady(false);
+      } else if (res.status === 501) {
         setServerApiReady(false);
       }
     }
