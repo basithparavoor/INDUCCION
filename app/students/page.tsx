@@ -7,6 +7,7 @@ import ModulePage, {
   type ModuleFilter,
 } from "@/components/ModulePage";
 import { IdCardsModal } from "@/components/StudentIdCard";
+import { ExamMarksModal } from "@/components/ExamMarksModal";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import {
@@ -20,6 +21,9 @@ import {
   Lock,
   IdCard,
   UserCheck,
+  Archive,
+  ArchiveRestore,
+  GraduationCap,
 } from "lucide-react";
 
 function calcAge(dob: string | null | undefined): string {
@@ -199,6 +203,9 @@ export default function Students() {
   const [winOpen, setWinOpen] = useState(false);
   const [idCardStudents, setIdCardStudents] = useState<any[] | null>(null);
   const [idCardTitle, setIdCardTitle] = useState("Student ID Cards & QR Passes");
+  const [examModalOpen, setExamModalOpen] = useState(false);
+  const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
+  const [archiving, setArchiving] = useState(false);
   const [winEnabled, setWinEnabled] = useState(false);
   const [winStartDate, setWinStartDate] = useState("");
   const [winStartTime, setWinStartTime] = useState("09:00");
@@ -448,6 +455,8 @@ export default function Students() {
     ...(isCentralAdmin
       ? [
           { key: "arrived", label: "Camp Arrival" },
+          { key: "exam_status", label: "Entrance Exam", defaultVisible: true },
+          { key: "archived", label: "Archive State", defaultVisible: false },
           { key: "division", label: "Division", defaultVisible: false },
           { key: "zone", label: "Zone", defaultVisible: false },
           {
@@ -636,6 +645,16 @@ export default function Students() {
     ...(isCentralAdmin
       ? [
           {
+            key: "archived",
+            label: "Archive State",
+            options: [
+              { value: "active", label: "Active Students Only" },
+              { value: "archived", label: "Archived Students Only" },
+            ],
+            match: (r: any, val: string) =>
+              val === "archived" ? Boolean(r.archived) : !r.archived,
+          },
+          {
             key: "arrived",
             label: "Camp Arrival",
             options: [
@@ -644,6 +663,20 @@ export default function Students() {
             ],
             match: (r: any, val: string) =>
               val === "true" ? Boolean(r.arrived) : !r.arrived,
+          },
+          {
+            key: "exam_status",
+            label: "Entrance Exams",
+            options: [
+              { value: "pending", label: "Exam Pending" },
+              { value: "passed", label: "Exam Passed" },
+              { value: "failed", label: "Exam Failed" },
+              { value: "on_spot", label: "Spot Registered" },
+            ],
+            match: (r: any, val: string) =>
+              val === "on_spot"
+                ? Boolean(r.registered_on_spot)
+                : (r.exam_status || "not_required") === val,
           },
         ]
       : []),
@@ -679,6 +712,36 @@ export default function Students() {
     }
   };
 
+  const toggleArchiveIds = async (
+    ids: string[],
+    isArchived: boolean,
+    reload: () => Promise<void>
+  ) => {
+    if (!ids.length) return;
+    const { error } = await supabase.rpc("archive_students", {
+      target_ids: ids,
+      archive_not_arrived: false,
+      is_archived: isArchived,
+    });
+    if (!error) {
+      await reload();
+    }
+  };
+
+  const archiveAllNotArrived = async () => {
+    setArchiving(true);
+    const { error } = await supabase.rpc("archive_students", {
+      target_ids: null,
+      archive_not_arrived: true,
+      is_archived: true,
+    });
+    setArchiving(false);
+    setArchiveConfirmOpen(false);
+    if (!error) {
+      setRefreshKey((k) => k + 1);
+    }
+  };
+
   return (
     <>
       <ModulePage
@@ -697,28 +760,49 @@ export default function Students() {
         columns={columns}
         fields={fields}
         filters={studentFilters}
+        defaultFilterValues={isCentralAdmin ? { archived: "active" } : undefined}
         refreshKey={refreshKey}
         hiddenCreatePayload={hiddenCreatePayload}
         onFieldChange={handleFieldChange}
         bannerExtra={bannerExtra}
         renderHeaderWithRows={(filteredRows, selectedRows) => (
-          <button
-            type="button"
-            disabled={!filteredRows.length}
-            onClick={() => {
-              const list = selectedRows.length ? selectedRows : filteredRows;
-              setIdCardTitle(
-                selectedRows.length
-                  ? `Selected ID Cards (${selectedRows.length})`
-                  : `Student ID Cards (${filteredRows.length})`
-              );
-              setIdCardStudents(list);
-            }}
-            className="btn-secondary"
-          >
-            <IdCard size={15} />
-            ID Cards ({selectedRows.length || filteredRows.length})
-          </button>
+          <>
+            {isCentralAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setExamModalOpen(true)}
+                  className="btn-secondary"
+                >
+                  <GraduationCap size={15} /> Entrance Exams
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setArchiveConfirmOpen(true)}
+                  className="btn-secondary"
+                >
+                  <Archive size={15} /> Archive Not Arrived
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              disabled={!filteredRows.length}
+              onClick={() => {
+                const list = selectedRows.length ? selectedRows : filteredRows;
+                setIdCardTitle(
+                  selectedRows.length
+                    ? `Selected ID Cards (${selectedRows.length})`
+                    : `Student ID Cards (${filteredRows.length})`
+                );
+                setIdCardStudents(list);
+              }}
+              className="btn-secondary"
+            >
+              <IdCard size={15} />
+              ID Cards ({selectedRows.length || filteredRows.length})
+            </button>
+          </>
         )}
         renderBulkActions={(selectedRows, reload, clearSelection) => (
           <>
@@ -752,6 +836,34 @@ export default function Students() {
                 >
                   Undo Arrived
                 </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await toggleArchiveIds(
+                      selectedRows.map((r) => r.id),
+                      true,
+                      reload
+                    );
+                    clearSelection();
+                  }}
+                  className="btn-secondary py-1.5 text-xs"
+                >
+                  <Archive size={13} /> Archive
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await toggleArchiveIds(
+                      selectedRows.map((r) => r.id),
+                      false,
+                      reload
+                    );
+                    clearSelection();
+                  }}
+                  className="btn-secondary py-1.5 text-xs"
+                >
+                  <ArchiveRestore size={13} /> Restore
+                </button>
               </>
             )}
             <button
@@ -780,22 +892,36 @@ export default function Students() {
               <IdCard size={15} />
             </button>
             {isCentralAdmin && row.id && (
-              <button
-                type="button"
-                title={
-                  row.arrived
-                    ? "Arrived at camp (click to undo)"
-                    : "Mark Arrived at Camp"
-                }
-                onClick={() => markArrival([row.id], !row.arrived, reload)}
-                className={`rounded-lg p-1.5 transition ${
-                  row.arrived
-                    ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                    : "text-slate-400 hover:bg-mint-soft hover:text-forest"
-                }`}
-              >
-                <UserCheck size={15} />
-              </button>
+              <>
+                <button
+                  type="button"
+                  title={
+                    row.arrived
+                      ? "Arrived at camp (click to undo)"
+                      : "Mark Arrived at Camp"
+                  }
+                  onClick={() => markArrival([row.id], !row.arrived, reload)}
+                  className={`rounded-lg p-1.5 transition ${
+                    row.arrived
+                      ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                      : "text-slate-400 hover:bg-mint-soft hover:text-forest"
+                  }`}
+                >
+                  <UserCheck size={15} />
+                </button>
+                <button
+                  type="button"
+                  title={row.archived ? "Restore student" : "Archive student"}
+                  onClick={() => toggleArchiveIds([row.id], !row.archived, reload)}
+                  className={`rounded-lg p-1.5 transition ${
+                    row.archived
+                      ? "bg-amber-50 text-amber-700 hover:bg-amber-100"
+                      : "text-slate-400 hover:bg-amber-50 hover:text-amber-700"
+                  }`}
+                >
+                  {row.archived ? <ArchiveRestore size={15} /> : <Archive size={15} />}
+                </button>
+              </>
             )}
           </>
         )}
@@ -1151,6 +1277,56 @@ export default function Students() {
           title={idCardTitle}
           onClose={() => setIdCardStudents(null)}
         />
+      )}
+
+      {examModalOpen && (
+        <ExamMarksModal
+          onClose={() => setExamModalOpen(false)}
+          onSaved={() => setRefreshKey((k) => k + 1)}
+        />
+      )}
+
+      {archiveConfirmOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="card w-full max-w-md p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+                <Archive size={20} />
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  Archive Not-Arrived Students
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Move all active students not marked Arrived to Archive
+                </p>
+              </div>
+            </div>
+            <p className="text-sm text-slate-600">
+              Archived students are hidden from active Attendance &amp; Counter lists
+              but can be viewed or restored anytime using the{" "}
+              <strong>Archive State</strong> filter.
+            </p>
+            <div className="flex justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setArchiveConfirmOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={archiving}
+                onClick={archiveAllNotArrived}
+                className="btn"
+              >
+                <Archive size={15} />
+                {archiving ? "Archiving..." : "Archive Not Arrived"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </>
   );

@@ -82,6 +82,7 @@ export default function ModulePage({
   hiddenCreatePayload,
   bulkAssignField,
   filters = [],
+  defaultFilterValues,
   renderHeaderWithRows,
   renderBulkActions,
   renderRowActions,
@@ -107,6 +108,7 @@ export default function ModulePage({
     options: { value: string; label: string }[];
   };
   filters?: ModuleFilter[];
+  defaultFilterValues?: Record<string, string>;
   renderHeaderWithRows?: (
     filteredRows: any[],
     selectedRows: any[],
@@ -138,7 +140,9 @@ export default function ModulePage({
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [filterValues, setFilterValues] = useState<Record<string, string>>({});
+  const [filterValues, setFilterValues] = useState<Record<string, string>>(
+    () => defaultFilterValues || {}
+  );
   const [showFilters, setShowFilters] = useState(true);
 
   const [visibleKeys, setVisibleKeys] = useState<string[]>(() =>
@@ -223,7 +227,7 @@ export default function ModulePage({
   const clearAllFilters = () => {
     setSearch("");
     setStatusFilter("all");
-    setFilterValues({});
+    setFilterValues(defaultFilterValues || {});
   };
 
   const filtered = useMemo(() => {
@@ -468,6 +472,42 @@ export default function ModulePage({
           }`}
         >
           {isArrived ? "Arrived" : "Not Arrived"}
+        </span>
+      );
+    }
+    if (col.key === "archived") {
+      const isArch = Boolean(val);
+      return (
+        <span
+          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+            isArch
+              ? "border-amber-200 bg-amber-50 text-amber-800"
+              : "border-emerald-200 bg-emerald-50 text-emerald-700"
+          }`}
+        >
+          {isArch ? "Archived" : "Active"}
+        </span>
+      );
+    }
+    if (col.key === "exam_status") {
+      const st = String(val || "not_required").toLowerCase();
+      if (st === "not_required") return <span className="text-slate-300">—</span>;
+      const cls =
+        st === "passed"
+          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+          : st === "failed"
+          ? "border-red-200 bg-red-50 text-red-700"
+          : "border-amber-200 bg-amber-50 text-amber-800";
+      const scoreText =
+        row.exam_marks !== null && row.exam_marks !== undefined
+          ? ` (${row.exam_marks}/${row.exam_max_marks ?? "?"})`
+          : "";
+      return (
+        <span
+          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold capitalize ${cls}`}
+        >
+          {st}
+          {scoreText}
         </span>
       );
     }

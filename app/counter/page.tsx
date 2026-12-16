@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { FeeReceiptModal } from "@/components/FeeReceipt";
 import { IdCardsModal } from "@/components/StudentIdCard";
+import { ExamMarksModal } from "@/components/ExamMarksModal";
 import {
   QrCode,
   Search,
@@ -20,6 +21,8 @@ import {
   IndianRupee,
   RefreshCw,
   Shield,
+  UserPlus,
+  GraduationCap,
 } from "lucide-react";
 
 type ExtraFieldDef = {
@@ -77,11 +80,14 @@ export default function ArrivalFeeCounterPage() {
   const [search, setSearch] = useState("");
   const [arrivalFilter, setArrivalFilter] = useState<"all" | "arrived" | "not_arrived">("all");
   const [feeFilter, setFeeFilter] = useState<"all" | "paid" | "unpaid">("all");
+  const [examFilter, setExamFilter] = useState<string>("all");
   const [divisionFilter, setDivisionFilter] = useState("all");
   const [genderFilter, setGenderFilter] = useState("all");
 
-  // Check-In / Edit / Fee Modal State
+  // Check-In / Edit / Spot Registration Modal State
+  const [modalMode, setModalMode] = useState<"checkin" | "register" | null>(null);
   const [activeStudent, setActiveStudent] = useState<any | null>(null);
+  const [fExamRequired, setFExamRequired] = useState(true);
   const [fName, setFName] = useState("");
   const [fDob, setFDob] = useState("");
   const [fGender, setFGender] = useState("");
@@ -112,14 +118,19 @@ export default function ArrivalFeeCounterPage() {
   const [newRequired, setNewRequired] = useState(true);
   const [savingConfig, setSavingConfig] = useState(false);
 
-  // Modals for Receipt & ID Card
+  // Modals for Receipt, ID Card & Entrance Exams
   const [receiptStudent, setReceiptStudent] = useState<any | null>(null);
   const [idCardStudent, setIdCardStudent] = useState<any | null>(null);
+  const [examModalOpen, setExamModalOpen] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
     const [{ data: st }, { data: tm }, { data: camp }] = await Promise.all([
-      supabase.from("students").select("*").order("full_name"),
+      supabase
+        .from("students")
+        .select("*")
+        .eq("archived", false)
+        .order("full_name"),
       supabase.from("teams").select("id,code,name").order("code"),
       supabase
         .from("camps")
@@ -162,6 +173,12 @@ export default function ArrivalFeeCounterPage() {
       if (arrivalFilter === "not_arrived" && st.arrived) return false;
       if (feeFilter === "paid" && !st.fee_paid) return false;
       if (feeFilter === "unpaid" && st.fee_paid) return false;
+      if (examFilter !== "all") {
+        if (examFilter === "on_spot" && !st.registered_on_spot) return false;
+        if (examFilter !== "on_spot" && (st.exam_status || "not_required") !== examFilter) {
+          return false;
+        }
+      }
       if (divisionFilter !== "all" && (st.division || "") !== divisionFilter) return false;
       if (genderFilter !== "all" && (st.gender || "").toUpperCase() !== genderFilter) {
         return false;
@@ -179,10 +196,38 @@ export default function ArrivalFeeCounterPage() {
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q));
     });
-  }, [students, arrivalFilter, feeFilter, divisionFilter, genderFilter, search]);
+  }, [students, arrivalFilter, feeFilter, examFilter, divisionFilter, genderFilter, search]);
+
+  const openSpotRegister = () => {
+    setActiveStudent(null);
+    setModalMode("register");
+    setModalErr(null);
+    setFName("");
+    setFDob("");
+    setFGender("");
+    setFGrade("");
+    setFInstitution("");
+    setFParentName("");
+    setFParentPhone("");
+    setFEmergencyPhone("");
+    setFDivision("");
+    setFZone("");
+    setFTeamId("");
+    const blankExtra: Record<string, string> = {};
+    extraFields.forEach((f) => {
+      blankExtra[f.key] = "";
+    });
+    setFArrivalData(blankExtra);
+    setFExamRequired(true);
+    setFMarkArrived(false);
+    setFFeePaid(false);
+    setFFeeAmount(String(campFeeAmount || 0));
+    setFPaymentMode("Cash");
+  };
 
   const openCheckInModal = (st: any) => {
     setActiveStudent(st);
+    setModalMode("checkin");
     setModalErr(null);
     setFName(st.full_name || "");
     setFDob(st.dob || "");
@@ -239,7 +284,8 @@ export default function ArrivalFeeCounterPage() {
 
   const submitCheckIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeStudent) return;
+    if (!modalMode) return;
+    if (modalMode === "checkin" && !activeStudent) return;
     setModalErr(null);
 
     if (fMarkArrived) {
@@ -257,28 +303,41 @@ export default function ArrivalFeeCounterPage() {
       }
     }
 
+    const studentUpdates = {
+      full_name: fName.trim(),
+      dob: fDob || "",
+      gender: fGender || "",
+      class_grade: fGrade || "",
+      institution: fInstitution.trim(),
+      parent_name: fParentName.trim(),
+      parent_phone: fParentPhone.trim(),
+      emergency_phone: fEmergencyPhone.trim(),
+      division: fDivision.trim(),
+      zone: fZone.trim(),
+      ...(isAdmin ? { team_id: fTeamId || "" } : {}),
+    };
+
     setSavingCheckin(true);
-    const { data, error } = await supabase.rpc("process_counter_checkin", {
-      p_student_id: activeStudent.id,
-      p_student_updates: {
-        full_name: fName.trim(),
-        dob: fDob || "",
-        gender: fGender || "",
-        class_grade: fGrade || "",
-        institution: fInstitution.trim(),
-        parent_name: fParentName.trim(),
-        parent_phone: fParentPhone.trim(),
-        emergency_phone: fEmergencyPhone.trim(),
-        division: fDivision.trim(),
-        zone: fZone.trim(),
-        ...(isAdmin ? { team_id: fTeamId || "" } : {}),
-      },
-      p_arrival_data: fArrivalData,
-      p_mark_arrived: fMarkArrived,
-      p_fee_paid: fFeePaid,
-      p_fee_amount: fFeePaid ? Number(fFeeAmount || campFeeAmount || 0) : null,
-      p_fee_payment_mode: fFeePaid ? fPaymentMode : null,
-    });
+    const { data, error } =
+      modalMode === "register"
+        ? await supabase.rpc("register_counter_student", {
+            p_student: studentUpdates,
+            p_arrival_data: fArrivalData,
+            p_exam_required: fExamRequired,
+            p_mark_arrived: fMarkArrived,
+            p_fee_paid: fFeePaid,
+            p_fee_amount: fFeePaid ? Number(fFeeAmount || campFeeAmount || 0) : null,
+            p_fee_payment_mode: fFeePaid ? fPaymentMode : null,
+          })
+        : await supabase.rpc("process_counter_checkin", {
+            p_student_id: activeStudent.id,
+            p_student_updates: studentUpdates,
+            p_arrival_data: fArrivalData,
+            p_mark_arrived: fMarkArrived,
+            p_fee_paid: fFeePaid,
+            p_fee_amount: fFeePaid ? Number(fFeeAmount || campFeeAmount || 0) : null,
+            p_fee_payment_mode: fFeePaid ? fPaymentMode : null,
+          });
     setSavingCheckin(false);
 
     if (error) {
@@ -287,7 +346,7 @@ export default function ArrivalFeeCounterPage() {
     }
 
     const updated = data || {
-      ...activeStudent,
+      ...(activeStudent || {}),
       full_name: fName.trim(),
       arrived: fMarkArrived,
       fee_paid: fFeePaid,
@@ -297,10 +356,16 @@ export default function ArrivalFeeCounterPage() {
 
     setFeedback({
       type: "ok",
-      text: `${updated.full_name} saved${updated.arrived ? " & marked Arrived" : ""}${
-        updated.fee_paid ? ` · Fee Receipt ${updated.fee_receipt_no || ""}` : ""
-      }.`,
+      text:
+        modalMode === "register"
+          ? `Registered ${updated.full_name} (${updated.registration_no || "ID generated"})${
+              fExamRequired ? " · Entrance Exam Pending" : ""
+            }.`
+          : `${updated.full_name} saved${updated.arrived ? " & marked Arrived" : ""}${
+              updated.fee_paid ? ` · Fee Receipt ${updated.fee_receipt_no || ""}` : ""
+            }.`,
     });
+    setModalMode(null);
     setActiveStudent(null);
     await loadData();
 
@@ -407,13 +472,25 @@ export default function ArrivalFeeCounterPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {(isAdmin || profile?.role === "academic") && (
+            <button
+              type="button"
+              onClick={() => setExamModalOpen(true)}
+              className="btn-secondary"
+            >
+              <GraduationCap size={15} /> Entrance Exams
+            </button>
+          )}
           {isAdmin && (
             <button type="button" onClick={openConfigModal} className="btn-secondary">
               <Settings2 size={15} /> Fee &amp; Required Fields
             </button>
           )}
-          <button type="button" onClick={loadData} disabled={loading} className="btn">
+          <button type="button" onClick={loadData} disabled={loading} className="btn-secondary">
             <RefreshCw size={15} className={loading ? "animate-spin" : ""} /> Refresh
+          </button>
+          <button type="button" onClick={openSpotRegister} className="btn">
+            <UserPlus size={15} /> Register New Student
           </button>
         </div>
       </div>
@@ -545,6 +622,18 @@ export default function ArrivalFeeCounterPage() {
               <option value="paid">Fee Paid</option>
             </select>
 
+            <select
+              value={examFilter}
+              onChange={(e) => setExamFilter(e.target.value)}
+              className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+            >
+              <option value="all">All Exams</option>
+              <option value="pending">Exam Pending</option>
+              <option value="passed">Exam Passed</option>
+              <option value="failed">Exam Failed</option>
+              <option value="on_spot">On-Spot Added</option>
+            </select>
+
             {divisionOptions.length > 0 && (
               <select
                 value={divisionFilter}
@@ -573,6 +662,7 @@ export default function ArrivalFeeCounterPage() {
             {(search ||
               arrivalFilter !== "all" ||
               feeFilter !== "all" ||
+              examFilter !== "all" ||
               divisionFilter !== "all" ||
               genderFilter !== "all") && (
               <button
@@ -581,6 +671,7 @@ export default function ArrivalFeeCounterPage() {
                   setSearch("");
                   setArrivalFilter("all");
                   setFeeFilter("all");
+                  setExamFilter("all");
                   setDivisionFilter("all");
                   setGenderFilter("all");
                 }}
@@ -627,6 +718,22 @@ export default function ArrivalFeeCounterPage() {
                     >
                       {st.fee_paid ? `Paid ₹${st.fee_amount ?? 0}` : "Fee Unpaid"}
                     </span>
+                    {st.exam_required && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize ${
+                          st.exam_status === "passed"
+                            ? "bg-emerald-50 text-emerald-700"
+                            : st.exam_status === "failed"
+                            ? "bg-red-50 text-red-700"
+                            : "bg-amber-50 text-amber-800"
+                        }`}
+                      >
+                        Exam: {st.exam_status || "pending"}
+                        {st.exam_marks !== null && st.exam_marks !== undefined
+                          ? ` (${st.exam_marks}/${st.exam_max_marks ?? "?"})`
+                          : ""}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -730,6 +837,22 @@ export default function ArrivalFeeCounterPage() {
                     >
                       {st.arrived ? "Arrived" : "Not Arrived"}
                     </span>
+                    {st.exam_required && (
+                      <div
+                        className={`mt-1 inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${
+                          st.exam_status === "passed"
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                            : st.exam_status === "failed"
+                            ? "border-red-200 bg-red-50 text-red-700"
+                            : "border-amber-200 bg-amber-50 text-amber-800"
+                        }`}
+                      >
+                        Exam: {st.exam_status || "pending"}
+                        {st.exam_marks !== null && st.exam_marks !== undefined
+                          ? ` (${st.exam_marks}/${st.exam_max_marks ?? "?"})`
+                          : ""}
+                      </div>
+                    )}
                   </td>
                   <td>
                     {st.fee_paid ? (
@@ -792,8 +915,8 @@ export default function ArrivalFeeCounterPage() {
         </div>
       </div>
 
-      {/* Counter Check-In, Edit Details & Fee Modal */}
-      {activeStudent && (
+      {/* Counter Check-In, Edit Details, Spot Register & Fee Modal */}
+      {modalMode && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
           <form
             onSubmit={submitCheckIn}
@@ -802,15 +925,22 @@ export default function ArrivalFeeCounterPage() {
             <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-gold">
-                  {activeStudent.registration_no || "PENDING ID"}
+                  {modalMode === "register"
+                    ? "On-Spot Camp Registration"
+                    : activeStudent?.registration_no || "PENDING ID"}
                 </div>
                 <h2 className="text-lg font-bold text-slate-900">
-                  Counter Check-In: {activeStudent.full_name}
+                  {modalMode === "register"
+                    ? "Register New Student at Counter"
+                    : `Counter Check-In: ${activeStudent?.full_name || ""}`}
                 </h2>
               </div>
               <button
                 type="button"
-                onClick={() => setActiveStudent(null)}
+                onClick={() => {
+                  setModalMode(null);
+                  setActiveStudent(null);
+                }}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
               >
                 <X size={18} />
@@ -1006,6 +1136,26 @@ export default function ArrivalFeeCounterPage() {
                 </div>
               )}
 
+              {/* Pre-Camp Entrance Exam Flag (for On-Spot Newly Registered Students) */}
+              {modalMode === "register" && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4">
+                  <label className="flex items-start gap-2.5 text-xs font-bold text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={fExamRequired}
+                      onChange={(e) => setFExamRequired(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded accent-forest"
+                    />
+                    <div>
+                      <div>Student must write pre-camp Entrance Exam before admission</div>
+                      <p className="mt-0.5 font-normal text-slate-500">
+                        Admin / Academic staff can enter their Entrance Exam marks and pass/fail status from the Entrance Exams desk.
+                      </p>
+                    </div>
+                  </label>
+                </div>
+              )}
+
               {/* Fee & Arrival Confirmation */}
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1089,7 +1239,10 @@ export default function ArrivalFeeCounterPage() {
                 <button
                   type="button"
                   className="btn-secondary"
-                  onClick={() => setActiveStudent(null)}
+                  onClick={() => {
+                    setModalMode(null);
+                    setActiveStudent(null);
+                  }}
                 >
                   Cancel
                 </button>
@@ -1097,6 +1250,10 @@ export default function ArrivalFeeCounterPage() {
                   <UserCheck size={15} />
                   {savingCheckin
                     ? "Saving..."
+                    : modalMode === "register"
+                    ? fMarkArrived
+                      ? "Register & Confirm Arrival"
+                      : "Register Student"
                     : fMarkArrived
                     ? "Confirm Arrival & Save"
                     : "Save Details"}
@@ -1285,6 +1442,13 @@ export default function ArrivalFeeCounterPage() {
           teamMap={teamMap}
           title={`ID Card · ${idCardStudent.full_name}`}
           onClose={() => setIdCardStudent(null)}
+        />
+      )}
+
+      {examModalOpen && (
+        <ExamMarksModal
+          onClose={() => setExamModalOpen(false)}
+          onSaved={loadData}
         />
       )}
     </div>

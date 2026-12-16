@@ -156,6 +156,7 @@ export default function Attendance() {
         supabase
           .from("students")
           .select("id,full_name,registration_no,gender,division,zone,team_id,arrived,arrived_at")
+          .eq("archived", false)
           .order("full_name"),
         supabase
           .from("teams")
