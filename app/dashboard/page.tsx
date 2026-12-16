@@ -17,6 +17,9 @@ import {
   UserCheck,
   FileSpreadsheet,
   Lock,
+  Trophy,
+  Award,
+  Building2,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -42,6 +45,8 @@ export default function Dashboard() {
   const { profile, can, isStudentWindowOpen, campWindow } = useAuth();
   const isDivHead = profile?.role === "divisional_head";
   const isSubUser = profile?.role === "sub_user";
+  const isExecAnalytics =
+    profile?.role === "hr_assistant" || profile?.role === "joint_director";
 
   const [stats, setStats] = useState({
     students: 0,
@@ -55,6 +60,7 @@ export default function Dashboard() {
   const [statusChart, setStatusChart] = useState<{ name: string; count: number }[]>([]);
   const [analytics, setAnalytics] = useState<any[]>([]);
   const [subUsers, setSubUsers] = useState<any[]>([]);
+  const [allRegProfiles, setAllRegProfiles] = useState<any[]>([]);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -111,7 +117,32 @@ export default function Dashboard() {
         return;
       }
 
-      // Central Camp / Joint Director / Admin Dashboard
+      if (isExecAnalytics) {
+        const [{ data: agg }, { data: regProfs }, { data: rec }, { data: allSt }] =
+          await Promise.all([
+            supabase.rpc("get_registration_analytics"),
+            supabase
+              .from("profiles")
+              .select("id,full_name,staff_code,role,division,zone,parent_user_id,active")
+              .in("role", ["divisional_head", "sub_user"])
+              .order("full_name"),
+            supabase
+              .from("students")
+              .select("id,full_name,registration_no,class_grade,division,zone,created_at")
+              .order("created_at", { ascending: false })
+              .limit(6),
+            supabase.from("students").select("class_grade,gender"),
+          ]);
+
+        setAnalytics(agg || []);
+        setAllRegProfiles(regProfs || []);
+        setRecent(rec || []);
+        setSubUsers(allSt || []);
+        setLoading(false);
+        return;
+      }
+
+      // Central Admin / Other Staff Dashboard
       const [s, t, f, a, r, sess, allStudents] = await Promise.all([
         supabase.from("students").select("*", { count: "exact", head: true }),
         supabase.from("teams").select("*", { count: "exact", head: true }),
@@ -162,7 +193,7 @@ export default function Dashboard() {
       if (s.error) setErr(s.error.message);
       setLoading(false);
     })();
-  }, [profile, isDivHead, isSubUser]);
+  }, [profile, isDivHead, isSubUser, isExecAnalytics]);
 
   // Divisional Head Derived Data
   const divMetrics = useMemo(() => {
@@ -204,6 +235,100 @@ export default function Dashboard() {
 
     return { total, direct, zones, subRows };
   }, [analytics, subUsers, profile?.id]);
+
+  // HR Assistant & Joint Director Derived Analytics
+  const execMetrics = useMemo(() => {
+    const totalRegistrations = analytics.reduce(
+      (s, r) => s + Number(r.total || 0),
+      0
+    );
+
+    const divMap = new Map<
+      string,
+      { division: string; total: number; heads: string[]; subUsers: number }
+    >();
+    const ensureDiv = (div: string) => {
+      const k = (div || "Unassigned").trim();
+      if (!divMap.has(k)) {
+        divMap.set(k, { division: k, total: 0, heads: [], subUsers: 0 });
+      }
+      return divMap.get(k)!;
+    };
+
+    const zoneMap = new Map<
+      string,
+      { division: string; zone: string; total: number; subUsers: string[] }
+    >();
+    const ensureZone = (div: string, zone: string) => {
+      const d = (div || "Unassigned").trim();
+      const z = (zone || "Unassigned").trim();
+      const k = `${d}|||${z}`;
+      if (!zoneMap.has(k)) {
+        zoneMap.set(k, { division: d, zone: z, total: 0, subUsers: [] });
+      }
+      return zoneMap.get(k)!;
+    };
+
+    const byUserMap = new Map<string, number>();
+
+    allRegProfiles.forEach((p) => {
+      if (p.division) {
+        const d = ensureDiv(p.division);
+        if (p.role === "divisional_head") d.heads.push(p.full_name);
+        else if (p.role === "sub_user") d.subUsers += 1;
+      }
+      if (p.role === "sub_user" && (p.division || p.zone)) {
+        ensureZone(p.division || "Unassigned", p.zone || "Unassigned").subUsers.push(
+          p.full_name
+        );
+      }
+    });
+
+    analytics.forEach((r) => {
+      const cnt = Number(r.total || 0);
+      ensureDiv(r.division).total += cnt;
+      ensureZone(r.division, r.zone).total += cnt;
+      if (r.registered_by) {
+        byUserMap.set(r.registered_by, (byUserMap.get(r.registered_by) || 0) + cnt);
+      }
+    });
+
+    const divisions = Array.from(divMap.values()).sort(
+      (a, b) => b.total - a.total || a.division.localeCompare(b.division)
+    );
+    const zones = Array.from(zoneMap.values()).sort(
+      (a, b) => b.total - a.total || a.zone.localeCompare(b.zone)
+    );
+
+    const bestDivision = divisions.find((d) => d.total > 0) || divisions[0] || null;
+    const bestZone =
+      zones.find((z) => z.total > 0 && z.zone !== "Unassigned") ||
+      zones.find((z) => z.total > 0) ||
+      zones[0] ||
+      null;
+
+    const headCount = allRegProfiles.filter((p) => p.role === "divisional_head").length;
+    const subCount = allRegProfiles.filter((p) => p.role === "sub_user").length;
+
+    const topRegistrars = allRegProfiles
+      .map((p) => ({
+        ...p,
+        count: byUserMap.get(p.id) || 0,
+      }))
+      .sort((a, b) => b.count - a.count || a.full_name.localeCompare(b.full_name))
+      .slice(0, 6);
+
+    return {
+      totalRegistrations,
+      divisions,
+      zones,
+      bestDivision,
+      bestZone,
+      headCount,
+      subCount,
+      topRegistrars,
+    };
+  }, [analytics, allRegProfiles]);
 
   // =========================================================================
   // 1. DIVISIONAL HEAD DEDICATED DASHBOARD
@@ -587,7 +712,359 @@ export default function Dashboard() {
   }
 
   // =========================================================================
-  // 3. CENTRAL ADMIN / JOINT DIRECTOR / HR / STAFF DASHBOARD
+  // 3. HR ASSISTANT & JOINT DIRECTOR ANALYTICS DASHBOARD
+  // =========================================================================
+  if (isExecAnalytics) {
+    const g7 = subUsers.filter((s) => s.class_grade === "7TH").length;
+    const g8 = subUsers.filter((s) => s.class_grade === "8TH").length;
+    const male = subUsers.filter((s) => s.gender === "MALE").length;
+    const female = subUsers.filter((s) => s.gender === "FEMALE").length;
+
+    return (
+      <div className="space-y-7">
+        {/* Hero */}
+        <div className="relative overflow-hidden rounded-2xl border border-[#194d43]/20 bg-gradient-to-r from-[#0e3029] via-forest to-[#185247] p-6 sm:p-8 text-white shadow-elevated">
+          <div className="pointer-events-none absolute -right-12 -top-12 h-56 w-56 rounded-full bg-gold/20 blur-3xl" />
+          <div className="relative z-10 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <div className="inline-flex items-center gap-2 rounded-full border border-gold/30 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-gold-light">
+                <Building2 size={13} />
+                {profile?.role === "joint_director"
+                  ? "Joint Director Command"
+                  : "HR Assistant Analytics"}{" "}
+                · INDUCCION 5.0
+              </div>
+              <h1 className="mt-3 font-serif text-3xl sm:text-4xl tracking-tight text-white">
+                Division & Zone Registration Overview
+              </h1>
+              <p className="mt-1.5 max-w-2xl text-sm text-white/75">
+                Live student intake counts across all divisions, zones, divisional heads,
+                and zone sub-users.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2.5">
+              <Link
+                href="/divisions"
+                className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-forest shadow-sm transition hover:bg-mint-soft"
+              >
+                <MapPin size={16} />
+                Divisions & Zones
+              </Link>
+              <Link
+                href="/students"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-sm transition hover:bg-white/20"
+              >
+                <Users size={16} />
+                View Students
+              </Link>
+              <Link
+                href="/reports"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-sm transition hover:bg-white/20"
+              >
+                <FileSpreadsheet size={16} />
+                Export Reports
+              </Link>
+            </div>
+          </div>
+        </div>
+
+        {/* 4 Registration-Focused KPI Cards */}
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {[
+            {
+              label: "Total Registrations",
+              value: execMetrics.totalRegistrations,
+              note: `7TH: ${g7} · 8TH: ${g8}`,
+              icon: Users,
+              accent: "bg-emerald-50 text-forest border-emerald-100",
+            },
+            {
+              label: "Total Divisions",
+              value: execMetrics.divisions.length,
+              note: `${execMetrics.headCount} Divisional Heads`,
+              icon: Building2,
+              accent: "bg-amber-50 text-amber-800 border-amber-100",
+            },
+            {
+              label: "Total Zones",
+              value: execMetrics.zones.length,
+              note: `${execMetrics.subCount} Zone Sub-Users`,
+              icon: MapPin,
+              accent: "bg-sky-50 text-sky-800 border-sky-100",
+            },
+            {
+              label: "Gender Split",
+              value: `${male} / ${female}`,
+              note: "Male / Female registered",
+              icon: UserCheck,
+              accent: "bg-mint-soft text-forest border-emerald-100",
+            },
+          ].map(({ label, value, note, icon: Icon, accent }) => (
+            <div key={label} className="card card-hover p-5">
+              <div className="flex items-start justify-between">
+                <div>
+                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    {label}
+                  </div>
+                  <div className="mt-3 text-3xl font-extrabold tracking-tight text-slate-900">
+                    {loading ? "—" : value}
+                  </div>
+                </div>
+                <div
+                  className={`flex h-11 w-11 items-center justify-center rounded-xl border ${accent}`}
+                >
+                  <Icon size={20} />
+                </div>
+              </div>
+              <div className="mt-3 flex items-center gap-1.5 text-xs text-slate-400">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500/70" />
+                {note}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Best Performing Division & Best Performing Zone */}
+        <div className="grid gap-5 md:grid-cols-2">
+          <div className="card card-hover p-6 flex items-center justify-between gap-4 border-l-4 border-l-gold">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gold">
+                <Trophy size={14} /> Best Performing Division
+              </div>
+              <div className="mt-2 text-2xl font-extrabold text-slate-900">
+                {execMetrics.bestDivision?.division || "No registrations yet"}
+              </div>
+              <div className="mt-1 text-xs text-slate-500">
+                {execMetrics.bestDivision?.heads.length
+                  ? `Head(s): ${execMetrics.bestDivision.heads.join(", ")}`
+                  : "Awaiting student entries"}
+              </div>
+            </div>
+            <div className="text-right shrink-0">
+              <div className="text-3xl font-extrabold text-forest">
+                {execMetrics.bestDivision?.total ?? 0}
+              </div>
+              <div className="text-[11px] font-semibold text-slate-400">
+                students
+              </div>
+            </div>
+          </div>
+
+          <div className="card card-hover p-6 flex items-center justify-between gap-4 border-l-4 border-l-emerald-500">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-700">
+                <Award size={14} /> Best Performing Zone
+              </div>
+              <div className="mt-2 text-2xl font-extrabold text-slate-900">
+                {execMetrics.bestZone?.zone || "No zone entries yet"}
+              </div>
+              <div className="mt-1 text-xs text-slate-500">
+                {execMetrics.bestZone
+                  ? `${execMetrics.bestZone.division}${
+                      execMetrics.bestZone.subUsers.length
+                        ? ` · Sub-user(s): ${execMetrics.bestZone.subUsers.join(", ")}`
+                        : ""
+                    }`
+                  : "Awaiting zone entries"}
+              </div>
+            </div>
+            <div className="text-right shrink-0">
+              <div className="text-3xl font-extrabold text-forest">
+                {execMetrics.bestZone?.total ?? 0}
+              </div>
+              <div className="text-[11px] font-semibold text-slate-400">
+                students
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Chart + Top Zones */}
+        <div className="grid gap-6 xl:grid-cols-3">
+          <div className="card p-6 xl:col-span-2">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Registrations by Division
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Division comparison ranked by total registrations
+                </p>
+              </div>
+              <Link
+                href="/divisions"
+                className="text-xs font-semibold text-forest hover:underline"
+              >
+                Full breakdown →
+              </Link>
+            </div>
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={execMetrics.divisions.slice(0, 10)}
+                  layout="vertical"
+                  margin={{ left: 10, right: 16 }}
+                >
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    stroke="#edf2ef"
+                    horizontal={false}
+                  />
+                  <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
+                  <YAxis
+                    type="category"
+                    dataKey="division"
+                    width={125}
+                    tick={{ fontSize: 11 }}
+                  />
+                  <Tooltip />
+                  <Bar dataKey="total" fill="#123D35" radius={[0, 6, 6, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="card overflow-hidden">
+            <div className="border-b border-[#eaf0ec] px-5 py-4">
+              <h2 className="text-base font-bold text-slate-900">Top Zones</h2>
+              <p className="text-xs text-slate-500">
+                Highest registering zones across divisions
+              </p>
+            </div>
+            <div className="divide-y divide-[#eef2ef] max-h-72 overflow-y-auto">
+              {execMetrics.zones.length ? (
+                execMetrics.zones.slice(0, 8).map((z, idx) => (
+                  <div
+                    key={`${z.division}-${z.zone}`}
+                    className="flex items-center justify-between px-5 py-3"
+                  >
+                    <div className="min-w-0 pr-3">
+                      <div className="text-sm font-semibold text-slate-900 truncate">
+                        {idx + 1}. {z.zone}
+                      </div>
+                      <div className="text-xs text-slate-500 truncate">
+                        {z.division}
+                        {z.subUsers.length ? ` · ${z.subUsers.join(", ")}` : ""}
+                      </div>
+                    </div>
+                    <span className="rounded-full bg-mint-soft px-2.5 py-0.5 font-mono text-xs font-bold text-forest shrink-0">
+                      {z.total}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div className="p-6 text-center text-xs text-slate-400">
+                  No zone registrations yet.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Top Registrars & Recent Students */}
+        <div className="grid gap-6 xl:grid-cols-2">
+          <div className="card overflow-hidden">
+            <div className="border-b border-[#eaf0ec] px-6 py-4">
+              <h2 className="text-base font-bold text-slate-900">
+                Top Divisional Heads & Sub-Users
+              </h2>
+              <p className="text-xs text-slate-500">
+                Direct registration counts per user
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="table w-full">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Division / Zone</th>
+                    <th>Count</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {execMetrics.topRegistrars.map((u) => (
+                    <tr key={u.id}>
+                      <td className="font-semibold text-slate-900">{u.full_name}</td>
+                      <td className="text-xs text-slate-500">
+                        {[u.division, u.zone].filter(Boolean).join(" · ") || "—"}
+                      </td>
+                      <td className="font-extrabold text-forest">{u.count}</td>
+                    </tr>
+                  ))}
+                  {!execMetrics.topRegistrars.length && (
+                    <tr>
+                      <td colSpan={3} className="py-8 text-center text-sm text-slate-400">
+                        No divisional heads or sub-users yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="card overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[#eaf0ec] px-6 py-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Recent Registrations
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Latest students registered across divisions
+                </p>
+              </div>
+              <Link
+                href="/students"
+                className="text-xs font-semibold text-forest hover:underline"
+              >
+                View all →
+              </Link>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="table w-full">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Student</th>
+                    <th>Division</th>
+                    <th>Zone</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recent.length ? (
+                    recent.map((x) => (
+                      <tr key={x.id}>
+                        <td>
+                          <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-700">
+                            {x.registration_no || "—"}
+                          </span>
+                        </td>
+                        <td className="font-semibold text-slate-900">{x.full_name}</td>
+                        <td className="text-xs text-slate-600">{x.division || "—"}</td>
+                        <td className="text-xs text-slate-500">{x.zone || "—"}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={4} className="py-8 text-center text-sm text-slate-400">
+                        {isStudentWindowOpen
+                          ? "No student registrations yet."
+                          : "Student list is closed outside the registration time window."}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 4. CENTRAL ADMIN / CAMP STAFF DASHBOARD
   // =========================================================================
   const cards = [
     {
