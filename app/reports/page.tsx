@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
@@ -14,6 +14,8 @@ import {
   BriefcaseBusiness,
   ClipboardCheck,
   GraduationCap,
+  Search,
+  X,
 } from "lucide-react";
 
 function calcAge(dob: string | null | undefined): string {
@@ -39,6 +41,11 @@ export default function Reports() {
   const [staff, setStaff] = useState<any[]>([]);
   const [attendance, setAttendance] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [divisionFilter, setDivisionFilter] = useState("all");
+  const [zoneFilter, setZoneFilter] = useState("all");
+  const [genderFilter, setGenderFilter] = useState("all");
+  const [gradeFilter, setGradeFilter] = useState("all");
 
   useEffect(() => {
     if (!profile) return;
@@ -113,8 +120,61 @@ export default function Reports() {
     })();
   }, [profile, isScoped, isDivHead, can]);
 
-  const g7Count = students.filter((s) => s.class_grade === "7TH").length;
-  const g8Count = students.filter((s) => s.class_grade === "8TH").length;
+  const divisionOptions = useMemo(() => {
+    const s = new Set<string>();
+    students.forEach((st) => {
+      if (st.division) s.add(st.division);
+    });
+    return Array.from(s).sort();
+  }, [students]);
+
+  const zoneOptions = useMemo(() => {
+    const s = new Set<string>();
+    students.forEach((st) => {
+      if (divisionFilter !== "all" && st.division !== divisionFilter) return;
+      if (st.zone) s.add(st.zone);
+    });
+    return Array.from(s).sort();
+  }, [students, divisionFilter]);
+
+  const filteredStudents = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return students.filter((st) => {
+      if (divisionFilter !== "all" && (st.division || "") !== divisionFilter) return false;
+      if (zoneFilter !== "all") {
+        if (zoneFilter === "__missing__") {
+          if (st.zone) return false;
+        } else if ((st.zone || "") !== zoneFilter) {
+          return false;
+        }
+      }
+      if (genderFilter !== "all" && (st.gender || "").toUpperCase() !== genderFilter) {
+        return false;
+      }
+      if (gradeFilter !== "all") {
+        if (gradeFilter === "__missing__") {
+          if (st.class_grade) return false;
+        } else if ((st.class_grade || "") !== gradeFilter) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return [
+        st.registration_no,
+        st.full_name,
+        st.institution,
+        st.parent_name,
+        st.parent_phone,
+        st.division,
+        st.zone,
+      ]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q));
+    });
+  }, [students, search, divisionFilter, zoneFilter, genderFilter, gradeFilter]);
+
+  const g7Count = filteredStudents.filter((s) => s.class_grade === "7TH").length;
+  const g8Count = filteredStudents.filter((s) => s.class_grade === "8TH").length;
 
   const studentCols: ExportColumn[] = [
     { key: "registration_no", label: "Registration ID" },
@@ -166,10 +226,10 @@ export default function Reports() {
   const exports = [
     {
       title: isScoped ? "My Student Registrations Report" : "Student Registration Report",
-      desc: `Student roster, DOB, age, parent contacts & grade (${students.length} records).`,
+      desc: `Student roster, DOB, age, parent contacts & grade (${filteredStudents.length} filtered records).`,
       icon: FileSpreadsheet,
       accent: "bg-mint-soft text-forest",
-      rows: students,
+      rows: filteredStudents,
       cols: studentCols,
       base: "induccion-students-report",
     },
@@ -246,10 +306,10 @@ export default function Reports() {
           </div>
           <div>
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Total Students
+              Filtered Students
             </div>
             <div className="text-2xl font-extrabold text-slate-900">
-              {loading ? "—" : students.length}
+              {loading ? "—" : filteredStudents.length}
             </div>
           </div>
         </div>
@@ -279,6 +339,88 @@ export default function Reports() {
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Student Report Filters */}
+      <div className="card p-4 flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-1 min-w-[200px] items-center gap-2 rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-2">
+          <Search size={14} className="text-slate-400 shrink-0" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filter students by name, ID, mobile, institution..."
+            className="w-full bg-transparent text-xs text-slate-800 placeholder:text-slate-400 outline-none"
+          />
+        </div>
+
+        {!isScoped && divisionOptions.length > 0 && (
+          <select
+            value={divisionFilter}
+            onChange={(e) => {
+              setDivisionFilter(e.target.value);
+              setZoneFilter("all");
+            }}
+            className="input w-auto text-xs font-semibold"
+          >
+            <option value="all">All Divisions</option>
+            {divisionOptions.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+        )}
+
+        <select
+          value={zoneFilter}
+          onChange={(e) => setZoneFilter(e.target.value)}
+          className="input w-auto text-xs font-semibold"
+        >
+          <option value="all">All Zones</option>
+          {zoneOptions.map((z) => (
+            <option key={z} value={z}>
+              {z}
+            </option>
+          ))}
+          <option value="__missing__">No Zone</option>
+        </select>
+
+        <select
+          value={genderFilter}
+          onChange={(e) => setGenderFilter(e.target.value)}
+          className="input w-auto text-xs font-semibold"
+        >
+          <option value="all">All Genders</option>
+          <option value="MALE">MALE</option>
+          <option value="FEMALE">FEMALE</option>
+        </select>
+
+        <select
+          value={gradeFilter}
+          onChange={(e) => setGradeFilter(e.target.value)}
+          className="input w-auto text-xs font-semibold"
+        >
+          <option value="all">All Classes</option>
+          <option value="7TH">7TH</option>
+          <option value="8TH">8TH</option>
+          <option value="__missing__">Class Blank</option>
+        </select>
+
+        {(search || divisionFilter !== "all" || zoneFilter !== "all" || genderFilter !== "all" || gradeFilter !== "all") && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearch("");
+              setDivisionFilter("all");
+              setZoneFilter("all");
+              setGenderFilter("all");
+              setGradeFilter("all");
+            }}
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+          >
+            <X size={12} /> Clear
+          </button>
+        )}
       </div>
 
       {/* Export Grid */}
@@ -327,12 +469,12 @@ export default function Reports() {
         <div className="border-b border-[#e8eeea] px-6 py-4">
           <h3 className="text-sm font-bold text-slate-900">Student export preview</h3>
           <p className="text-xs text-slate-500">
-            Showing up to the first 10 records from your export dataset
+            Showing up to the first 10 matching records from your export dataset ({filteredStudents.length} total)
           </p>
         </div>
         {/* Mobile Card Preview */}
         <div className="md:hidden divide-y divide-[#eef2ef]">
-          {students.slice(0, 10).map((s, idx) => (
+          {filteredStudents.slice(0, 10).map((s, idx) => (
             <div key={s.registration_no || idx} className="p-4 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="font-semibold text-sm text-slate-900">{s.full_name}</div>
@@ -358,9 +500,9 @@ export default function Reports() {
               </div>
             </div>
           ))}
-          {!students.length && (
+          {!filteredStudents.length && (
             <div className="py-10 text-center text-sm text-slate-400">
-              {loading ? "Loading report data..." : "No student records yet."}
+              {loading ? "Loading report data..." : "No matching student records."}
             </div>
           )}
         </div>
@@ -379,7 +521,7 @@ export default function Reports() {
               </tr>
             </thead>
             <tbody>
-              {students.slice(0, 10).map((s, idx) => (
+              {filteredStudents.slice(0, 10).map((s, idx) => (
                 <tr key={s.registration_no || idx}>
                   <td>
                     <span className="rounded-md bg-slate-100 px-2 py-1 font-mono text-xs font-medium text-slate-700">
@@ -393,10 +535,10 @@ export default function Reports() {
                   <td>{s.parent_phone || "—"}</td>
                 </tr>
               ))}
-              {!students.length && (
+              {!filteredStudents.length && (
                 <tr>
                   <td colSpan={6} className="py-10 text-center text-sm text-slate-400">
-                    {loading ? "Loading report data..." : "No student records yet."}
+                    {loading ? "Loading report data..." : "No matching student records."}
                   </td>
                 </tr>
               )}

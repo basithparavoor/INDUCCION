@@ -37,6 +37,7 @@ import {
   Check,
   MessageSquareShare,
   MapPin,
+  Search,
 } from "lucide-react";
 
 type UserRow = {
@@ -85,6 +86,9 @@ export default function UsersPage() {
   const [newZoneInput, setNewZoneInput] = useState("");
   const [savingZone, setSavingZone] = useState(false);
   const [roleFilter, setRoleFilter] = useState("all");
+  const [userSearch, setUserSearch] = useState("");
+  const [divisionFilter, setDivisionFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [serverApiReady, setServerApiReady] = useState(false);
@@ -376,11 +380,19 @@ export default function UsersPage() {
     [duties]
   );
 
-  const filteredUsers = useMemo(
-    () =>
-      users.filter((u) => roleFilter === "all" || u.role === roleFilter),
-    [users, roleFilter]
-  );
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return users.filter((u) => {
+      if (roleFilter !== "all" && u.role !== roleFilter) return false;
+      if (divisionFilter !== "all" && (u.division || "") !== divisionFilter) return false;
+      if (statusFilter === "active" && !u.active) return false;
+      if (statusFilter === "disabled" && u.active) return false;
+      if (!q) return true;
+      return [u.full_name, u.email, u.staff_code, u.division, u.zone]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q));
+    });
+  }, [users, roleFilter, divisionFilter, statusFilter, userSearch]);
 
   const openCreate = (
     presetRole: Role = "sub_user",
@@ -972,6 +984,16 @@ export default function UsersPage() {
 
         {tab === "users" && (
           <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 rounded-xl border border-[#dce4df] bg-white px-3 py-1.5">
+              <Search size={14} className="text-slate-400 shrink-0" />
+              <input
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="Search name, email, division..."
+                className="w-44 bg-transparent text-xs text-slate-800 placeholder:text-slate-400 outline-none"
+              />
+            </div>
+
             <select
               value={roleFilter}
               onChange={(e) => setRoleFilter(e.target.value)}
@@ -984,6 +1006,46 @@ export default function UsersPage() {
                 </option>
               ))}
             </select>
+
+            {uniqueDivisions.length > 0 && (
+              <select
+                value={divisionFilter}
+                onChange={(e) => setDivisionFilter(e.target.value)}
+                className="input w-auto text-xs font-semibold"
+              >
+                <option value="all">All Divisions</option>
+                {uniqueDivisions.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="input w-auto text-xs font-semibold"
+            >
+              <option value="all">All Statuses</option>
+              <option value="active">Active</option>
+              <option value="disabled">Disabled</option>
+            </select>
+
+            {(userSearch || roleFilter !== "all" || divisionFilter !== "all" || statusFilter !== "all") && (
+              <button
+                type="button"
+                onClick={() => {
+                  setUserSearch("");
+                  setRoleFilter("all");
+                  setDivisionFilter("all");
+                  setStatusFilter("all");
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                <X size={12} /> Clear
+              </button>
+            )}
           </div>
         )}
       </div>

@@ -15,6 +15,7 @@ import {
   Shield,
   Plus,
   X,
+  Search,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -68,6 +69,8 @@ export default function DivisionsPage() {
   const [profiles, setProfiles] = useState<ProfileRow[]>([]);
   const [divisionZones, setDivisionZones] = useState<DivisionZoneRow[]>([]);
   const [divisionFilter, setDivisionFilter] = useState("all");
+  const [zoneSearch, setZoneSearch] = useState("");
+  const [trackerRoleFilter, setTrackerRoleFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [addZoneOpen, setAddZoneOpen] = useState(false);
   const [zoneHeadId, setZoneHeadId] = useState("");
@@ -249,10 +252,18 @@ export default function DivisionsPage() {
       else if (a.status === "approved") entry.approved += a.total;
     });
 
+    const q = zoneSearch.trim().toLowerCase();
     return Array.from(map.values())
       .filter((z) => divisionFilter === "all" || z.division === divisionFilter)
+      .filter(
+        (z) =>
+          !q ||
+          z.division.toLowerCase().includes(q) ||
+          z.zone.toLowerCase().includes(q) ||
+          z.subUsers.some((su) => su.toLowerCase().includes(q))
+      )
       .sort((a, b) => b.total - a.total || a.division.localeCompare(b.division));
-  }, [analytics, profiles, divisionZones, divisionFilter, isDivHead, myDivision, profile?.id]);
+  }, [analytics, profiles, divisionZones, divisionFilter, zoneSearch, isDivHead, myDivision, profile?.id]);
 
   const divisionalHeadsList = useMemo(
     () => profiles.filter((p) => p.role === "divisional_head"),
@@ -306,8 +317,10 @@ export default function DivisionsPage() {
       }
     });
 
+    const q = zoneSearch.trim().toLowerCase();
     return profiles
       .filter((p) => p.role === "divisional_head" || p.role === "sub_user")
+      .filter((p) => trackerRoleFilter === "all" || p.role === trackerRoleFilter)
       .filter((p) => {
         if (!isDivHead) return true;
         return (
@@ -319,6 +332,13 @@ export default function DivisionsPage() {
         );
       })
       .filter((p) => divisionFilter === "all" || (p.division || "Unassigned") === divisionFilter)
+      .filter(
+        (p) =>
+          !q ||
+          [p.full_name, p.staff_code, p.division, p.zone]
+            .filter(Boolean)
+            .some((v) => String(v).toLowerCase().includes(q))
+      )
       .map((p) => {
         const direct = directMap.get(p.id) || 0;
         const subIds = subUsersByHead.get(p.id) || [];
@@ -333,7 +353,7 @@ export default function DivisionsPage() {
         };
       })
       .sort((a, b) => b.teamTotal - a.teamTotal || a.full_name.localeCompare(b.full_name));
-  }, [analytics, profiles, profileMap, divisionFilter]);
+  }, [analytics, profiles, profileMap, divisionFilter, zoneSearch, trackerRoleFilter, isDivHead, myDivision, profile?.id]);
 
   if (!canView) {
     return (
@@ -410,6 +430,16 @@ export default function DivisionsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2 rounded-xl border border-[#dce4df] bg-white px-3 py-1.5">
+            <Search size={14} className="text-slate-400 shrink-0" />
+            <input
+              value={zoneSearch}
+              onChange={(e) => setZoneSearch(e.target.value)}
+              placeholder="Filter zone, user, division..."
+              className="w-40 bg-transparent text-xs text-slate-800 placeholder:text-slate-400 outline-none"
+            />
+          </div>
+
           {!isDivHead && (
             <select
               value={divisionFilter}
@@ -423,6 +453,30 @@ export default function DivisionsPage() {
                 </option>
               ))}
             </select>
+          )}
+
+          <select
+            value={trackerRoleFilter}
+            onChange={(e) => setTrackerRoleFilter(e.target.value)}
+            className="input w-auto text-xs font-semibold"
+          >
+            <option value="all">All Roles</option>
+            <option value="divisional_head">Divisional Heads</option>
+            <option value="sub_user">Zone Sub-Users</option>
+          </select>
+
+          {(zoneSearch || divisionFilter !== "all" || trackerRoleFilter !== "all") && (
+            <button
+              type="button"
+              onClick={() => {
+                setZoneSearch("");
+                setDivisionFilter("all");
+                setTrackerRoleFilter("all");
+              }}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+            >
+              <X size={12} /> Clear
+            </button>
           )}
 
           {canExport && (

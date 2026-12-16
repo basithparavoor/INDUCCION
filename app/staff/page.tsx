@@ -2,7 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import ModulePage, { type ModuleColumn, type ModuleField } from "@/components/ModulePage";
+import ModulePage, {
+  type ModuleColumn,
+  type ModuleField,
+  type ModuleFilter,
+} from "@/components/ModulePage";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { UserCog } from "lucide-react";
@@ -89,6 +93,34 @@ export default function Staff() {
     return nextForm;
   };
 
+  const filters: ModuleFilter[] = [
+    { key: "department", label: "Departments", autoFromRows: true },
+    {
+      key: "venue",
+      label: "Venues",
+      autoFromRows: true,
+      includeMissingOption: true,
+      missingLabel: "No Venue",
+    },
+    {
+      key: "shift",
+      label: "Shifts",
+      autoFromRows: true,
+      includeMissingOption: true,
+      missingLabel: "No Shift",
+    },
+    {
+      key: "profile_id",
+      label: "User Link",
+      options: [
+        { value: "linked", label: "Linked to User" },
+        { value: "__missing__", label: "Unlinked" },
+      ],
+      match: (r, val) =>
+        val === "linked" ? Boolean(r.profile_id) : !r.profile_id,
+    },
+  ];
+
   return (
     <ModulePage
       title="Staff & Duties"
@@ -97,6 +129,7 @@ export default function Staff() {
       moduleKey="staff"
       columns={columns}
       fields={fields}
+      filters={filters}
       onFieldChange={handleFieldChange}
       headerExtras={
         <Link href="/users" className="btn-secondary">

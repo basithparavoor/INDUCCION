@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import ModulePage, { type ModuleColumn, type ModuleField } from "@/components/ModulePage";
+import ModulePage, {
+  type ModuleColumn,
+  type ModuleField,
+  type ModuleFilter,
+} from "@/components/ModulePage";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import {
@@ -566,6 +570,80 @@ export default function Students() {
     </div>
   ) : null;
 
+  const studentFilters: ModuleFilter[] = [
+    ...(!isDivHead && !isSubUser
+      ? [
+          {
+            key: "division",
+            label: "Divisions",
+            autoFromRows: true,
+            includeMissingOption: true,
+            missingLabel: "No Division",
+          },
+        ]
+      : []),
+    {
+      key: "zone",
+      label: "Zones",
+      autoFromRows: true,
+      includeMissingOption: true,
+      missingLabel: "No Zone",
+    },
+    {
+      key: "gender",
+      label: "Genders",
+      options: [
+        { value: "MALE", label: "MALE" },
+        { value: "FEMALE", label: "FEMALE" },
+        { value: "__missing__", label: "Gender Blank" },
+      ],
+    },
+    {
+      key: "class_grade",
+      label: "Classes",
+      options: [
+        { value: "7TH", label: "7TH" },
+        { value: "8TH", label: "8TH" },
+        { value: "__missing__", label: "Class Blank" },
+      ],
+    },
+    {
+      key: "profile_complete",
+      label: "Details",
+      options: [
+        { value: "complete", label: "Complete Profile" },
+        { value: "incomplete", label: "Incomplete / Needs Edit" },
+      ],
+      match: (r, val) => {
+        const complete = Boolean(
+          r.dob &&
+            r.gender &&
+            r.class_grade &&
+            r.institution &&
+            r.parent_name &&
+            r.parent_phone &&
+            r.emergency_phone
+        );
+        return val === "complete" ? complete : !complete;
+      },
+    },
+    ...(isCentralAdmin && teams.length
+      ? [
+          {
+            key: "team_id",
+            label: "Teams",
+            options: [
+              ...teams.map((t) => ({
+                value: t.id,
+                label: `${t.code} · ${t.name}`,
+              })),
+              { value: "__missing__", label: "Unassigned Team" },
+            ],
+          },
+        ]
+      : []),
+  ];
+
   return (
     <>
       <ModulePage
@@ -583,6 +661,7 @@ export default function Students() {
         moduleKey="students"
         columns={columns}
         fields={fields}
+        filters={studentFilters}
         refreshKey={refreshKey}
         hiddenCreatePayload={hiddenCreatePayload}
         onFieldChange={handleFieldChange}

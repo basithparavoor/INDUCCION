@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { exportRowsToCsv, exportRowsToPdf } from "@/lib/export";
@@ -14,6 +14,7 @@ import {
   Download,
   FileText,
   Trash2,
+  X,
 } from "lucide-react";
 
 const presets = [
@@ -38,11 +39,14 @@ export default function Attendance() {
   );
   const [qr, setQr] = useState("");
   const [search, setSearch] = useState("");
+  const [attStatusFilter, setAttStatusFilter] = useState("all");
+  const [divisionFilter, setDivisionFilter] = useState("all");
+  const [genderFilter, setGenderFilter] = useState("all");
 
   useEffect(() => {
     supabase
       .from("students")
-      .select("id,full_name,registration_no")
+      .select("id,full_name,registration_no,gender,division,zone")
       .order("full_name")
       .then(({ data }) => setStudents(data || []));
   }, []);
@@ -138,11 +142,28 @@ export default function Attendance() {
     { present: 0, absent: 0, late: 0, excused: 0 }
   );
 
-  const filtered = students.filter(
-    (s) =>
-      s.full_name?.toLowerCase().includes(search.toLowerCase()) ||
-      s.registration_no?.toLowerCase().includes(search.toLowerCase())
-  );
+  const divisionOptions = useMemo(() => {
+    const set = new Set<string>();
+    students.forEach((s) => {
+      if (s.division) set.add(s.division);
+    });
+    return Array.from(set).sort();
+  }, [students]);
+
+  const filtered = students.filter((s) => {
+    if (divisionFilter !== "all" && (s.division || "") !== divisionFilter) return false;
+    if (genderFilter !== "all" && (s.gender || "").toUpperCase() !== genderFilter) return false;
+    const curStatus = status[s.id] || "unmarked";
+    if (attStatusFilter !== "all" && curStatus !== attStatusFilter) return false;
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      s.full_name?.toLowerCase().includes(q) ||
+      s.registration_no?.toLowerCase().includes(q) ||
+      s.division?.toLowerCase().includes(q) ||
+      s.zone?.toLowerCase().includes(q)
+    );
+  });
 
   const exportRows = filtered.map((s) => ({
     registration_no: s.registration_no || "—",
@@ -330,14 +351,69 @@ export default function Attendance() {
               ({filtered.length} students)
             </span>
           </div>
-          <div className="flex items-center gap-2 rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-1.5">
-            <Search size={14} className="text-slate-400" />
-            <input
-              className="bg-transparent text-xs outline-none placeholder:text-slate-400"
-              placeholder="Filter student or ID..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-1.5">
+              <Search size={14} className="text-slate-400" />
+              <input
+                className="bg-transparent text-xs outline-none placeholder:text-slate-400"
+                placeholder="Filter student or ID..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+
+            <select
+              value={attStatusFilter}
+              onChange={(e) => setAttStatusFilter(e.target.value)}
+              className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+            >
+              <option value="all">All Statuses</option>
+              <option value="unmarked">Unmarked</option>
+              <option value="present">Present</option>
+              <option value="absent">Absent</option>
+              <option value="late">Late</option>
+              <option value="excused">Excused</option>
+            </select>
+
+            {divisionOptions.length > 1 && (
+              <select
+                value={divisionFilter}
+                onChange={(e) => setDivisionFilter(e.target.value)}
+                className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+              >
+                <option value="all">All Divisions</option>
+                {divisionOptions.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <select
+              value={genderFilter}
+              onChange={(e) => setGenderFilter(e.target.value)}
+              className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+            >
+              <option value="all">All Genders</option>
+              <option value="MALE">MALE</option>
+              <option value="FEMALE">FEMALE</option>
+            </select>
+
+            {(search || attStatusFilter !== "all" || divisionFilter !== "all" || genderFilter !== "all") && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch("");
+                  setAttStatusFilter("all");
+                  setDivisionFilter("all");
+                  setGenderFilter("all");
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                <X size={12} /> Clear
+              </button>
+            )}
           </div>
         </div>
 

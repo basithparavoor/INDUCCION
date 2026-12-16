@@ -1,3 +1,5 @@
+"use client";
+
 import ModulePage from "@/components/ModulePage";
 
 export default function Schedule() {
@@ -7,6 +9,23 @@ export default function Schedule() {
       description="Manage sessions, venues, facilitators, notes, and exports."
       table="sessions"
       moduleKey="schedule"
+      filters={[
+        { key: "session_date", label: "Dates", autoFromRows: true },
+        {
+          key: "venue",
+          label: "Venues",
+          autoFromRows: true,
+          includeMissingOption: true,
+          missingLabel: "No Venue",
+        },
+        {
+          key: "lead_name",
+          label: "Session Leads",
+          autoFromRows: true,
+          includeMissingOption: true,
+          missingLabel: "Unassigned",
+        },
+      ]}
       columns={[
         { key: "session_date", label: "Date" },
         { key: "start_time", label: "Start" },

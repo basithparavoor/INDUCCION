@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import ModulePage, { type ModuleColumn, type ModuleField } from "@/components/ModulePage";
+import ModulePage, {
+  type ModuleColumn,
+  type ModuleField,
+  type ModuleFilter,
+} from "@/components/ModulePage";
 import { supabase } from "@/lib/supabase";
 
 export default function Teams() {
@@ -44,6 +48,17 @@ export default function Teams() {
     },
   ];
 
+  const filters: ModuleFilter[] = [
+    {
+      key: "mentor_id",
+      label: "Mentors",
+      options: [
+        ...mentors.map((m) => ({ value: m.id, label: m.full_name })),
+        { value: "__missing__", label: "No Mentor" },
+      ],
+    },
+  ];
+
   return (
     <ModulePage
       title="Teams & Volunteers"
@@ -52,6 +67,7 @@ export default function Teams() {
       moduleKey="teams"
       columns={columns}
       fields={fields}
+      filters={filters}
     />
   );
 }

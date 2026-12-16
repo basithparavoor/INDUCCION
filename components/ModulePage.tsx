@@ -19,7 +19,18 @@ import {
   FileText,
   SlidersHorizontal,
   Check,
+  Filter,
 } from "lucide-react";
+
+export type ModuleFilter = {
+  key: string;
+  label: string;
+  options?: { value: string; label: string }[];
+  autoFromRows?: boolean;
+  includeMissingOption?: boolean;
+  missingLabel?: string;
+  match?: (row: any, selectedValue: string) => boolean;
+};
 
 export type ModuleColumn = {
   key: string;
@@ -70,6 +81,7 @@ export default function ModulePage({
   defaultFormValues,
   hiddenCreatePayload,
   bulkAssignField,
+  filters = [],
   onFieldChange,
 }: {
   title: string;
@@ -91,6 +103,7 @@ export default function ModulePage({
     label: string;
     options: { value: string; label: string }[];
   };
+  filters?: ModuleFilter[];
   onFieldChange?: (
     key: string,
     value: any,
@@ -108,6 +121,8 @@ export default function ModulePage({
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [filterValues, setFilterValues] = useState<Record<string, string>>({});
+  const [showFilters, setShowFilters] = useState(true);
 
   const [visibleKeys, setVisibleKeys] = useState<string[]>(() =>
     columns.filter((c) => c.defaultVisible !== false).map((c) => c.key)
@@ -130,7 +145,7 @@ export default function ModulePage({
       .from(table)
       .select(selectQuery)
       .order("created_at", { ascending: false })
-      .limit(500);
+      .limit(1000);
 
     if (error) {
       setFeedback({ type: "err", text: error.message });
@@ -150,11 +165,70 @@ export default function ModulePage({
     [columns, visibleKeys]
   );
 
+  const resolvedFilters = useMemo(() => {
+    return filters.map((f) => {
+      if (f.options && !f.autoFromRows) {
+        return f;
+      }
+      const vals = new Set<string>();
+      let hasMissing = false;
+      rows.forEach((r) => {
+        const raw = r[f.key];
+        const s = raw === null || raw === undefined ? "" : String(raw).trim();
+        if (!s) {
+          hasMissing = true;
+        } else {
+          vals.add(s);
+        }
+      });
+      const opts = Array.from(vals)
+        .sort((a, b) => a.localeCompare(b))
+        .map((v) => ({ value: v, label: v }));
+      if ((f.includeMissingOption || hasMissing) && opts.length > 0) {
+        opts.push({
+          value: "__missing__",
+          label: f.missingLabel || "Not Set / Blank",
+        });
+      }
+      return { ...f, options: opts };
+    });
+  }, [filters, rows]);
+
+  const activeFilterCount = useMemo(() => {
+    let n = 0;
+    if (statusFilterKey && statusFilter !== "all") n++;
+    Object.values(filterValues).forEach((v) => {
+      if (v && v !== "all") n++;
+    });
+    return n;
+  }, [statusFilterKey, statusFilter, filterValues]);
+
+  const clearAllFilters = () => {
+    setSearch("");
+    setStatusFilter("all");
+    setFilterValues({});
+  };
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
       if (statusFilterKey && statusFilter !== "all") {
         if (String(r[statusFilterKey] ?? "").toLowerCase() !== statusFilter.toLowerCase()) {
+          return false;
+        }
+      }
+      for (const f of resolvedFilters) {
+        const sel = filterValues[f.key];
+        if (!sel || sel === "all") continue;
+        if (f.match) {
+          if (!f.match(r, sel)) return false;
+          continue;
+        }
+        const raw = r[f.key];
+        const str = raw === null || raw === undefined ? "" : String(raw).trim();
+        if (sel === "__missing__") {
+          if (str !== "") return false;
+        } else if (str.toLowerCase() !== sel.trim().toLowerCase()) {
           return false;
         }
       }
@@ -164,7 +238,7 @@ export default function ModulePage({
         return display.toLowerCase().includes(q);
       });
     });
-  }, [rows, search, statusFilter, statusFilterKey, columns]);
+  }, [rows, search, statusFilter, statusFilterKey, columns, resolvedFilters, filterValues]);
 
   const allVisibleSelected =
     filtered.length > 0 && filtered.every((r) => selectedIds.has(r.id));
@@ -572,6 +646,21 @@ export default function ModulePage({
               </select>
             )}
 
+            {resolvedFilters.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowFilters((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                  activeFilterCount > 0 || showFilters
+                    ? "border-forest/30 bg-mint-soft text-forest"
+                    : "border-[#dce4df] bg-[#f8faf9] text-slate-700 hover:bg-mint-soft"
+                }`}
+              >
+                <Filter size={13} />
+                Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+              </button>
+            )}
+
             <div className="relative">
               <button
                 type="button"
@@ -613,10 +702,58 @@ export default function ModulePage({
             </div>
 
             <span className="rounded-full bg-mint-soft px-3 py-1 text-xs font-semibold text-forest">
-              {filtered.length} {filtered.length === 1 ? "record" : "records"}
+              {filtered.length !== rows.length
+                ? `${filtered.length} of ${rows.length}`
+                : `${filtered.length}`}{" "}
+              {filtered.length === 1 ? "record" : "records"}
             </span>
           </div>
         </div>
+
+        {resolvedFilters.length > 0 && showFilters && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-[#e8eeea] bg-[#f9fbfa] px-5 py-3">
+            {resolvedFilters.map((f) => {
+              const opts = f.options || [];
+              if (!opts.length) return null;
+              const current = filterValues[f.key] || "all";
+              return (
+                <select
+                  key={f.key}
+                  aria-label={`Filter by ${f.label}`}
+                  value={current}
+                  onChange={(e) =>
+                    setFilterValues((prev) => ({
+                      ...prev,
+                      [f.key]: e.target.value,
+                    }))
+                  }
+                  className={`rounded-xl border px-3 py-1.5 text-xs font-semibold outline-none transition ${
+                    current !== "all"
+                      ? "border-forest bg-mint-soft text-forest"
+                      : "border-[#dce4df] bg-white text-slate-700"
+                  }`}
+                >
+                  <option value="all">All {f.label}</option>
+                  {opts.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              );
+            })}
+
+            {(activeFilterCount > 0 || search.trim() !== "") && (
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                <X size={12} /> Clear
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Mobile Card View (no horizontal scroll) */}
         <div className="md:hidden">
