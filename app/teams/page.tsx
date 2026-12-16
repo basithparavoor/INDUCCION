@@ -16,6 +16,7 @@ export default function Teams() {
       .from("profiles")
       .select("id,full_name")
       .eq("active", true)
+      .not("role", "in", "(divisional_head,sub_user)")
       .order("full_name")
       .then(({ data }) => setMentors(data || []));
   }, []);

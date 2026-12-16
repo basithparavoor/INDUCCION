@@ -1,0 +1,354 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import jsPDF from "jspdf";
+import { Download, Printer, Ticket, X } from "lucide-react";
+import { getStudentQrCodeValue, makeQrDataUrl } from "./StudentIdCard";
+
+async function loadLogoUrl(): Promise<string | null> {
+  try {
+    const res = await fetch("/logo.jpg");
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error("Logo load failed"));
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function exportHallTicketsPdf(
+  students: any[],
+  hallMap: Map<string, any>,
+  deskMap: Map<string, any>,
+  teamMap: Map<string, string>,
+  opts?: { writtenTitle?: string; vivaTitle?: string }
+) {
+  if (!students.length) return;
+  const doc = new jsPDF({
+    orientation: "portrait",
+    unit: "mm",
+    format: "a4",
+  });
+
+  const logoUrl = await loadLogoUrl();
+  const cardW = 186;
+  const cardH = 85;
+  const marginX = 12;
+  const startY = 12;
+  const gapY = 8;
+
+  for (let i = 0; i < students.length; i++) {
+    const st = students[i];
+    const idxOnPage = i % 3;
+    if (i > 0 && idxOnPage === 0) {
+      doc.addPage();
+    }
+
+    const x = marginX;
+    const y = startY + idxOnPage * (cardH + gapY);
+    const hall = st.exam_hall_id ? hallMap.get(st.exam_hall_id) : null;
+    const desk = st.viva_desk_id ? deskMap.get(st.viva_desk_id) : null;
+    const regNo = getStudentQrCodeValue(st) || "PENDING";
+
+    // Card frame
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(180, 196, 188);
+    doc.setLineWidth(0.4);
+    doc.roundedRect(x, y, cardW, cardH, 3, 3, "FD");
+
+    // Top Header Banner
+    doc.setFillColor(18, 61, 53);
+    doc.roundedRect(x, y, cardW, 17, 3, 3, "F");
+    doc.rect(x, y + 10, cardW, 7, "F");
+    doc.setFillColor(184, 146, 74);
+    doc.rect(x, y + 17, cardW, 1, "F");
+
+    if (logoUrl) {
+      try {
+        doc.setFillColor(255, 255, 255);
+        doc.roundedRect(x + 4, y + 2.5, 12, 12, 1.5, 1.5, "F");
+        doc.addImage(logoUrl, "JPEG", x + 4.5, y + 3, 11, 11);
+      } catch {
+        // Ignore
+      }
+    }
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10.5);
+    doc.text("INDUCCION 5.0 — FINAL EXAM & VIVA HALL TICKET", logoUrl ? x + 20 : x + 5, y + 7.8);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.5);
+    doc.setTextColor(214, 232, 224);
+    doc.text(
+      `${opts?.writtenTitle || "Final Written Examination"} & ${opts?.vivaTitle || "Final Viva Voce"} · Thaiba Garden`,
+      logoUrl ? x + 20 : x + 5,
+      y + 13.2
+    );
+
+    // Candidate info left side
+    doc.setTextColor(15, 23, 42);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.text(String(st.full_name || "Student"), x + 5, y + 25.5);
+
+    doc.setFillColor(236, 253, 245);
+    doc.setDrawColor(167, 243, 208);
+    doc.roundedRect(x + 5, y + 28, 36, 6, 1.2, 1.2, "FD");
+    doc.setFont("courier", "bold");
+    doc.setFontSize(8.5);
+    doc.setTextColor(18, 61, 53);
+    doc.text(regNo, x + 7, y + 32.2);
+
+    if (st.hall_seat_no) {
+      doc.setFillColor(254, 243, 199);
+      doc.setDrawColor(252, 211, 77);
+      doc.roundedRect(x + 44, y + 28, 30, 6, 1.2, 1.2, "FD");
+      doc.setTextColor(146, 64, 14);
+      doc.text(`SEAT: ${st.hall_seat_no}`, x + 46, y + 32.2);
+    }
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(51, 65, 85);
+    const teamLabel = st.team_id ? teamMap.get(st.team_id) || "Assigned" : "Unassigned";
+    const infoLeft = [
+      `Division / Zone: ${[st.division, st.zone].filter(Boolean).join(" · ") || "—"}`,
+      `Class / Gender: ${[st.class_grade, st.gender].filter(Boolean).join(" · ") || "—"}   |   Team: ${teamLabel}`,
+      `Exam Hall: ${hall ? `${hall.hall_code} — ${hall.hall_name}` : "Not Assigned"}`,
+      `Schedule: ${
+        hall?.exam_date
+          ? `${hall.exam_date}${hall.start_time ? ` (${hall.start_time.slice(0, 5)}–${(hall.end_time || "").slice(0, 5)})` : ""}`
+          : "As per Camp Schedule"
+      }   |   Invigilator: ${hall?.invigilator_name || "—"}`,
+      `Viva Desk: ${desk ? `${desk.desk_code} — ${desk.desk_name}` : "Not Assigned"}${
+        desk && (desk.judge_1_name || desk.judge_2_name)
+          ? ` (Judges: ${[desk.judge_1_name, desk.judge_2_name].filter(Boolean).join(" & ")})`
+          : ""
+      }`,
+    ];
+
+    let rowY = y + 40;
+    infoLeft.forEach((line) => {
+      const clipped = doc.splitTextToSize(line, 134)[0];
+      doc.text(clipped, x + 5, rowY);
+      rowY += 6;
+    });
+
+    // Signatures footer
+    doc.setDrawColor(203, 213, 225);
+    doc.line(x + 5, y + 77, x + 55, y + 77);
+    doc.line(x + 75, y + 77, x + 125, y + 77);
+    doc.setFontSize(6.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text("Invigilator Signature", x + 5, y + 81);
+    doc.text("Controller of Examinations", x + 75, y + 81);
+
+    // Unique QR Code right side
+    const qrUrl = await makeQrDataUrl(regNo);
+    if (qrUrl) {
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(x + 144, y + 23, 36, 36, 2, 2, "FD");
+      doc.addImage(qrUrl, "PNG", x + 146, y + 25, 32, 32);
+      doc.setFont("courier", "bold");
+      doc.setFontSize(6.5);
+      doc.text("SCAN FOR HALL", x + 162, y + 64, { align: "center" });
+    }
+  }
+
+  doc.save(`induccion-hall-tickets-${new Date().toISOString().slice(0, 10)}.pdf`);
+}
+
+function HallTicketCard({
+  student,
+  hall,
+  desk,
+  teamLabel,
+}: {
+  student: any;
+  hall: any;
+  desk: any;
+  teamLabel: string;
+}) {
+  const [qrUrl, setQrUrl] = useState("");
+  const regNo = getStudentQrCodeValue(student);
+
+  useEffect(() => {
+    let alive = true;
+    makeQrDataUrl(regNo).then((u) => {
+      if (alive) setQrUrl(u);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [regNo]);
+
+  return (
+    <div className="print-id-card rounded-2xl border border-[#d6e2dc] bg-white overflow-hidden shadow-sm">
+      <div className="flex items-center justify-between gap-3 bg-forest px-5 py-3 text-white border-b-2 border-gold">
+        <div className="flex items-center gap-3">
+          <img
+            src="/logo.jpg"
+            alt="INDUCCION 5.0"
+            className="h-9 w-9 rounded-lg bg-white object-contain p-0.5"
+          />
+          <div>
+            <div className="text-xs font-extrabold uppercase tracking-wider">
+              INDUCCION 5.0 — EXAM HALL TICKET
+            </div>
+            <div className="text-[10px] text-emerald-100">
+              Final Written Examination &amp; Viva Voce
+            </div>
+          </div>
+        </div>
+        {student.hall_seat_no && (
+          <span className="rounded-lg bg-amber-300/20 border border-amber-200/40 px-2.5 py-1 font-mono text-xs font-bold text-amber-100">
+            SEAT: {student.hall_seat_no}
+          </span>
+        )}
+      </div>
+
+      <div className="p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-1.5 flex-1 min-w-[220px]">
+          <div className="text-base font-bold text-slate-900">{student.full_name}</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-md bg-mint-soft border border-emerald-200 px-2.5 py-0.5 font-mono text-xs font-bold text-forest">
+              {regNo || "PENDING"}
+            </span>
+            <span className="text-xs text-slate-500">Team: {teamLabel}</span>
+          </div>
+
+          <div className="pt-1.5 grid gap-1 text-xs text-slate-600">
+            <div>
+              <strong className="text-slate-800">Exam Hall:</strong>{" "}
+              {hall ? `${hall.hall_code} — ${hall.hall_name}` : "Not Assigned"}
+              {hall?.exam_date && (
+                <span className="ml-2 font-mono text-slate-500">
+                  ({hall.exam_date}{" "}
+                  {hall.start_time ? `${hall.start_time.slice(0, 5)}–${(hall.end_time || "").slice(0, 5)}` : ""})
+                </span>
+              )}
+            </div>
+            <div>
+              <strong className="text-slate-800">Invigilator:</strong>{" "}
+              {hall?.invigilator_name || "—"}
+            </div>
+            <div>
+              <strong className="text-slate-800">Viva Desk:</strong>{" "}
+              {desk ? `${desk.desk_code} — ${desk.desk_name}` : "Not Assigned"}
+              {desk && (desk.judge_1_name || desk.judge_2_name) && (
+                <span className="ml-1 text-slate-500">
+                  (Judges: {[desk.judge_1_name, desk.judge_2_name].filter(Boolean).join(" & ")})
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="shrink-0 flex flex-col items-center gap-1 rounded-xl border border-slate-200 bg-white p-2">
+          {qrUrl ? (
+            <img src={qrUrl} alt={`QR ${regNo}`} className="h-24 w-24" />
+          ) : (
+            <div className="h-24 w-24 bg-slate-100 rounded" />
+          )}
+          <span className="font-mono text-[9px] font-bold uppercase text-slate-400">
+            Hall Entry QR
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function HallTicketsModal({
+  students,
+  hallMap,
+  deskMap,
+  teamMap,
+  writtenTitle,
+  vivaTitle,
+  onClose,
+}: {
+  students: any[];
+  hallMap: Map<string, any>;
+  deskMap: Map<string, any>;
+  teamMap: Map<string, string>;
+  writtenTitle?: string;
+  vivaTitle?: string;
+  onClose: () => void;
+}) {
+  const [downloading, setDownloading] = useState(false);
+
+  return (
+    <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+      <div className="card w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+        <div className="no-print flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-mint-soft text-forest">
+              <Ticket size={18} />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">
+                Exam Hall Tickets ({students.length})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Download A4 PDF (3 hall tickets per page) or print directly
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={downloading || !students.length}
+              onClick={async () => {
+                setDownloading(true);
+                await exportHallTicketsPdf(students, hallMap, deskMap, teamMap, {
+                  writtenTitle,
+                  vivaTitle,
+                });
+                setDownloading(false);
+              }}
+              className="btn text-xs"
+            >
+              <Download size={14} />
+              {downloading ? "Generating PDF..." : "Download PDF (3/Page)"}
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="btn-secondary text-xs"
+            >
+              <Printer size={14} /> Print
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+            >
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-[#f6f9f7] print-id-cards-sheet">
+          {students.map((st) => (
+            <HallTicketCard
+              key={st.id}
+              student={st}
+              hall={st.exam_hall_id ? hallMap.get(st.exam_hall_id) : null}
+              desk={st.viva_desk_id ? deskMap.get(st.viva_desk_id) : null}
+              teamLabel={st.team_id ? teamMap.get(st.team_id) || "Assigned" : "Unassigned"}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

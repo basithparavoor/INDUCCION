@@ -24,6 +24,7 @@ import {
   Moon,
   Sun,
   Receipt,
+  GraduationCap,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -59,6 +60,7 @@ const navGroups: {
       },
       { label: "Divisions & Zones", href: "/divisions", mod: "divisions", icon: MapPin },
       { label: "Attendance", href: "/attendance", mod: "attendance", icon: ClipboardCheck },
+      { label: "Final Exams & Viva", href: "/exams", mod: "exams", icon: GraduationCap },
       { label: "Teams & Volunteers", href: "/teams", mod: "teams", icon: UsersRound },
     ],
   },
@@ -84,6 +86,7 @@ const pageTitles: Record<string, { title: string; subtitle: string }> = {
   "/counter": { title: "Arrival & Fee Counter", subtitle: "Camp check-in, required arrival details, fee & receipts" },
   "/divisions": { title: "Divisions & Zones", subtitle: "Division, zone & sub-user registration counts" },
   "/attendance": { title: "Attendance Desk", subtitle: "QR scan & session register" },
+  "/exams": { title: "Final Exams & Viva", subtitle: "Exam halls, hall tickets, viva desks & final marks" },
   "/teams": { title: "Teams & Houses", subtitle: "Team structure & mentorship" },
   "/schedule": { title: "Programme Schedule", subtitle: "Sessions, venues & leads" },
   "/staff": { title: "Staff & Duties", subtitle: "Departments & shift assignments" },

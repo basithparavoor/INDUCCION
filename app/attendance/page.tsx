@@ -166,6 +166,7 @@ export default function Attendance() {
           .from("profiles")
           .select("id,full_name,email,role")
           .eq("active", true)
+          .not("role", "in", "(divisional_head,sub_user)")
           .order("full_name"),
         supabase
           .from("camp_periods")

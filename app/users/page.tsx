@@ -960,9 +960,9 @@ export default function UsersPage() {
         </div>
       )}
 
-      {/* Tabs + Role Filter */}
+      {/* Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e4ebe7] pb-3">
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             onClick={() => setTab("users")}
             className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
@@ -981,80 +981,107 @@ export default function UsersPage() {
                 : "bg-white text-slate-600 hover:bg-mint-soft"
             }`}
           >
-            Roles & Permission Matrix ({rolesList.length})
+            Roles &amp; Permission Matrix ({rolesList.length})
           </button>
         </div>
 
         {tab === "users" && (
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-2 rounded-xl border border-[#dce4df] bg-white px-3 py-1.5">
-              <Search size={14} className="text-slate-400 shrink-0" />
-              <input
-                value={userSearch}
-                onChange={(e) => setUserSearch(e.target.value)}
-                placeholder="Search name, email, division..."
-                className="w-44 bg-transparent text-xs text-slate-800 placeholder:text-slate-400 outline-none"
-              />
-            </div>
-
-            <select
-              value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value)}
-              className="input w-auto text-xs font-semibold"
-            >
-              <option value="all">All Roles ({users.length})</option>
-              {rolesList.map((r) => (
-                <option key={r.value} value={r.value}>
-                  {r.label}
-                </option>
-              ))}
-            </select>
-
-            {uniqueDivisions.length > 0 && (
-              <select
-                value={divisionFilter}
-                onChange={(e) => setDivisionFilter(e.target.value)}
-                className="input w-auto text-xs font-semibold"
-              >
-                <option value="all">All Divisions</option>
-                {uniqueDivisions.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="input w-auto text-xs font-semibold"
-            >
-              <option value="all">All Statuses</option>
-              <option value="active">Active</option>
-              <option value="disabled">Disabled</option>
-            </select>
-
-            {(userSearch || roleFilter !== "all" || divisionFilter !== "all" || statusFilter !== "all") && (
-              <button
-                type="button"
-                onClick={() => {
-                  setUserSearch("");
-                  setRoleFilter("all");
-                  setDivisionFilter("all");
-                  setStatusFilter("all");
-                }}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
-              >
-                <X size={12} /> Clear
-              </button>
-            )}
-          </div>
+          <span className="rounded-full bg-mint-soft px-3 py-1 text-xs font-semibold text-forest">
+            {filteredUsers.length !== users.length
+              ? `Showing ${filteredUsers.length} of ${users.length} users`
+              : `${users.length} total accounts`}
+          </span>
         )}
       </div>
 
       {tab === "users" ? (
         <div className="card overflow-hidden">
+          {/* Integrated Search & Filters Bar */}
+          <div className="border-b border-[#e8eeea] bg-[#f9fbfa] p-4 sm:px-5">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-12 items-center">
+              <div className="flex items-center gap-2 rounded-full border border-[#d9e2dd] bg-white px-4 h-10 lg:col-span-4">
+                <Search size={15} className="text-slate-400 shrink-0" />
+                <input
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Search name, email, ID, zone..."
+                  className="w-full bg-transparent text-xs text-slate-800 placeholder:text-slate-400 outline-none"
+                />
+                {userSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setUserSearch("")}
+                    className="rounded-full p-1 text-slate-400 hover:bg-slate-100"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+
+              <div className="lg:col-span-3">
+                <select
+                  value={roleFilter}
+                  onChange={(e) => setRoleFilter(e.target.value)}
+                  className="input text-xs font-semibold"
+                >
+                  <option value="all">All Roles ({users.length})</option>
+                  {rolesList.map((r) => (
+                    <option key={r.value} value={r.value}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {uniqueDivisions.length > 0 && (
+                <div className="lg:col-span-3">
+                  <select
+                    value={divisionFilter}
+                    onChange={(e) => setDivisionFilter(e.target.value)}
+                    className="input text-xs font-semibold"
+                  >
+                    <option value="all">All Divisions</option>
+                    {uniqueDivisions.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className={`flex items-center gap-2 ${uniqueDivisions.length > 0 ? "lg:col-span-2" : "lg:col-span-5"}`}>
+                <div className="flex-1">
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                    className="input text-xs font-semibold"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="active">Active</option>
+                    <option value="disabled">Disabled</option>
+                  </select>
+                </div>
+
+                {(userSearch || roleFilter !== "all" || divisionFilter !== "all" || statusFilter !== "all") && (
+                  <button
+                    type="button"
+                    title="Reset filters"
+                    onClick={() => {
+                      setUserSearch("");
+                      setRoleFilter("all");
+                      setDivisionFilter("all");
+                      setStatusFilter("all");
+                    }}
+                    className="inline-flex h-10 shrink-0 items-center gap-1 rounded-full border border-[#d9e2dd] bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                  >
+                    <X size={13} /> Clear
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
           {/* Mobile Card View */}
           <div className="md:hidden divide-y divide-[#eef2ef]">
             {filteredUsers.map((u) => {

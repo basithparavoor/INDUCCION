@@ -67,6 +67,12 @@ select[data-festos-enhanced="true"] {
   font-size: 14px;
 }
 
+.festos-custom-select-trigger.festos-from-w-auto {
+  display: inline-flex;
+  width: auto;
+  min-width: 148px;
+}
+
 .festos-custom-select-trigger:hover:not([aria-disabled="true"]) {
   border-color: var(--festos-primary);
 }

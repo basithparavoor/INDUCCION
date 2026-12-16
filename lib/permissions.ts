@@ -8,6 +8,7 @@ export type ModuleKey =
   | "schedule"
   | "staff"
   | "divisions"
+  | "exams"
   | "reports"
   | "users";
 
@@ -33,7 +34,9 @@ export const ALL_ROLES: RoleDefinition[] = [
   { value: "divisional_head", label: "Divisional Head", description: "Register students in their division/zones & track sub-users", isSystem: true },
   { value: "sub_user", label: "Zone Sub-User", description: "Register and manage students in assigned zone", isSystem: true },
   { value: "registration", label: "Registration Counter", description: "Camp arrival counter: mark arrived, edit details & collect fee", isSystem: true },
-  { value: "academic", label: "Academic", description: "Programme schedule & sessions", isSystem: true },
+  { value: "academic", label: "Academic", description: "Programme schedule, sessions & exam administration", isSystem: true },
+  { value: "invigilator", label: "Exam Invigilator", description: "Exam hall attendance & hall verification for assigned halls", isSystem: true },
+  { value: "viva_desk", label: "Viva Desk", description: "Viva desk account for two judges to enter student viva marks", isSystem: true },
   { value: "volunteer_coordinator", label: "Volunteer Coordinator", description: "Teams & volunteer allocation", isSystem: true },
   { value: "team_mentor", label: "Team Mentor", description: "Student roster & attendance marking", isSystem: true },
   { value: "department_supervisor", label: "Department Supervisor", description: "Department tasks & attendance marking", isSystem: true },
@@ -51,6 +54,7 @@ export const PERMISSION_MODULES: { key: ModuleKey; label: string }[] = [
   { key: "attendance", label: "Attendance" },
   { key: "teams", label: "Teams & Volunteers" },
   { key: "schedule", label: "Programme" },
+  { key: "exams", label: "Final Exams & Viva" },
   { key: "staff", label: "Staff & Duties" },
   { key: "reports", label: "Reports" },
   { key: "users", label: "Users & Roles" },
@@ -96,6 +100,7 @@ export function buildAllPermissions(): PermissionMatrix {
     attendance: full(),
     teams: full(),
     schedule: full(),
+    exams: full(),
     staff: full(),
     reports: full(),
     users: full(),
@@ -112,6 +117,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
     attendance: readOnly(true),
     teams: readOnly(true),
     schedule: readOnly(true),
+    exams: none(),
     staff: readOnly(true),
     reports: readOnly(true),
     users: none(),
@@ -126,6 +132,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         attendance: full(),
         teams: full(),
         schedule: full(),
+        exams: full(),
         staff: full(),
         users: readOnly(false),
       };
@@ -149,6 +156,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         attendance: full(),
         teams: full(),
         schedule: full(),
+        exams: full(),
         staff: full(),
       };
     case "divisional_head":
@@ -159,6 +167,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         attendance: none(),
         teams: none(),
         schedule: none(),
+        exams: none(),
         staff: none(),
         reports: readOnly(true),
         users: none(),
@@ -171,6 +180,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         attendance: none(),
         teams: none(),
         schedule: none(),
+        exams: none(),
         staff: none(),
         reports: readOnly(true),
         users: none(),
@@ -186,7 +196,20 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
       return {
         ...base,
         schedule: full(),
+        exams: full(),
         attendance: { view: true, create: true, edit: true, delete: false, export: true },
+      };
+    case "invigilator":
+      return {
+        ...base,
+        students: readOnly(false),
+        exams: { view: true, create: false, edit: true, delete: false, export: true },
+      };
+    case "viva_desk":
+      return {
+        ...base,
+        students: readOnly(false),
+        exams: { view: true, create: false, edit: true, delete: false, export: true },
       };
     case "volunteer_coordinator":
       return {

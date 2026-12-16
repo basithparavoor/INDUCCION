@@ -9,6 +9,8 @@ export type SystemRole =
   | "registration"
   | "finance"
   | "academic"
+  | "invigilator"
+  | "viva_desk"
   | "team_mentor"
   | "volunteer_coordinator"
   | "department_supervisor"

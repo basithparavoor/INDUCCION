@@ -22,6 +22,7 @@ export default function Staff() {
       .from("profiles")
       .select("id,full_name,email,role")
       .eq("active", true)
+      .not("role", "in", "(divisional_head,sub_user)")
       .order("full_name")
       .then(({ data }) => setProfiles(data || []));
   }, []);

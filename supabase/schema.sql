@@ -598,6 +598,244 @@ create policy "staff mark attendance" on public.attendance_records
     )
   );
 
+-- Final Written Exam, Exam Halls, Invigilators, Viva Desks (2 Judges per Desk) & Marks
+alter table public.camps add column if not exists written_exam_max_marks numeric not null default 100;
+alter table public.camps add column if not exists viva_exam_max_marks numeric not null default 50;
+alter table public.camps add column if not exists written_exam_title text not null default 'Final Written Examination';
+alter table public.camps add column if not exists viva_exam_title text not null default 'Final Viva Voce';
+
+create table if not exists public.exam_halls (
+  id uuid primary key default gen_random_uuid(),
+  camp_id uuid references public.camps(id) on delete cascade default public.default_camp_id(),
+  hall_code text not null,
+  hall_name text not null,
+  capacity integer,
+  exam_date date,
+  start_time time,
+  end_time time,
+  invigilator_id uuid references public.profiles(id) on delete set null,
+  invigilator_name text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.viva_desks (
+  id uuid primary key default gen_random_uuid(),
+  camp_id uuid references public.camps(id) on delete cascade default public.default_camp_id(),
+  desk_code text not null,
+  desk_name text not null,
+  desk_user_id uuid references public.profiles(id) on delete set null,
+  judge_1_name text,
+  judge_2_name text,
+  room_location text,
+  created_at timestamptz not null default now()
+);
+
+alter table public.exam_halls enable row level security;
+alter table public.viva_desks enable row level security;
+
+drop policy if exists "staff read exam_halls" on public.exam_halls;
+create policy "staff read exam_halls" on public.exam_halls
+  for select to authenticated using (public.can_read_camp());
+
+drop policy if exists "admin manage exam_halls" on public.exam_halls;
+create policy "admin manage exam_halls" on public.exam_halls
+  for all to authenticated
+  using (public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[]))
+  with check (public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[]));
+
+drop policy if exists "staff read viva_desks" on public.viva_desks;
+create policy "staff read viva_desks" on public.viva_desks
+  for select to authenticated using (public.can_read_camp());
+
+drop policy if exists "admin manage viva_desks" on public.viva_desks;
+create policy "admin manage viva_desks" on public.viva_desks
+  for all to authenticated
+  using (public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[]))
+  with check (public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[]));
+
+grant select, insert, update, delete on public.exam_halls to authenticated;
+grant select, insert, update, delete on public.viva_desks to authenticated;
+grant all on public.exam_halls to service_role;
+grant all on public.viva_desks to service_role;
+
+alter table public.students add column if not exists exam_hall_id uuid references public.exam_halls(id) on delete set null;
+alter table public.students add column if not exists hall_seat_no text;
+alter table public.students add column if not exists written_exam_attendance text not null default 'unmarked';
+alter table public.students add column if not exists written_exam_marks numeric;
+alter table public.students add column if not exists written_exam_remarks text;
+alter table public.students add column if not exists written_exam_graded_at timestamptz;
+alter table public.students add column if not exists written_exam_graded_by uuid references public.profiles(id) on delete set null;
+alter table public.students add column if not exists viva_desk_id uuid references public.viva_desks(id) on delete set null;
+alter table public.students add column if not exists viva_judge1_marks numeric;
+alter table public.students add column if not exists viva_judge2_marks numeric;
+alter table public.students add column if not exists viva_marks numeric;
+alter table public.students add column if not exists viva_remarks text;
+alter table public.students add column if not exists viva_graded_at timestamptz;
+alter table public.students add column if not exists viva_graded_by uuid references public.profiles(id) on delete set null;
+
+create or replace function public.assign_students_to_hall(
+  p_hall_id uuid,
+  p_student_ids uuid[],
+  p_seat_prefix text default 'SEAT'
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_idx int := 0;
+  v_id uuid;
+  v_max_existing int := 0;
+  v_prefix text;
+begin
+  if not public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[]) then
+    raise exception 'Permission denied to assign exam halls';
+  end if;
+
+  if p_hall_id is null then
+    update public.students set exam_hall_id = null, hall_seat_no = null where id = any(p_student_ids);
+    return;
+  end if;
+
+  v_prefix := coalesce(nullif(trim(p_seat_prefix), ''), 'H');
+  select count(*) into v_max_existing from public.students where exam_hall_id = p_hall_id and not (id = any(p_student_ids));
+
+  foreach v_id in array p_student_ids loop
+    v_idx := v_idx + 1;
+    update public.students
+    set
+      exam_hall_id = p_hall_id,
+      hall_seat_no = v_prefix || '-' || lpad((v_max_existing + v_idx)::text, 2, '0')
+    where id = v_id;
+  end loop;
+end;
+$$;
+
+create or replace function public.assign_students_to_desk(
+  p_desk_id uuid,
+  p_student_ids uuid[]
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[]) then
+    raise exception 'Permission denied to assign viva desks';
+  end if;
+
+  update public.students set viva_desk_id = p_desk_id where id = any(p_student_ids);
+end;
+$$;
+
+create or replace function public.mark_written_exam_attendance(
+  p_student_id uuid,
+  p_hall_id uuid,
+  p_status text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if p_status not in ('unmarked', 'present', 'absent') then
+    raise exception 'Invalid attendance status';
+  end if;
+
+  if not (
+    public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[])
+    or exists (
+      select 1 from public.exam_halls eh
+      join public.students s on s.id = p_student_id
+      where eh.id = p_hall_id and s.exam_hall_id = p_hall_id and eh.invigilator_id = auth.uid()
+    )
+  ) then
+    raise exception 'Permission denied: only Admin or the assigned Hall Invigilator can mark attendance here';
+  end if;
+
+  update public.students set written_exam_attendance = p_status where id = p_student_id;
+end;
+$$;
+
+create or replace function public.save_written_exam_marks(
+  p_student_id uuid,
+  p_marks numeric,
+  p_remarks text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[]) then
+    raise exception 'Permission denied to save written exam marks';
+  end if;
+
+  update public.students
+  set
+    written_exam_marks = p_marks,
+    written_exam_remarks = nullif(trim(p_remarks), ''),
+    written_exam_graded_at = now(),
+    written_exam_graded_by = auth.uid()
+  where id = p_student_id;
+end;
+$$;
+
+create or replace function public.save_viva_marks(
+  p_student_id uuid,
+  p_judge1_marks numeric,
+  p_judge2_marks numeric,
+  p_remarks text default null
+)
+returns numeric
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_final numeric;
+begin
+  if not (
+    public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[])
+    or exists (
+      select 1 from public.students s
+      join public.viva_desks vd on vd.id = s.viva_desk_id
+      where s.id = p_student_id and vd.desk_user_id = auth.uid()
+    )
+  ) then
+    raise exception 'Permission denied: only Admin or the assigned Viva Desk account can score this student';
+  end if;
+
+  if p_judge1_marks is not null and p_judge2_marks is not null then
+    v_final := round((p_judge1_marks + p_judge2_marks) / 2.0, 2);
+  else
+    v_final := coalesce(p_judge1_marks, p_judge2_marks);
+  end if;
+
+  update public.students
+  set
+    viva_judge1_marks = p_judge1_marks,
+    viva_judge2_marks = p_judge2_marks,
+    viva_marks = v_final,
+    viva_remarks = nullif(trim(p_remarks), ''),
+    viva_graded_at = now(),
+    viva_graded_by = auth.uid()
+  where id = p_student_id;
+
+  return v_final;
+end;
+$$;
+
+grant execute on function public.assign_students_to_hall(uuid, uuid[], text) to authenticated;
+grant execute on function public.assign_students_to_desk(uuid, uuid[]) to authenticated;
+grant execute on function public.mark_written_exam_attendance(uuid, uuid, text) to authenticated;
+grant execute on function public.save_written_exam_marks(uuid, numeric, text) to authenticated;
+grant execute on function public.save_viva_marks(uuid, numeric, numeric, text) to authenticated;
+
 -- Registration Counter: fee config, custom arrival fields, payment tracking & receipts
 alter table public.camps add column if not exists camp_fee_amount numeric not null default 0;
 alter table public.camps add column if not exists camp_fee_required boolean not null default false;
