@@ -476,3 +476,35 @@ create policy "admin manages division_zones" on public.division_zones
 
 grant select, insert, update, delete on public.division_zones to authenticated;
 grant all on public.division_zones to service_role;
+
+-- Camp arrival check-in tracking on students
+alter table public.students add column if not exists arrived boolean not null default false;
+alter table public.students add column if not exists arrived_at timestamptz;
+alter table public.students add column if not exists arrived_by uuid references public.profiles(id) on delete set null;
+
+create or replace function public.mark_student_arrival(target_ids uuid[], is_arrived boolean default true)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not (
+    public.has_role(array['super_admin','camp_director','camp_coordinator','registration']::public.app_role[])
+    or (
+      exists (select 1 from public.profiles p where p.id = auth.uid() and p.active = true and p.role not in ('divisional_head','sub_user'))
+      and (public.has_module_access('attendance','edit') or public.has_module_access('students','edit'))
+    )
+  ) then
+    raise exception 'Permission denied to update camp arrival status';
+  end if;
+
+  update public.students
+  set
+    arrived = is_arrived,
+    arrived_at = case when is_arrived then coalesce(arrived_at, now()) else null end,
+    arrived_by = case when is_arrived then auth.uid() else null end
+  where id = any(target_ids);
+end;
+$$;
+grant execute on function public.mark_student_arrival(uuid[], boolean) to authenticated;

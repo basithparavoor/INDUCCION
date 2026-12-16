@@ -82,6 +82,9 @@ export default function ModulePage({
   hiddenCreatePayload,
   bulkAssignField,
   filters = [],
+  renderHeaderWithRows,
+  renderBulkActions,
+  renderRowActions,
   onFieldChange,
 }: {
   title: string;
@@ -104,6 +107,20 @@ export default function ModulePage({
     options: { value: string; label: string }[];
   };
   filters?: ModuleFilter[];
+  renderHeaderWithRows?: (
+    filteredRows: any[],
+    selectedRows: any[],
+    reload: () => Promise<void>
+  ) => React.ReactNode;
+  renderBulkActions?: (
+    selectedRows: any[],
+    reload: () => Promise<void>,
+    clearSelection: () => void
+  ) => React.ReactNode;
+  renderRowActions?: (
+    row: any,
+    reload: () => Promise<void>
+  ) => React.ReactNode;
   onFieldChange?: (
     key: string,
     value: any,
@@ -389,6 +406,11 @@ export default function ModulePage({
   const getExportRows = () =>
     selectedIds.size > 0 ? filtered.filter((r) => selectedIds.has(r.id)) : filtered;
 
+  const selectedRowsList = useMemo(
+    () => rows.filter((r) => r.id && selectedIds.has(r.id)),
+    [rows, selectedIds]
+  );
+
   const handleExportCsv = () => {
     const targetRows = getExportRows();
     exportRowsToCsv(
@@ -432,6 +454,20 @@ export default function ModulePage({
           className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold capitalize ${cls}`}
         >
           {String(formatted).replaceAll("_", " ")}
+        </span>
+      );
+    }
+    if (col.key === "arrived") {
+      const isArrived = Boolean(val);
+      return (
+        <span
+          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+            isArrived
+              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+              : "border-slate-200 bg-slate-100 text-slate-500"
+          }`}
+        >
+          {isArrived ? "Arrived" : "Not Arrived"}
         </span>
       );
     }
@@ -484,6 +520,7 @@ export default function ModulePage({
             <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
             Refresh
           </button>
+          {renderHeaderWithRows?.(filtered, selectedRowsList, load)}
           {canCreate && headerExtras}
           {fields.length > 0 && canCreate && (
             <button onClick={openCreate} className="btn">
@@ -587,6 +624,7 @@ export default function ModulePage({
                 ))}
               </select>
             )}
+            {renderBulkActions?.(selectedRowsList, load, () => setSelectedIds(new Set()))}
             {canExport && (
               <>
                 <button onClick={handleExportCsv} className="btn-secondary py-1.5 text-xs">
@@ -830,6 +868,7 @@ export default function ModulePage({
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">
+                        {renderRowActions?.(r, load)}
                         <button
                           type="button"
                           title="View"
@@ -952,6 +991,7 @@ export default function ModulePage({
                       ))}
                       <td>
                         <div className="flex items-center justify-end gap-1">
+                          {renderRowActions?.(r, load)}
                           <button
                             type="button"
                             title="View full record"
@@ -1164,7 +1204,11 @@ export default function ModulePage({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                {renderRowActions?.(viewingRow, async () => {
+                  await load();
+                  setViewingRow(null);
+                })}
                 {canExport && (
                   <button
                     onClick={() =>

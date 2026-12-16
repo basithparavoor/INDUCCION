@@ -15,6 +15,7 @@ import {
   FileText,
   Trash2,
   X,
+  UserCheck,
 } from "lucide-react";
 
 const presets = [
@@ -25,11 +26,18 @@ const presets = [
 ];
 
 export default function Attendance() {
-  const { can } = useAuth();
+  const { can, profile } = useAuth();
   const canEdit = can("attendance", "edit");
   const canDelete = can("attendance", "delete");
   const canExport = can("attendance", "export");
+  const canManageArrival =
+    profile?.role === "super_admin" ||
+    profile?.role === "camp_director" ||
+    profile?.role === "camp_coordinator" ||
+    profile?.role === "registration" ||
+    canEdit;
 
+  const [mode, setMode] = useState<"arrival" | "session">("session");
   const [students, setStudents] = useState<any[]>([]);
   const [session, setSession] = useState("General attendance");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -43,12 +51,16 @@ export default function Attendance() {
   const [divisionFilter, setDivisionFilter] = useState("all");
   const [genderFilter, setGenderFilter] = useState("all");
 
-  useEffect(() => {
+  const loadStudents = () => {
     supabase
       .from("students")
-      .select("id,full_name,registration_no,gender,division,zone")
+      .select("id,full_name,registration_no,gender,division,zone,arrived,arrived_at")
       .order("full_name")
       .then(({ data }) => setStudents(data || []));
+  };
+
+  useEffect(() => {
+    loadStudents();
   }, []);
 
   const loadSessionStatus = () => {
@@ -115,6 +127,35 @@ export default function Attendance() {
     }
   };
 
+  const toggleArrival = async (id: string, nextArrived: boolean, studentName?: string) => {
+    setStudents((prev) =>
+      prev.map((st) =>
+        st.id === id
+          ? {
+              ...st,
+              arrived: nextArrived,
+              arrived_at: nextArrived ? st.arrived_at || new Date().toISOString() : null,
+            }
+          : st
+      )
+    );
+    const { error } = await supabase.rpc("mark_student_arrival", {
+      target_ids: [id],
+      is_arrived: nextArrived,
+    });
+    if (error) {
+      setFeedback({ type: "err", text: error.message });
+      loadStudents();
+    } else {
+      setFeedback({
+        type: "ok",
+        text: nextArrived
+          ? `${studentName || "Student"} checked in as Arrived at camp.`
+          : `Arrival check-in removed for ${studentName || "student"}.`,
+      });
+    }
+  };
+
   const scan = async (e: React.FormEvent) => {
     e.preventDefault();
     const code = qr.trim();
@@ -130,13 +171,31 @@ export default function Attendance() {
       });
       return;
     }
+    if (mode === "arrival") {
+      await toggleArrival(s.id, true, s.full_name);
+      setQr("");
+      return;
+    }
+    if (!s.arrived) {
+      setFeedback({
+        type: "err",
+        text: `${s.full_name} (${s.registration_no || code}) has not been marked Arrived at camp yet. Mark arrival first in Camp Arrival Check-In.`,
+      });
+      return;
+    }
     await mark(s.id, "present", s.full_name);
     setQr("");
   };
 
-  const counts = Object.values(status).reduce(
-    (acc, v) => {
-      if (v in acc) acc[v as keyof typeof acc] += 1;
+  const arrivedStudents = useMemo(
+    () => students.filter((s) => Boolean(s.arrived)),
+    [students]
+  );
+
+  const counts = arrivedStudents.reduce(
+    (acc, s) => {
+      const v = status[s.id];
+      if (v && v in acc) acc[v as keyof typeof acc] += 1;
       return acc;
     },
     { present: 0, absent: 0, late: 0, excused: 0 }
@@ -150,11 +209,18 @@ export default function Attendance() {
     return Array.from(set).sort();
   }, [students]);
 
-  const filtered = students.filter((s) => {
+  const baseStudents = mode === "arrival" ? students : arrivedStudents;
+
+  const filtered = baseStudents.filter((s) => {
     if (divisionFilter !== "all" && (s.division || "") !== divisionFilter) return false;
     if (genderFilter !== "all" && (s.gender || "").toUpperCase() !== genderFilter) return false;
-    const curStatus = status[s.id] || "unmarked";
-    if (attStatusFilter !== "all" && curStatus !== attStatusFilter) return false;
+    if (mode === "arrival") {
+      if (attStatusFilter === "arrived" && !s.arrived) return false;
+      if (attStatusFilter === "not_arrived" && s.arrived) return false;
+    } else {
+      const curStatus = status[s.id] || "unmarked";
+      if (attStatusFilter !== "all" && curStatus !== attStatusFilter) return false;
+    }
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -169,8 +235,8 @@ export default function Attendance() {
     registration_no: s.registration_no || "—",
     full_name: s.full_name,
     attendance_date: date,
-    session_label: session.trim() || "General attendance",
-    status: status[s.id] || "unmarked",
+    session_label: mode === "arrival" ? "Camp Arrival Check-In" : session.trim() || "General attendance",
+    status: mode === "arrival" ? (s.arrived ? "arrived" : "not_arrived") : status[s.id] || "unmarked",
   }));
 
   const exportCols = [
@@ -238,10 +304,56 @@ export default function Attendance() {
         </div>
       </div>
 
+      {/* Mode Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e4ebe7] pb-3">
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setMode("session");
+              setAttStatusFilter("all");
+            }}
+            className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
+              mode === "session"
+                ? "bg-forest text-white shadow-sm"
+                : "bg-white text-slate-600 hover:bg-mint-soft"
+            }`}
+          >
+            Session Attendance (Arrived: {arrivedStudents.length})
+          </button>
+          {canManageArrival && (
+            <button
+              type="button"
+              onClick={() => {
+                setMode("arrival");
+                setAttStatusFilter("all");
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                mode === "arrival"
+                  ? "bg-forest text-white shadow-sm"
+                  : "bg-white text-slate-600 hover:bg-mint-soft"
+              }`}
+            >
+              <UserCheck size={15} />
+              Camp Arrival Check-In ({arrivedStudents.length}/{students.length})
+            </button>
+          )}
+        </div>
+        {mode === "session" && (
+          <span className="text-xs text-slate-500">
+            Showing only students marked <strong>Arrived</strong> at camp
+          </span>
+        )}
+      </div>
+
       {/* Live Summary Strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         {[
-          { label: "Total Students", val: students.length, cls: "text-slate-900" },
+          {
+            label: mode === "arrival" ? "Registered Students" : "Arrived Students",
+            val: mode === "arrival" ? students.length : arrivedStudents.length,
+            cls: "text-slate-900",
+          },
           { label: "Present", val: counts.present, cls: "text-emerald-700" },
           { label: "Absent", val: counts.absent, cls: "text-red-700" },
           { label: "Late", val: counts.late, cls: "text-amber-700" },
@@ -267,10 +379,14 @@ export default function Attendance() {
             </div>
             <div>
               <h2 className="text-sm font-bold text-slate-900">
-                QR / Registration Scanner
+                {mode === "arrival"
+                  ? "QR Camp Arrival Check-In"
+                  : "QR / Registration Scanner"}
               </h2>
               <p className="text-xs text-slate-500">
-                Scan barcode/QR or type registration ID (e.g. IND26-00001)
+                {mode === "arrival"
+                  ? "Scan student ID card QR or enter ID to mark as Arrived at camp"
+                  : "Scan barcode/QR or type registration ID (e.g. IND26-00001)"}
               </p>
             </div>
           </div>
@@ -280,10 +396,13 @@ export default function Attendance() {
               value={qr}
               onChange={(e) => setQr(e.target.value)}
               placeholder="IND26-00001"
-              disabled={!canEdit}
+              disabled={mode === "arrival" ? !canManageArrival : !canEdit}
             />
-            <button disabled={!canEdit} className="btn whitespace-nowrap">
-              Mark present
+            <button
+              disabled={mode === "arrival" ? !canManageArrival : !canEdit}
+              className="btn whitespace-nowrap"
+            >
+              {mode === "arrival" ? "Mark Arrived" : "Mark Present"}
             </button>
           </form>
         </div>
@@ -346,7 +465,9 @@ export default function Attendance() {
       <div className="card overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8eeea] px-5 py-3.5">
           <div className="font-bold text-sm text-slate-900">
-            Student attendance register{" "}
+            {mode === "arrival"
+              ? "Camp arrival check-in list"
+              : "Student attendance register"}{" "}
             <span className="ml-1 font-normal text-slate-400">
               ({filtered.length} students)
             </span>
@@ -367,12 +488,23 @@ export default function Attendance() {
               onChange={(e) => setAttStatusFilter(e.target.value)}
               className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
             >
-              <option value="all">All Statuses</option>
-              <option value="unmarked">Unmarked</option>
-              <option value="present">Present</option>
-              <option value="absent">Absent</option>
-              <option value="late">Late</option>
-              <option value="excused">Excused</option>
+              <option value="all">
+                {mode === "arrival" ? "All Arrival Statuses" : "All Statuses"}
+              </option>
+              {mode === "arrival" ? (
+                <>
+                  <option value="arrived">Arrived</option>
+                  <option value="not_arrived">Not Arrived</option>
+                </>
+              ) : (
+                <>
+                  <option value="unmarked">Unmarked</option>
+                  <option value="present">Present</option>
+                  <option value="absent">Absent</option>
+                  <option value="late">Late</option>
+                  <option value="excused">Excused</option>
+                </>
+              )}
             </select>
 
             {divisionOptions.length > 1 && (
@@ -426,11 +558,18 @@ export default function Attendance() {
                   <div className="font-semibold text-sm text-slate-900 truncate">
                     {s.full_name}
                   </div>
-                  <span className="mt-1 inline-block rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
-                    {s.registration_no || "—"}
-                  </span>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
+                      {s.registration_no || "—"}
+                    </span>
+                    {s.division && (
+                      <span className="text-[11px] text-slate-500">
+                        {s.division}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                {status[s.id] && canDelete && (
+                {mode === "session" && status[s.id] && canDelete && (
                   <button
                     title="Clear mark"
                     onClick={() => clearMark(s.id, s.full_name)}
@@ -440,53 +579,81 @@ export default function Attendance() {
                   </button>
                 )}
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                {[
-                  {
-                    key: "present",
-                    label: "Present",
-                    active: "bg-emerald-700 text-white shadow-sm",
-                    idle: "bg-emerald-50 text-emerald-800",
-                  },
-                  {
-                    key: "absent",
-                    label: "Absent",
-                    active: "bg-red-700 text-white shadow-sm",
-                    idle: "bg-red-50 text-red-700",
-                  },
-                  {
-                    key: "late",
-                    label: "Late",
-                    active: "bg-amber-600 text-white shadow-sm",
-                    idle: "bg-amber-50 text-amber-800",
-                  },
-                  {
-                    key: "excused",
-                    label: "Excused",
-                    active: "bg-sky-700 text-white shadow-sm",
-                    idle: "bg-sky-50 text-sky-800",
-                  },
-                ].map((opt) => (
-                  <button
-                    key={opt.key}
-                    disabled={!canEdit}
-                    onClick={() => mark(s.id, opt.key, s.full_name)}
-                    className={`rounded-xl py-2 text-xs font-semibold transition disabled:opacity-50 ${
-                      status[s.id] === opt.key ? opt.active : opt.idle
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
+              {mode === "arrival" ? (
+                <button
+                  type="button"
+                  disabled={!canManageArrival}
+                  onClick={() => toggleArrival(s.id, !s.arrived, s.full_name)}
+                  className={`w-full rounded-xl py-2.5 text-xs font-semibold transition disabled:opacity-50 ${
+                    s.arrived
+                      ? "bg-emerald-700 text-white shadow-sm"
+                      : "border border-[#d6e2dc] bg-mint-soft text-forest hover:bg-emerald-100"
+                  }`}
+                >
+                  {s.arrived ? "Arrived ✓ (Tap to Undo)" : "Mark Arrived at Camp"}
+                </button>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    {
+                      key: "present",
+                      label: "Present",
+                      active: "bg-emerald-700 text-white shadow-sm",
+                      idle: "bg-emerald-50 text-emerald-800",
+                    },
+                    {
+                      key: "absent",
+                      label: "Absent",
+                      active: "bg-red-700 text-white shadow-sm",
+                      idle: "bg-red-50 text-red-700",
+                    },
+                    {
+                      key: "late",
+                      label: "Late",
+                      active: "bg-amber-600 text-white shadow-sm",
+                      idle: "bg-amber-50 text-amber-800",
+                    },
+                    {
+                      key: "excused",
+                      label: "Excused",
+                      active: "bg-sky-700 text-white shadow-sm",
+                      idle: "bg-sky-50 text-sky-800",
+                    },
+                  ].map((opt) => (
+                    <button
+                      key={opt.key}
+                      disabled={!canEdit}
+                      onClick={() => mark(s.id, opt.key, s.full_name)}
+                      className={`rounded-xl py-2 text-xs font-semibold transition disabled:opacity-50 ${
+                        status[s.id] === opt.key ? opt.active : opt.idle
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
           {!filtered.length && (
-            <p className="p-10 text-center text-sm text-slate-400">
-              {students.length
-                ? "No students match your filter."
-                : "Add students first to begin attendance."}
-            </p>
+            <div className="p-10 text-center space-y-2">
+              <p className="text-sm text-slate-400">
+                {mode === "session" && arrivedStudents.length === 0
+                  ? "No students have arrived at camp yet."
+                  : baseStudents.length
+                  ? "No students match your filter."
+                  : "Add students first to begin check-in."}
+              </p>
+              {mode === "session" && arrivedStudents.length === 0 && canManageArrival && (
+                <button
+                  type="button"
+                  onClick={() => setMode("arrival")}
+                  className="btn text-xs"
+                >
+                  <UserCheck size={14} /> Go to Camp Arrival Check-In
+                </button>
+              )}
+            </div>
           )}
         </div>
 
@@ -497,7 +664,8 @@ export default function Attendance() {
               <tr>
                 <th>Student</th>
                 <th>Registration ID</th>
-                <th>Status</th>
+                <th>Division</th>
+                <th>{mode === "arrival" ? "Camp Arrival" : "Status"}</th>
               </tr>
             </thead>
             <tbody>
@@ -509,66 +677,105 @@ export default function Attendance() {
                       {s.registration_no || "—"}
                     </span>
                   </td>
+                  <td className="text-xs text-slate-600">{s.division || "—"}</td>
                   <td>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {[
-                        {
-                          key: "present",
-                          label: "Present",
-                          active: "bg-emerald-700 text-white shadow-sm",
-                          idle: "bg-emerald-50 text-emerald-800 hover:bg-emerald-100",
-                        },
-                        {
-                          key: "absent",
-                          label: "Absent",
-                          active: "bg-red-700 text-white shadow-sm",
-                          idle: "bg-red-50 text-red-700 hover:bg-red-100",
-                        },
-                        {
-                          key: "late",
-                          label: "Late",
-                          active: "bg-amber-600 text-white shadow-sm",
-                          idle: "bg-amber-50 text-amber-800 hover:bg-amber-100",
-                        },
-                        {
-                          key: "excused",
-                          label: "Excused",
-                          active: "bg-sky-700 text-white shadow-sm",
-                          idle: "bg-sky-50 text-sky-800 hover:bg-sky-100",
-                        },
-                      ].map((opt) => (
+                    {mode === "arrival" ? (
+                      <div className="flex items-center gap-2">
                         <button
-                          key={opt.key}
-                          disabled={!canEdit}
-                          onClick={() => mark(s.id, opt.key, s.full_name)}
-                          className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
-                            status[s.id] === opt.key ? opt.active : opt.idle
+                          type="button"
+                          disabled={!canManageArrival}
+                          onClick={() => toggleArrival(s.id, !s.arrived, s.full_name)}
+                          className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                            s.arrived
+                              ? "bg-emerald-700 text-white shadow-sm"
+                              : "bg-mint-soft text-forest hover:bg-emerald-100"
                           }`}
                         >
-                          {opt.label}
+                          {s.arrived ? "Arrived ✓" : "Mark Arrived"}
                         </button>
-                      ))}
-                      {status[s.id] && canDelete && (
-                        <button
-                          title="Clear mark"
-                          onClick={() => clearMark(s.id, s.full_name)}
-                          className="ml-1 rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                    </div>
+                        {s.arrived && s.arrived_at && (
+                          <span className="text-[11px] text-slate-400">
+                            {new Date(s.arrived_at).toLocaleTimeString([], {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[
+                          {
+                            key: "present",
+                            label: "Present",
+                            active: "bg-emerald-700 text-white shadow-sm",
+                            idle: "bg-emerald-50 text-emerald-800 hover:bg-emerald-100",
+                          },
+                          {
+                            key: "absent",
+                            label: "Absent",
+                            active: "bg-red-700 text-white shadow-sm",
+                            idle: "bg-red-50 text-red-700 hover:bg-red-100",
+                          },
+                          {
+                            key: "late",
+                            label: "Late",
+                            active: "bg-amber-600 text-white shadow-sm",
+                            idle: "bg-amber-50 text-amber-800 hover:bg-amber-100",
+                          },
+                          {
+                            key: "excused",
+                            label: "Excused",
+                            active: "bg-sky-700 text-white shadow-sm",
+                            idle: "bg-sky-50 text-sky-800 hover:bg-sky-100",
+                          },
+                        ].map((opt) => (
+                          <button
+                            key={opt.key}
+                            disabled={!canEdit}
+                            onClick={() => mark(s.id, opt.key, s.full_name)}
+                            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                              status[s.id] === opt.key ? opt.active : opt.idle
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                        {status[s.id] && canDelete && (
+                          <button
+                            title="Clear mark"
+                            onClick={() => clearMark(s.id, s.full_name)}
+                            className="ml-1 rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
           {!filtered.length && (
-            <p className="p-10 text-center text-sm text-slate-400">
-              {students.length
-                ? "No students match your filter."
-                : "Add students first to begin attendance."}
-            </p>
+            <div className="p-10 text-center space-y-2">
+              <p className="text-sm text-slate-400">
+                {mode === "session" && arrivedStudents.length === 0
+                  ? "No students have arrived at camp yet. Switch to Camp Arrival Check-In to check students in first."
+                  : baseStudents.length
+                  ? "No students match your filter."
+                  : "Add students first to begin check-in."}
+              </p>
+              {mode === "session" && arrivedStudents.length === 0 && canManageArrival && (
+                <button
+                  type="button"
+                  onClick={() => setMode("arrival")}
+                  className="btn text-xs"
+                >
+                  <UserCheck size={14} /> Open Camp Arrival Check-In
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>

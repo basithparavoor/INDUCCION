@@ -310,3 +310,28 @@ html.dark-hall-mode input[type="checkbox"] {
   accent-color: #10b981;
   color-scheme: dark;
 }
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  aside,
+  header,
+  nav {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .print-id-cards-sheet {
+    background: #ffffff !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+  .print-id-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none !important;
+  }
+}

@@ -6,6 +6,7 @@ import ModulePage, {
   type ModuleField,
   type ModuleFilter,
 } from "@/components/ModulePage";
+import { IdCardsModal } from "@/components/StudentIdCard";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import {
@@ -17,6 +18,8 @@ import {
   FileSpreadsheet,
   Clock,
   Lock,
+  IdCard,
+  UserCheck,
 } from "lucide-react";
 
 function calcAge(dob: string | null | undefined): string {
@@ -194,6 +197,8 @@ export default function Students() {
 
   // Admin Registration Time Window Modal State
   const [winOpen, setWinOpen] = useState(false);
+  const [idCardStudents, setIdCardStudents] = useState<any[] | null>(null);
+  const [idCardTitle, setIdCardTitle] = useState("Student ID Cards & QR Passes");
   const [winEnabled, setWinEnabled] = useState(false);
   const [winStartDate, setWinStartDate] = useState("");
   const [winStartTime, setWinStartTime] = useState("09:00");
@@ -442,6 +447,7 @@ export default function Students() {
     { key: "emergency_phone", label: "Emergency Contact" },
     ...(isCentralAdmin
       ? [
+          { key: "arrived", label: "Camp Arrival" },
           { key: "division", label: "Division", defaultVisible: false },
           { key: "zone", label: "Zone", defaultVisible: false },
           {
@@ -627,6 +633,20 @@ export default function Students() {
         return val === "complete" ? complete : !complete;
       },
     },
+    ...(isCentralAdmin
+      ? [
+          {
+            key: "arrived",
+            label: "Camp Arrival",
+            options: [
+              { value: "true", label: "Arrived at Camp" },
+              { value: "false", label: "Not Arrived" },
+            ],
+            match: (r: any, val: string) =>
+              val === "true" ? Boolean(r.arrived) : !r.arrived,
+          },
+        ]
+      : []),
     ...(isCentralAdmin && teams.length
       ? [
           {
@@ -643,6 +663,21 @@ export default function Students() {
         ]
       : []),
   ];
+
+  const markArrival = async (
+    ids: string[],
+    isArrived: boolean,
+    reload: () => Promise<void>
+  ) => {
+    if (!ids.length) return;
+    const { error } = await supabase.rpc("mark_student_arrival", {
+      target_ids: ids,
+      is_arrived: isArrived,
+    });
+    if (!error) {
+      await reload();
+    }
+  };
 
   return (
     <>
@@ -666,6 +701,104 @@ export default function Students() {
         hiddenCreatePayload={hiddenCreatePayload}
         onFieldChange={handleFieldChange}
         bannerExtra={bannerExtra}
+        renderHeaderWithRows={(filteredRows, selectedRows) => (
+          <button
+            type="button"
+            disabled={!filteredRows.length}
+            onClick={() => {
+              const list = selectedRows.length ? selectedRows : filteredRows;
+              setIdCardTitle(
+                selectedRows.length
+                  ? `Selected ID Cards (${selectedRows.length})`
+                  : `Student ID Cards (${filteredRows.length})`
+              );
+              setIdCardStudents(list);
+            }}
+            className="btn-secondary"
+          >
+            <IdCard size={15} />
+            ID Cards ({selectedRows.length || filteredRows.length})
+          </button>
+        )}
+        renderBulkActions={(selectedRows, reload, clearSelection) => (
+          <>
+            {isCentralAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await markArrival(
+                      selectedRows.map((r) => r.id),
+                      true,
+                      reload
+                    );
+                    clearSelection();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                >
+                  <UserCheck size={13} /> Mark Arrived
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await markArrival(
+                      selectedRows.map((r) => r.id),
+                      false,
+                      reload
+                    );
+                    clearSelection();
+                  }}
+                  className="btn-secondary py-1.5 text-xs"
+                >
+                  Undo Arrived
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setIdCardTitle(`Selected ID Cards (${selectedRows.length})`);
+                setIdCardStudents(selectedRows);
+              }}
+              className="btn-secondary py-1.5 text-xs"
+            >
+              <IdCard size={13} /> ID Cards ({selectedRows.length})
+            </button>
+          </>
+        )}
+        renderRowActions={(row, reload) => (
+          <>
+            <button
+              type="button"
+              title="View QR & ID Card"
+              onClick={() => {
+                setIdCardTitle(`ID Card · ${row.full_name}`);
+                setIdCardStudents([row]);
+              }}
+              className="rounded-lg p-1.5 text-forest hover:bg-mint-soft"
+            >
+              <IdCard size={15} />
+            </button>
+            {isCentralAdmin && row.id && (
+              <button
+                type="button"
+                title={
+                  row.arrived
+                    ? "Arrived at camp (click to undo)"
+                    : "Mark Arrived at Camp"
+                }
+                onClick={() => markArrival([row.id], !row.arrived, reload)}
+                className={`rounded-lg p-1.5 transition ${
+                  row.arrived
+                    ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                    : "text-slate-400 hover:bg-mint-soft hover:text-forest"
+                }`}
+              >
+                <UserCheck size={15} />
+              </button>
+            )}
+          </>
+        )}
         bulkAssignField={
           isCentralAdmin && teams.length
             ? {
@@ -1009,6 +1142,15 @@ export default function Students() {
             </div>
           </div>
         </div>
+      )}
+
+      {idCardStudents && (
+        <IdCardsModal
+          students={idCardStudents}
+          teamMap={teamMap}
+          title={idCardTitle}
+          onClose={() => setIdCardStudents(null)}
+        />
       )}
     </>
   );
