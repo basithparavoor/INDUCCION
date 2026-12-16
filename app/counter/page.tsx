@@ -1,0 +1,1292 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { supabase } from "@/lib/supabase";
+import { useAuth } from "@/components/Providers";
+import { FeeReceiptModal } from "@/components/FeeReceipt";
+import { IdCardsModal } from "@/components/StudentIdCard";
+import {
+  QrCode,
+  Search,
+  CheckCircle2,
+  AlertCircle,
+  UserCheck,
+  Receipt,
+  Settings2,
+  Plus,
+  Trash2,
+  X,
+  IdCard,
+  IndianRupee,
+  RefreshCw,
+  Shield,
+} from "lucide-react";
+
+type ExtraFieldDef = {
+  key: string;
+  label: string;
+  type: "text" | "number" | "select" | "date";
+  required: boolean;
+  options?: string[];
+};
+
+function calcAge(dob: string | null | undefined): string {
+  if (!dob) return "";
+  const birth = new Date(dob);
+  if (Number.isNaN(birth.getTime())) return "";
+  const today = new Date();
+  let age = today.getFullYear() - birth.getFullYear();
+  const m = today.getMonth() - birth.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) age--;
+  return age >= 0 ? String(age) : "";
+}
+
+function slugFieldKey(label: string) {
+  return label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+export default function ArrivalFeeCounterPage() {
+  const { profile, can } = useAuth();
+  const isAdmin =
+    profile?.role === "super_admin" ||
+    profile?.role === "camp_director" ||
+    profile?.role === "camp_coordinator";
+  const isCounterRole = isAdmin || profile?.role === "registration";
+  const hasCounterAccess =
+    isCounterRole ||
+    (profile?.role !== "divisional_head" &&
+      profile?.role !== "sub_user" &&
+      can("attendance", "edit"));
+
+  const [students, setStudents] = useState<any[]>([]);
+  const [teams, setTeams] = useState<{ id: string; code: string; name: string }[]>([]);
+  const [campFeeAmount, setCampFeeAmount] = useState<number>(0);
+  const [campFeeRequired, setCampFeeRequired] = useState<boolean>(false);
+  const [extraFields, setExtraFields] = useState<ExtraFieldDef[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(
+    null
+  );
+
+  // Scanner & Filters
+  const [qrInput, setQrInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [arrivalFilter, setArrivalFilter] = useState<"all" | "arrived" | "not_arrived">("all");
+  const [feeFilter, setFeeFilter] = useState<"all" | "paid" | "unpaid">("all");
+  const [divisionFilter, setDivisionFilter] = useState("all");
+  const [genderFilter, setGenderFilter] = useState("all");
+
+  // Check-In / Edit / Fee Modal State
+  const [activeStudent, setActiveStudent] = useState<any | null>(null);
+  const [fName, setFName] = useState("");
+  const [fDob, setFDob] = useState("");
+  const [fGender, setFGender] = useState("");
+  const [fGrade, setFGrade] = useState("");
+  const [fInstitution, setFInstitution] = useState("");
+  const [fParentName, setFParentName] = useState("");
+  const [fParentPhone, setFParentPhone] = useState("");
+  const [fEmergencyPhone, setFEmergencyPhone] = useState("");
+  const [fDivision, setFDivision] = useState("");
+  const [fZone, setFZone] = useState("");
+  const [fTeamId, setFTeamId] = useState("");
+  const [fArrivalData, setFArrivalData] = useState<Record<string, string>>({});
+  const [fMarkArrived, setFMarkArrived] = useState(true);
+  const [fFeePaid, setFFeePaid] = useState(false);
+  const [fFeeAmount, setFFeeAmount] = useState<string>("0");
+  const [fPaymentMode, setFPaymentMode] = useState("Cash");
+  const [savingCheckin, setSavingCheckin] = useState(false);
+  const [modalErr, setModalErr] = useState<string | null>(null);
+
+  // Admin Counter Settings Modal
+  const [configOpen, setConfigOpen] = useState(false);
+  const [cfgFeeAmount, setCfgFeeAmount] = useState("0");
+  const [cfgFeeRequired, setCfgFeeRequired] = useState(false);
+  const [cfgFields, setCfgFields] = useState<ExtraFieldDef[]>([]);
+  const [newLabel, setNewLabel] = useState("");
+  const [newType, setNewType] = useState<ExtraFieldDef["type"]>("text");
+  const [newOptions, setNewOptions] = useState("");
+  const [newRequired, setNewRequired] = useState(true);
+  const [savingConfig, setSavingConfig] = useState(false);
+
+  // Modals for Receipt & ID Card
+  const [receiptStudent, setReceiptStudent] = useState<any | null>(null);
+  const [idCardStudent, setIdCardStudent] = useState<any | null>(null);
+
+  const loadData = async () => {
+    setLoading(true);
+    const [{ data: st }, { data: tm }, { data: camp }] = await Promise.all([
+      supabase.from("students").select("*").order("full_name"),
+      supabase.from("teams").select("id,code,name").order("code"),
+      supabase
+        .from("camps")
+        .select("camp_fee_amount,camp_fee_required,arrival_extra_fields")
+        .eq("code", "INDUCCION-2026")
+        .maybeSingle(),
+    ]);
+
+    setStudents(st || []);
+    setTeams(tm || []);
+    if (camp) {
+      setCampFeeAmount(Number(camp.camp_fee_amount || 0));
+      setCampFeeRequired(Boolean(camp.camp_fee_required));
+      setExtraFields(Array.isArray(camp.arrival_extra_fields) ? camp.arrival_extra_fields : []);
+    }
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    if (hasCounterAccess) loadData();
+  }, [hasCounterAccess]);
+
+  const teamMap = useMemo(
+    () => new Map(teams.map((t) => [t.id, `${t.code} — ${t.name}`])),
+    [teams]
+  );
+
+  const divisionOptions = useMemo(() => {
+    const s = new Set<string>();
+    students.forEach((st) => {
+      if (st.division) s.add(st.division);
+    });
+    return Array.from(s).sort();
+  }, [students]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return students.filter((st) => {
+      if (arrivalFilter === "arrived" && !st.arrived) return false;
+      if (arrivalFilter === "not_arrived" && st.arrived) return false;
+      if (feeFilter === "paid" && !st.fee_paid) return false;
+      if (feeFilter === "unpaid" && st.fee_paid) return false;
+      if (divisionFilter !== "all" && (st.division || "") !== divisionFilter) return false;
+      if (genderFilter !== "all" && (st.gender || "").toUpperCase() !== genderFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return [
+        st.full_name,
+        st.registration_no,
+        st.parent_phone,
+        st.emergency_phone,
+        st.division,
+        st.zone,
+        st.fee_receipt_no,
+      ]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q));
+    });
+  }, [students, arrivalFilter, feeFilter, divisionFilter, genderFilter, search]);
+
+  const openCheckInModal = (st: any) => {
+    setActiveStudent(st);
+    setModalErr(null);
+    setFName(st.full_name || "");
+    setFDob(st.dob || "");
+    setFGender(st.gender || "");
+    setFGrade(st.class_grade || "");
+    setFInstitution(st.institution || "");
+    setFParentName(st.parent_name || "");
+    setFParentPhone(st.parent_phone || "");
+    setFEmergencyPhone(st.emergency_phone || "");
+    setFDivision(st.division || "");
+    setFZone(st.zone || "");
+    setFTeamId(st.team_id || "");
+
+    const existingExtra: Record<string, string> = {};
+    const rawExtra = st.arrival_data || {};
+    extraFields.forEach((f) => {
+      existingExtra[f.key] = rawExtra[f.key] !== undefined ? String(rawExtra[f.key]) : "";
+    });
+    setFArrivalData(existingExtra);
+
+    setFMarkArrived(true);
+    setFFeePaid(Boolean(st.fee_paid));
+    setFFeeAmount(
+      String(
+        st.fee_paid && st.fee_amount !== null && st.fee_amount !== undefined
+          ? st.fee_amount
+          : campFeeAmount
+      )
+    );
+    setFPaymentMode(st.fee_payment_mode || "Cash");
+  };
+
+  const handleQrScan = (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = qrInput.trim().toLowerCase();
+    if (!code) return;
+    const match = students.find(
+      (st) =>
+        st.registration_no?.toLowerCase() === code ||
+        st.id?.toLowerCase() === code ||
+        st.full_name?.toLowerCase() === code
+    );
+    if (!match) {
+      setFeedback({
+        type: "err",
+        text: `No student found for "${qrInput.trim()}". Use manual search below.`,
+      });
+      return;
+    }
+    setQrInput("");
+    setFeedback(null);
+    openCheckInModal(match);
+  };
+
+  const submitCheckIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeStudent) return;
+    setModalErr(null);
+
+    if (fMarkArrived) {
+      for (const f of extraFields) {
+        if (f.required && !String(fArrivalData[f.key] || "").trim()) {
+          setModalErr(`Please enter required field: ${f.label}`);
+          return;
+        }
+      }
+      if (campFeeRequired && campFeeAmount > 0 && !fFeePaid && !isAdmin) {
+        setModalErr(
+          `Camp registration fee (₹${campFeeAmount}) must be marked paid before submitting arrival.`
+        );
+        return;
+      }
+    }
+
+    setSavingCheckin(true);
+    const { data, error } = await supabase.rpc("process_counter_checkin", {
+      p_student_id: activeStudent.id,
+      p_student_updates: {
+        full_name: fName.trim(),
+        dob: fDob || "",
+        gender: fGender || "",
+        class_grade: fGrade || "",
+        institution: fInstitution.trim(),
+        parent_name: fParentName.trim(),
+        parent_phone: fParentPhone.trim(),
+        emergency_phone: fEmergencyPhone.trim(),
+        division: fDivision.trim(),
+        zone: fZone.trim(),
+        ...(isAdmin ? { team_id: fTeamId || "" } : {}),
+      },
+      p_arrival_data: fArrivalData,
+      p_mark_arrived: fMarkArrived,
+      p_fee_paid: fFeePaid,
+      p_fee_amount: fFeePaid ? Number(fFeeAmount || campFeeAmount || 0) : null,
+      p_fee_payment_mode: fFeePaid ? fPaymentMode : null,
+    });
+    setSavingCheckin(false);
+
+    if (error) {
+      setModalErr(error.message);
+      return;
+    }
+
+    const updated = data || {
+      ...activeStudent,
+      full_name: fName.trim(),
+      arrived: fMarkArrived,
+      fee_paid: fFeePaid,
+      fee_amount: fFeePaid ? Number(fFeeAmount || campFeeAmount || 0) : null,
+      fee_payment_mode: fPaymentMode,
+    };
+
+    setFeedback({
+      type: "ok",
+      text: `${updated.full_name} saved${updated.arrived ? " & marked Arrived" : ""}${
+        updated.fee_paid ? ` · Fee Receipt ${updated.fee_receipt_no || ""}` : ""
+      }.`,
+    });
+    setActiveStudent(null);
+    await loadData();
+
+    if (updated.fee_paid) {
+      setReceiptStudent(updated);
+    }
+  };
+
+  // Admin Counter Setup
+  const openConfigModal = () => {
+    setCfgFeeAmount(String(campFeeAmount || 0));
+    setCfgFeeRequired(campFeeRequired);
+    setCfgFields([...extraFields]);
+    setNewLabel("");
+    setNewType("text");
+    setNewOptions("");
+    setNewRequired(true);
+    setConfigOpen(true);
+  };
+
+  const addConfigField = () => {
+    const label = newLabel.trim();
+    if (!label) return;
+    const key = slugFieldKey(label) || `field_${Date.now()}`;
+    if (cfgFields.some((f) => f.key === key)) return;
+    const opts =
+      newType === "select"
+        ? newOptions
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : undefined;
+    setCfgFields((prev) => [
+      ...prev,
+      {
+        key,
+        label,
+        type: newType,
+        required: newRequired,
+        options: opts,
+      },
+    ]);
+    setNewLabel("");
+    setNewOptions("");
+  };
+
+  const saveConfigSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingConfig(true);
+    const { error } = await supabase
+      .from("camps")
+      .update({
+        camp_fee_amount: Number(cfgFeeAmount || 0),
+        camp_fee_required: cfgFeeRequired,
+        arrival_extra_fields: cfgFields,
+      })
+      .eq("code", "INDUCCION-2026");
+    setSavingConfig(false);
+    if (error) {
+      setFeedback({ type: "err", text: error.message });
+    } else {
+      setConfigOpen(false);
+      setFeedback({
+        type: "ok",
+        text: "Updated camp fee amount and required arrival check-in fields.",
+      });
+      await loadData();
+    }
+  };
+
+  if (!hasCounterAccess) {
+    return (
+      <div className="card p-10 text-center">
+        <Shield size={28} className="mx-auto text-slate-400" />
+        <h2 className="mt-3 text-lg font-bold text-slate-900">Restricted access</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Only Registration Counter and Admin accounts can access Camp Arrival & Fee Check-In.
+        </p>
+      </div>
+    );
+  }
+
+  const arrivedCount = students.filter((s) => s.arrived).length;
+  const feePaidCount = students.filter((s) => s.fee_paid).length;
+  const totalFeeCollected = students.reduce(
+    (sum, s) => sum + (s.fee_paid ? Number(s.fee_amount || 0) : 0),
+    0
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-gold">
+            Registration Counter
+          </div>
+          <h1 className="mt-1 font-serif text-3xl sm:text-4xl tracking-tight text-slate-900">
+            Arrival &amp; Fee Check-In Counter
+          </h1>
+          <p className="mt-1.5 text-sm text-slate-500">
+            Scan QR or search students arriving at camp, collect required details &amp; camp fee (₹{campFeeAmount}), and issue receipts.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && (
+            <button type="button" onClick={openConfigModal} className="btn-secondary">
+              <Settings2 size={15} /> Fee &amp; Required Fields
+            </button>
+          )}
+          <button type="button" onClick={loadData} disabled={loading} className="btn">
+            <RefreshCw size={15} className={loading ? "animate-spin" : ""} /> Refresh
+          </button>
+        </div>
+      </div>
+
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="card p-4">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Registered
+          </div>
+          <div className="mt-1 text-2xl font-extrabold text-slate-900">
+            {students.length}
+          </div>
+        </div>
+        <div className="card p-4">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Arrived at Camp
+          </div>
+          <div className="mt-1 text-2xl font-extrabold text-emerald-700">
+            {arrivedCount}
+          </div>
+        </div>
+        <div className="card p-4">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Pending Arrival
+          </div>
+          <div className="mt-1 text-2xl font-extrabold text-amber-700">
+            {students.length - arrivedCount}
+          </div>
+        </div>
+        <div className="card p-4">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Fee Collected ({feePaidCount})
+          </div>
+          <div className="mt-1 text-2xl font-extrabold text-forest">
+            ₹{totalFeeCollected.toLocaleString()}
+          </div>
+        </div>
+      </div>
+
+      {feedback && (
+        <div
+          className={`flex items-center justify-between gap-2 rounded-xl border px-4 py-3 text-sm font-medium ${
+            feedback.type === "ok"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+              : "border-red-200 bg-red-50 text-red-800"
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {feedback.type === "ok" ? (
+              <CheckCircle2 size={16} className="text-emerald-600" />
+            ) : (
+              <AlertCircle size={16} className="text-red-600" />
+            )}
+            {feedback.text}
+          </span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="rounded-lg p-1 opacity-60 hover:opacity-100"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* QR Instant Check-In Bar */}
+      <div className="card p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-mint-soft text-forest shrink-0">
+              <QrCode size={20} />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Quick QR / Registration ID Check-In
+              </h2>
+              <p className="text-xs text-slate-500">
+                Scan student pass QR or type ID (e.g. IND26-00001) to open arrival details &amp; fee check-in
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleQrScan} className="flex flex-1 max-w-md gap-2">
+            <input
+              className="input font-mono"
+              value={qrInput}
+              onChange={(e) => setQrInput(e.target.value)}
+              placeholder="Scan QR or type IND26-00001..."
+            />
+            <button type="submit" className="btn whitespace-nowrap">
+              Open Student
+            </button>
+          </form>
+        </div>
+      </div>
+
+      {/* Directory & Filters */}
+      <div className="card overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8eeea] px-5 py-3.5">
+          <div className="flex flex-1 min-w-[200px] items-center gap-2">
+            <Search size={15} className="text-slate-400 shrink-0" />
+            <input
+              className="w-full bg-transparent text-sm text-slate-800 placeholder:text-slate-400 outline-none"
+              placeholder="Search student name, ID, mobile, division, receipt..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={arrivalFilter}
+              onChange={(e) => setArrivalFilter(e.target.value as any)}
+              className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+            >
+              <option value="all">All Arrivals</option>
+              <option value="not_arrived">Not Arrived</option>
+              <option value="arrived">Arrived</option>
+            </select>
+
+            <select
+              value={feeFilter}
+              onChange={(e) => setFeeFilter(e.target.value as any)}
+              className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+            >
+              <option value="all">All Fee Statuses</option>
+              <option value="unpaid">Fee Unpaid</option>
+              <option value="paid">Fee Paid</option>
+            </select>
+
+            {divisionOptions.length > 0 && (
+              <select
+                value={divisionFilter}
+                onChange={(e) => setDivisionFilter(e.target.value)}
+                className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+              >
+                <option value="all">All Divisions</option>
+                {divisionOptions.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <select
+              value={genderFilter}
+              onChange={(e) => setGenderFilter(e.target.value)}
+              className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+            >
+              <option value="all">All Genders</option>
+              <option value="MALE">MALE</option>
+              <option value="FEMALE">FEMALE</option>
+            </select>
+
+            {(search ||
+              arrivalFilter !== "all" ||
+              feeFilter !== "all" ||
+              divisionFilter !== "all" ||
+              genderFilter !== "all") && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch("");
+                  setArrivalFilter("all");
+                  setFeeFilter("all");
+                  setDivisionFilter("all");
+                  setGenderFilter("all");
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                <X size={12} /> Clear
+              </button>
+            )}
+
+            <span className="rounded-full bg-mint-soft px-3 py-1 text-xs font-semibold text-forest">
+              {filtered.length} students
+            </span>
+          </div>
+        </div>
+
+        {/* Mobile Cards */}
+        <div className="md:hidden divide-y divide-[#eef2ef]">
+          {filtered.map((st) => (
+            <div key={st.id} className="p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-bold text-sm text-slate-900 break-words">
+                    {st.full_name}
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                      {st.registration_no || "—"}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                        st.arrived
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-slate-100 text-slate-500"
+                      }`}
+                    >
+                      {st.arrived ? "Arrived ✓" : "Pending"}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                        st.fee_paid
+                          ? "bg-amber-50 text-amber-800"
+                          : "bg-red-50 text-red-700"
+                      }`}
+                    >
+                      {st.fee_paid ? `Paid ₹${st.fee_amount ?? 0}` : "Fee Unpaid"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#f8faf9] p-3 text-xs">
+                <div>
+                  <span className="text-[10px] uppercase text-slate-400 block">
+                    Division / Zone
+                  </span>
+                  <span className="font-medium text-slate-800">
+                    {[st.division, st.zone].filter(Boolean).join(" · ") || "—"}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase text-slate-400 block">
+                    Parent Mobile
+                  </span>
+                  <span className="font-mono text-slate-800">
+                    {st.parent_phone || st.emergency_phone || "—"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => openCheckInModal(st)}
+                  className="btn flex-1 py-2 text-xs"
+                >
+                  <UserCheck size={14} />
+                  {st.arrived ? "Edit / Fee" : "Check In"}
+                </button>
+                {st.fee_paid && (
+                  <button
+                    type="button"
+                    onClick={() => setReceiptStudent(st)}
+                    className="btn-secondary py-2 text-xs"
+                  >
+                    <Receipt size={14} /> Receipt
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIdCardStudent(st)}
+                  className="btn-secondary py-2 text-xs"
+                >
+                  <IdCard size={14} />
+                </button>
+              </div>
+            </div>
+          ))}
+          {!filtered.length && (
+            <div className="py-10 text-center text-sm text-slate-400">
+              {loading ? "Loading students..." : "No matching students."}
+            </div>
+          )}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden md:block overflow-x-auto">
+          <table className="table w-full">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Student Name</th>
+                <th>Division / Zone</th>
+                <th>Phone</th>
+                <th>Arrival</th>
+                <th>Fee Status</th>
+                <th className="text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((st) => (
+                <tr key={st.id}>
+                  <td>
+                    <span className="rounded-md bg-slate-100 px-2 py-1 font-mono text-xs font-semibold text-slate-700">
+                      {st.registration_no || "—"}
+                    </span>
+                  </td>
+                  <td>
+                    <div className="font-semibold text-slate-900">{st.full_name}</div>
+                    <div className="text-xs text-slate-400">
+                      {[st.gender, st.class_grade].filter(Boolean).join(" · ") || "Incomplete"}
+                    </div>
+                  </td>
+                  <td className="text-xs text-slate-600">
+                    <div>{st.division || "—"}</div>
+                    {st.zone && <div className="text-slate-400">{st.zone}</div>}
+                  </td>
+                  <td className="font-mono text-xs text-slate-600">
+                    {st.parent_phone || st.emergency_phone || "—"}
+                  </td>
+                  <td>
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                        st.arrived
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                          : "border-slate-200 bg-slate-100 text-slate-500"
+                      }`}
+                    >
+                      {st.arrived ? "Arrived" : "Not Arrived"}
+                    </span>
+                  </td>
+                  <td>
+                    {st.fee_paid ? (
+                      <div>
+                        <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                          Paid ₹{st.fee_amount ?? 0}
+                        </span>
+                        {st.fee_receipt_no && (
+                          <div className="mt-0.5 font-mono text-[10px] text-slate-500">
+                            {st.fee_receipt_no}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                        Unpaid
+                      </span>
+                    )}
+                  </td>
+                  <td>
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openCheckInModal(st)}
+                        className="rounded-xl bg-forest px-3 py-1.5 text-xs font-semibold text-white hover:bg-forest-light transition"
+                      >
+                        {st.arrived ? "Edit / Check-In" : "Check In"}
+                      </button>
+                      {st.fee_paid && (
+                        <button
+                          type="button"
+                          title="View / Download Receipt"
+                          onClick={() => setReceiptStudent(st)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-[#d6e2dc] bg-white px-2.5 py-1.5 text-xs font-semibold text-forest hover:bg-mint-soft"
+                        >
+                          <Receipt size={13} /> Receipt
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        title="QR ID Card"
+                        onClick={() => setIdCardStudent(st)}
+                        className="rounded-lg p-1.5 text-slate-500 hover:bg-mint-soft hover:text-forest"
+                      >
+                        <IdCard size={15} />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {!filtered.length && (
+                <tr>
+                  <td colSpan={7} className="py-10 text-center text-sm text-slate-400">
+                    {loading ? "Loading students..." : "No matching students found."}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Counter Check-In, Edit Details & Fee Modal */}
+      {activeStudent && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={submitCheckIn}
+            className="card w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-gold">
+                  {activeStudent.registration_no || "PENDING ID"}
+                </div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  Counter Check-In: {activeStudent.full_name}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveStudent(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              {modalErr && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
+                  {modalErr}
+                </div>
+              )}
+
+              {/* Editable Student Details */}
+              <div className="space-y-3">
+                <h3 className="text-sm font-bold text-slate-900">
+                  1. Student Details (Verify or Edit)
+                </h3>
+                <div className="grid gap-3.5 sm:grid-cols-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Student Full Name <span className="text-red-500">*</span>
+                    <input
+                      required
+                      className="input mt-1"
+                      value={fName}
+                      onChange={(e) => setFName(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Date of Birth {calcAge(fDob) ? `(Age: ${calcAge(fDob)})` : ""}
+                    <input
+                      type="date"
+                      className="input mt-1"
+                      value={fDob}
+                      onChange={(e) => setFDob(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Gender
+                    <select
+                      className="input mt-1"
+                      value={fGender}
+                      onChange={(e) => setFGender(e.target.value)}
+                    >
+                      <option value="">Select…</option>
+                      <option value="MALE">MALE</option>
+                      <option value="FEMALE">FEMALE</option>
+                    </select>
+                  </label>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    To Class / Grade
+                    <select
+                      className="input mt-1"
+                      value={fGrade}
+                      onChange={(e) => setFGrade(e.target.value)}
+                    >
+                      <option value="">Select…</option>
+                      <option value="7TH">7TH</option>
+                      <option value="8TH">8TH</option>
+                    </select>
+                  </label>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Current Institution
+                    <input
+                      className="input mt-1"
+                      value={fInstitution}
+                      onChange={(e) => setFInstitution(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Parent Name
+                    <input
+                      className="input mt-1"
+                      value={fParentName}
+                      onChange={(e) => setFParentName(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Parent Mobile
+                    <input
+                      className="input mt-1"
+                      value={fParentPhone}
+                      onChange={(e) => setFParentPhone(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Emergency Contact
+                    <input
+                      className="input mt-1"
+                      value={fEmergencyPhone}
+                      onChange={(e) => setFEmergencyPhone(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Division
+                    <input
+                      className="input mt-1"
+                      value={fDivision}
+                      onChange={(e) => setFDivision(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Zone
+                    <input
+                      className="input mt-1"
+                      value={fZone}
+                      onChange={(e) => setFZone(e.target.value)}
+                    />
+                  </label>
+
+                  {isAdmin && teams.length > 0 && (
+                    <label className="block text-xs font-semibold text-slate-700 sm:col-span-2">
+                      Assigned Team
+                      <select
+                        className="input mt-1"
+                        value={fTeamId}
+                        onChange={(e) => setFTeamId(e.target.value)}
+                      >
+                        <option value="">Unassigned</option>
+                        {teams.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.code} — {t.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+              </div>
+
+              {/* Dynamic Required Arrival Data configured by Admin */}
+              {extraFields.length > 0 && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-4 space-y-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      2. Required Arrival Information (Admin Fields)
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Complete the details required at arrival before submitting
+                    </p>
+                  </div>
+
+                  <div className="grid gap-3.5 sm:grid-cols-2">
+                    {extraFields.map((ef) => (
+                      <label key={ef.key} className="block text-xs font-semibold text-slate-700">
+                        {ef.label}{" "}
+                        {ef.required && <span className="text-red-500">*</span>}
+                        {ef.type === "select" ? (
+                          <select
+                            required={fMarkArrived && ef.required}
+                            className="input mt-1"
+                            value={fArrivalData[ef.key] || ""}
+                            onChange={(e) =>
+                              setFArrivalData((prev) => ({
+                                ...prev,
+                                [ef.key]: e.target.value,
+                              }))
+                            }
+                          >
+                            <option value="">Select…</option>
+                            {(ef.options || []).map((o) => (
+                              <option key={o} value={o}>
+                                {o}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type={ef.type}
+                            required={fMarkArrived && ef.required}
+                            className="input mt-1"
+                            value={fArrivalData[ef.key] || ""}
+                            onChange={(e) =>
+                              setFArrivalData((prev) => ({
+                                ...prev,
+                                [ef.key]: e.target.value,
+                              }))
+                            }
+                          />
+                        )}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Fee & Arrival Confirmation */}
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      {extraFields.length > 0 ? "3." : "2."} Fee Settlement &amp; Arrival
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Admin Set Camp Fee: <strong>₹{campFeeAmount}</strong>
+                      {campFeeRequired && campFeeAmount > 0
+                        ? " (Required at arrival)"
+                        : " (Optional / Configurable)"}
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-white px-3 py-2 text-xs font-bold text-forest cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={fMarkArrived}
+                      onChange={(e) => setFMarkArrived(e.target.checked)}
+                      className="h-4 w-4 rounded accent-forest"
+                    />
+                    Mark Arrived at Camp
+                  </label>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-3 items-end">
+                  <label className="inline-flex items-center gap-2 rounded-xl border border-[#d6e2dc] bg-white px-3.5 py-2.5 text-xs font-bold text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={fFeePaid}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setFFeePaid(checked);
+                        if (checked && Number(fFeeAmount) === 0 && campFeeAmount > 0) {
+                          setFFeeAmount(String(campFeeAmount));
+                        }
+                      }}
+                      className="h-4 w-4 rounded accent-forest"
+                    />
+                    Mark Fee Paid
+                  </label>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Fee Amount (₹)
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={!fFeePaid}
+                      readOnly={!isAdmin}
+                      className="input mt-1 font-mono"
+                      value={fFeeAmount}
+                      onChange={(e) => setFFeeAmount(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Payment Mode
+                    <select
+                      disabled={!fFeePaid}
+                      className="input mt-1"
+                      value={fPaymentMode}
+                      onChange={(e) => setFPaymentMode(e.target.value)}
+                    >
+                      <option value="Cash">Cash</option>
+                      <option value="UPI / QR">UPI / QR</option>
+                      <option value="Card / Bank">Card / Bank</option>
+                      <option value="Fee Waived">Fee Waived</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              <span className="text-xs text-slate-500">
+                {fFeePaid
+                  ? "Receipt PDF will open automatically after saving."
+                  : "Mark Fee Paid above to issue an official receipt."}
+              </span>
+              <div className="flex gap-2.5">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setActiveStudent(null)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" disabled={savingCheckin} className="btn">
+                  <UserCheck size={15} />
+                  {savingCheckin
+                    ? "Saving..."
+                    : fMarkArrived
+                    ? "Confirm Arrival & Save"
+                    : "Save Details"}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Admin Counter Setup Modal */}
+      {configOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={saveConfigSettings}
+            className="card w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  Admin Counter Setup (Fee &amp; Required Fields)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Set camp fee amount and custom required fields asked before submitting arrival
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfigOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <IndianRupee size={15} className="text-forest" /> Camp Registration Fee
+                </h3>
+                <div className="grid gap-4 sm:grid-cols-2 items-center">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Set Camp Fee Amount (₹)
+                    <input
+                      type="number"
+                      min={0}
+                      className="input mt-1 font-mono"
+                      value={cfgFeeAmount}
+                      onChange={(e) => setCfgFeeAmount(e.target.value)}
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-2.5 text-xs font-semibold text-slate-700 cursor-pointer pt-4">
+                    <input
+                      type="checkbox"
+                      checked={cfgFeeRequired}
+                      onChange={(e) => setCfgFeeRequired(e.target.checked)}
+                      className="h-4 w-4 rounded accent-forest"
+                    />
+                    Require fee paid before Counter submits arrival
+                  </label>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Additional Required Data at Arrival ({cfgFields.length})
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Add fields like T-Shirt Size, Room No, ID Proof, Bus Route, etc.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-[#e3eae6] bg-[#f8faf9] p-4 space-y-3">
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <input
+                      className="input text-xs"
+                      placeholder="Field label (e.g. T-Shirt Size)"
+                      value={newLabel}
+                      onChange={(e) => setNewLabel(e.target.value)}
+                    />
+                    <select
+                      className="input text-xs"
+                      value={newType}
+                      onChange={(e) => setNewType(e.target.value as any)}
+                    >
+                      <option value="text">Text</option>
+                      <option value="number">Number</option>
+                      <option value="select">Dropdown Select</option>
+                      <option value="date">Date</option>
+                    </select>
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer px-2">
+                      <input
+                        type="checkbox"
+                        checked={newRequired}
+                        onChange={(e) => setNewRequired(e.target.checked)}
+                        className="h-4 w-4 rounded accent-forest"
+                      />
+                      Required
+                    </label>
+                  </div>
+                  {newType === "select" && (
+                    <input
+                      className="input text-xs"
+                      placeholder="Comma-separated options (e.g. S, M, L, XL)"
+                      value={newOptions}
+                      onChange={(e) => setNewOptions(e.target.value)}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={addConfigField}
+                    disabled={!newLabel.trim()}
+                    className="btn-secondary text-xs"
+                  >
+                    <Plus size={14} /> Add Field
+                  </button>
+                </div>
+
+                {cfgFields.length > 0 && (
+                  <div className="divide-y divide-[#eef2ef] rounded-xl border border-[#e3eae6]">
+                    {cfgFields.map((f) => (
+                      <div
+                        key={f.key}
+                        className="flex items-center justify-between px-4 py-2.5 text-xs"
+                      >
+                        <div>
+                          <span className="font-bold text-slate-900">{f.label}</span>
+                          <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                            {f.type}
+                          </span>
+                          {f.required && (
+                            <span className="ml-1.5 rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">
+                              Required
+                            </span>
+                          )}
+                          {f.options && f.options.length > 0 && (
+                            <span className="ml-2 text-slate-400">
+                              ({f.options.join(", ")})
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCfgFields((prev) => prev.filter((x) => x.key !== f.key))
+                          }
+                          className="rounded-lg p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setConfigOpen(false)}
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={savingConfig} className="btn">
+                {savingConfig ? "Saving..." : "Save Counter Setup"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {receiptStudent && (
+        <FeeReceiptModal
+          student={receiptStudent}
+          receiverName={profile?.full_name}
+          onClose={() => setReceiptStudent(null)}
+        />
+      )}
+
+      {idCardStudent && (
+        <IdCardsModal
+          students={[idCardStudent]}
+          teamMap={teamMap}
+          title={`ID Card · ${idCardStudent.full_name}`}
+          onClose={() => setIdCardStudent(null)}
+        />
+      )}
+    </div>
+  );
+}

@@ -927,6 +927,9 @@ export default function UsersPage() {
               <button onClick={openCreateRoleModal} className="btn-secondary">
                 <Tag size={15} /> Add role
               </button>
+              <button onClick={() => openCreate("registration")} className="btn-secondary">
+                <UserPlus size={15} /> Counter staff
+              </button>
               <button onClick={() => openCreate("sub_user")} className="btn">
                 <UserPlus size={16} /> Add user
               </button>

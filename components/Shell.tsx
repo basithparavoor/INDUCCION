@@ -23,6 +23,7 @@ import {
   Keyboard,
   Moon,
   Sun,
+  Receipt,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -42,13 +43,20 @@ import ShortcutsModal from "./ShortcutsModal";
 
 const navGroups: {
   title: string;
-  items: { label: string; href: string; mod: ModuleKey; icon: any }[];
+  items: { label: string; href: string; mod: ModuleKey; roles?: string[]; icon: any }[];
 }[] = [
   {
     title: "Operations",
     items: [
       { label: "Dashboard", href: "/dashboard", mod: "dashboard", icon: LayoutDashboard },
       { label: "Students", href: "/students", mod: "students", icon: Users },
+      {
+        label: "Arrival & Fee Counter",
+        href: "/counter",
+        mod: "attendance",
+        roles: ["super_admin", "camp_director", "camp_coordinator", "registration"],
+        icon: Receipt,
+      },
       { label: "Divisions & Zones", href: "/divisions", mod: "divisions", icon: MapPin },
       { label: "Attendance", href: "/attendance", mod: "attendance", icon: ClipboardCheck },
       { label: "Teams & Volunteers", href: "/teams", mod: "teams", icon: UsersRound },
@@ -73,6 +81,7 @@ const navGroups: {
 const pageTitles: Record<string, { title: string; subtitle: string }> = {
   "/dashboard": { title: "Executive Dashboard", subtitle: "Live operational overview" },
   "/students": { title: "Student Registry", subtitle: "Registrations, edits & exports" },
+  "/counter": { title: "Arrival & Fee Counter", subtitle: "Camp check-in, required arrival details, fee & receipts" },
   "/divisions": { title: "Divisions & Zones", subtitle: "Division, zone & sub-user registration counts" },
   "/attendance": { title: "Attendance Desk", subtitle: "QR scan & session register" },
   "/teams": { title: "Teams & Houses", subtitle: "Team structure & mentorship" },
@@ -266,7 +275,11 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         {/* Navigation Groups */}
         <nav className="no-scrollbar flex-1 space-y-4 overflow-y-auto px-3 py-4">
           {navGroups.map((group) => {
-            const visibleItems = group.items.filter((it) => can(it.mod, "view"));
+            const visibleItems = group.items.filter(
+              (it) =>
+                can(it.mod, "view") &&
+                (!it.roles || (profile?.role && it.roles.includes(profile.role)))
+            );
             if (!visibleItems.length) return null;
             return (
               <div key={group.title}>

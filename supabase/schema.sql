@@ -399,7 +399,7 @@ as $$
     where p.id = auth.uid()
       and p.active = true
       and (
-        p.role = 'super_admin'
+        p.role in ('super_admin', 'camp_director', 'camp_coordinator', 'registration')
         or c.registration_window_enabled = false
         or (
           c.registration_window_scope = 'division_subusers'
@@ -598,6 +598,105 @@ create policy "staff mark attendance" on public.attendance_records
     )
   );
 
+-- Registration Counter: fee config, custom arrival fields, payment tracking & receipts
+alter table public.camps add column if not exists camp_fee_amount numeric not null default 0;
+alter table public.camps add column if not exists camp_fee_required boolean not null default false;
+alter table public.camps add column if not exists arrival_extra_fields jsonb not null default '[]'::jsonb;
+
+drop policy if exists "admins manage camps" on public.camps;
+create policy "admins manage camps" on public.camps
+  for all to authenticated
+  using (public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]))
+  with check (public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]));
+
+alter table public.students add column if not exists fee_paid boolean not null default false;
+alter table public.students add column if not exists fee_amount numeric;
+alter table public.students add column if not exists fee_paid_at timestamptz;
+alter table public.students add column if not exists fee_paid_by uuid references public.profiles(id) on delete set null;
+alter table public.students add column if not exists fee_payment_mode text;
+alter table public.students add column if not exists fee_receipt_no text;
+alter table public.students add column if not exists arrival_data jsonb not null default '{}'::jsonb;
+
+create unique index if not exists students_fee_receipt_no_uidx
+  on public.students(fee_receipt_no) where fee_receipt_no is not null;
+
+create sequence if not exists public.fee_receipt_seq start 1;
+
+create or replace function public.process_counter_checkin(
+  p_student_id uuid,
+  p_student_updates jsonb default '{}'::jsonb,
+  p_arrival_data jsonb default '{}'::jsonb,
+  p_mark_arrived boolean default true,
+  p_fee_paid boolean default false,
+  p_fee_amount numeric default null,
+  p_fee_payment_mode text default null
+)
+returns public.students
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_row public.students;
+  v_receipt text;
+begin
+  if not (
+    public.has_role(array['super_admin','camp_director','camp_coordinator','registration']::public.app_role[])
+    or (
+      exists (
+        select 1 from public.profiles p
+        where p.id = auth.uid() and p.active = true and p.role not in ('divisional_head','sub_user')
+      )
+      and (public.has_module_access('attendance','edit') or public.has_module_access('students','edit'))
+    )
+  ) then
+    raise exception 'Permission denied for counter check-in';
+  end if;
+
+  select * into v_row from public.students where id = p_student_id for update;
+  if not found then
+    raise exception 'Student record not found';
+  end if;
+
+  if p_fee_paid then
+    v_receipt := coalesce(nullif(trim(v_row.fee_receipt_no), ''), 'RCP26-' || lpad(nextval('public.fee_receipt_seq')::text, 5, '0'));
+  else
+    v_receipt := null;
+  end if;
+
+  update public.students
+  set
+    full_name = case when p_student_updates ? 'full_name' then coalesce(nullif(trim(p_student_updates->>'full_name'), ''), full_name) else full_name end,
+    dob = case when p_student_updates ? 'dob' then nullif(trim(p_student_updates->>'dob'), '')::date else dob end,
+    gender = case when p_student_updates ? 'gender' then nullif(trim(p_student_updates->>'gender'), '') else gender end,
+    class_grade = case when p_student_updates ? 'class_grade' then nullif(trim(p_student_updates->>'class_grade'), '') else class_grade end,
+    institution = case when p_student_updates ? 'institution' then nullif(trim(p_student_updates->>'institution'), '') else institution end,
+    parent_name = case when p_student_updates ? 'parent_name' then nullif(trim(p_student_updates->>'parent_name'), '') else parent_name end,
+    parent_phone = case when p_student_updates ? 'parent_phone' then nullif(trim(p_student_updates->>'parent_phone'), '') else parent_phone end,
+    emergency_phone = case when p_student_updates ? 'emergency_phone' then nullif(trim(p_student_updates->>'emergency_phone'), '') else emergency_phone end,
+    division = case when p_student_updates ? 'division' then nullif(trim(p_student_updates->>'division'), '') else division end,
+    zone = case when p_student_updates ? 'zone' then nullif(trim(p_student_updates->>'zone'), '') else zone end,
+    team_id = case when p_student_updates ? 'team_id' then nullif(trim(p_student_updates->>'team_id'), '')::uuid else team_id end,
+    arrival_data = coalesce(arrival_data, '{}'::jsonb) || coalesce(p_arrival_data, '{}'::jsonb),
+    arrived = p_mark_arrived,
+    arrived_at = case when p_mark_arrived then coalesce(arrived_at, now()) else null end,
+    arrived_by = case when p_mark_arrived then coalesce(arrived_by, auth.uid()) else null end,
+    fee_paid = p_fee_paid,
+    fee_amount = case when p_fee_paid then coalesce(p_fee_amount, fee_amount, 0) else null end,
+    fee_paid_at = case when p_fee_paid then coalesce(fee_paid_at, now()) else null end,
+    fee_paid_by = case when p_fee_paid then coalesce(fee_paid_by, auth.uid()) else null end,
+    fee_payment_mode = case when p_fee_paid then coalesce(nullif(trim(p_fee_payment_mode), ''), 'Cash') else null end,
+    fee_receipt_no = v_receipt
+  where id = p_student_id
+  returning * into v_row;
+
+  return v_row;
+end;
+$$;
+
+grant execute on function public.process_counter_checkin(uuid, jsonb, jsonb, boolean, boolean, numeric, text) to authenticated;
+grant usage, select on sequence public.fee_receipt_seq to authenticated;
+
 drop policy if exists "staff update attendance" on public.attendance_records;
 create policy "staff update attendance" on public.attendance_records
   for update to authenticated
@@ -629,3 +728,102 @@ create policy "staff update attendance" on public.attendance_records
       )
     )
   );
+
+-- Registration Counter: fee config, custom arrival fields, payment tracking & receipts
+alter table public.camps add column if not exists camp_fee_amount numeric not null default 0;
+alter table public.camps add column if not exists camp_fee_required boolean not null default false;
+alter table public.camps add column if not exists arrival_extra_fields jsonb not null default '[]'::jsonb;
+
+drop policy if exists "admins manage camps" on public.camps;
+create policy "admins manage camps" on public.camps
+  for all to authenticated
+  using (public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]))
+  with check (public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]));
+
+alter table public.students add column if not exists fee_paid boolean not null default false;
+alter table public.students add column if not exists fee_amount numeric;
+alter table public.students add column if not exists fee_paid_at timestamptz;
+alter table public.students add column if not exists fee_paid_by uuid references public.profiles(id) on delete set null;
+alter table public.students add column if not exists fee_payment_mode text;
+alter table public.students add column if not exists fee_receipt_no text;
+alter table public.students add column if not exists arrival_data jsonb not null default '{}'::jsonb;
+
+create unique index if not exists students_fee_receipt_no_uidx
+  on public.students(fee_receipt_no) where fee_receipt_no is not null;
+
+create sequence if not exists public.fee_receipt_seq start 1;
+
+create or replace function public.process_counter_checkin(
+  p_student_id uuid,
+  p_student_updates jsonb default '{}'::jsonb,
+  p_arrival_data jsonb default '{}'::jsonb,
+  p_mark_arrived boolean default true,
+  p_fee_paid boolean default false,
+  p_fee_amount numeric default null,
+  p_fee_payment_mode text default null
+)
+returns public.students
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_row public.students;
+  v_receipt text;
+begin
+  if not (
+    public.has_role(array['super_admin','camp_director','camp_coordinator','registration']::public.app_role[])
+    or (
+      exists (
+        select 1 from public.profiles p
+        where p.id = auth.uid() and p.active = true and p.role not in ('divisional_head','sub_user')
+      )
+      and (public.has_module_access('attendance','edit') or public.has_module_access('students','edit'))
+    )
+  ) then
+    raise exception 'Permission denied for counter check-in';
+  end if;
+
+  select * into v_row from public.students where id = p_student_id for update;
+  if not found then
+    raise exception 'Student record not found';
+  end if;
+
+  if p_fee_paid then
+    v_receipt := coalesce(nullif(trim(v_row.fee_receipt_no), ''), 'RCP26-' || lpad(nextval('public.fee_receipt_seq')::text, 5, '0'));
+  else
+    v_receipt := null;
+  end if;
+
+  update public.students
+  set
+    full_name = case when p_student_updates ? 'full_name' then coalesce(nullif(trim(p_student_updates->>'full_name'), ''), full_name) else full_name end,
+    dob = case when p_student_updates ? 'dob' then nullif(trim(p_student_updates->>'dob'), '')::date else dob end,
+    gender = case when p_student_updates ? 'gender' then nullif(trim(p_student_updates->>'gender'), '') else gender end,
+    class_grade = case when p_student_updates ? 'class_grade' then nullif(trim(p_student_updates->>'class_grade'), '') else class_grade end,
+    institution = case when p_student_updates ? 'institution' then nullif(trim(p_student_updates->>'institution'), '') else institution end,
+    parent_name = case when p_student_updates ? 'parent_name' then nullif(trim(p_student_updates->>'parent_name'), '') else parent_name end,
+    parent_phone = case when p_student_updates ? 'parent_phone' then nullif(trim(p_student_updates->>'parent_phone'), '') else parent_phone end,
+    emergency_phone = case when p_student_updates ? 'emergency_phone' then nullif(trim(p_student_updates->>'emergency_phone'), '') else emergency_phone end,
+    division = case when p_student_updates ? 'division' then nullif(trim(p_student_updates->>'division'), '') else division end,
+    zone = case when p_student_updates ? 'zone' then nullif(trim(p_student_updates->>'zone'), '') else zone end,
+    team_id = case when p_student_updates ? 'team_id' then nullif(trim(p_student_updates->>'team_id'), '')::uuid else team_id end,
+    arrival_data = coalesce(arrival_data, '{}'::jsonb) || coalesce(p_arrival_data, '{}'::jsonb),
+    arrived = p_mark_arrived,
+    arrived_at = case when p_mark_arrived then coalesce(arrived_at, now()) else null end,
+    arrived_by = case when p_mark_arrived then coalesce(arrived_by, auth.uid()) else null end,
+    fee_paid = p_fee_paid,
+    fee_amount = case when p_fee_paid then coalesce(p_fee_amount, fee_amount, 0) else null end,
+    fee_paid_at = case when p_fee_paid then coalesce(fee_paid_at, now()) else null end,
+    fee_paid_by = case when p_fee_paid then coalesce(fee_paid_by, auth.uid()) else null end,
+    fee_payment_mode = case when p_fee_paid then coalesce(nullif(trim(p_fee_payment_mode), ''), 'Cash') else null end,
+    fee_receipt_no = v_receipt
+  where id = p_student_id
+  returning * into v_row;
+
+  return v_row;
+end;
+$$;
+
+grant execute on function public.process_counter_checkin(uuid, jsonb, jsonb, boolean, boolean, numeric, text) to authenticated;
+grant usage, select on sequence public.fee_receipt_seq to authenticated;

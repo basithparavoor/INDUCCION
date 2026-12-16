@@ -32,7 +32,7 @@ export const ALL_ROLES: RoleDefinition[] = [
   { value: "camp_coordinator", label: "Camp Coordinator", description: "Manage students, teams, schedule & staff", isSystem: true },
   { value: "divisional_head", label: "Divisional Head", description: "Register students in their division/zones & track sub-users", isSystem: true },
   { value: "sub_user", label: "Zone Sub-User", description: "Register and manage students in assigned zone", isSystem: true },
-  { value: "registration", label: "Registration", description: "Student intake & attendance desk", isSystem: true },
+  { value: "registration", label: "Registration Counter", description: "Camp arrival counter: mark arrived, edit details & collect fee", isSystem: true },
   { value: "academic", label: "Academic", description: "Programme schedule & sessions", isSystem: true },
   { value: "volunteer_coordinator", label: "Volunteer Coordinator", description: "Teams & volunteer allocation", isSystem: true },
   { value: "team_mentor", label: "Team Mentor", description: "Student roster & attendance marking", isSystem: true },
@@ -178,8 +178,9 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
     case "registration":
       return {
         ...base,
-        students: full(),
+        students: { view: true, create: true, edit: true, delete: false, export: true },
         attendance: { view: true, create: true, edit: true, delete: false, export: true },
+        teams: readOnly(false),
       };
     case "academic":
       return {
