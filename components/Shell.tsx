@@ -10,6 +10,7 @@ import {
   CalendarDays,
   BriefcaseBusiness,
   ChartNoAxesCombined,
+  MapPin,
   LogOut,
   Menu,
   X,
@@ -48,6 +49,7 @@ const navGroups: {
     items: [
       { label: "Dashboard", href: "/dashboard", mod: "dashboard", icon: LayoutDashboard },
       { label: "Students", href: "/students", mod: "students", icon: Users },
+      { label: "Divisions & Zones", href: "/divisions", mod: "divisions", icon: MapPin },
       { label: "Attendance", href: "/attendance", mod: "attendance", icon: ClipboardCheck },
       { label: "Teams & Volunteers", href: "/teams", mod: "teams", icon: UsersRound },
     ],
@@ -71,6 +73,7 @@ const navGroups: {
 const pageTitles: Record<string, { title: string; subtitle: string }> = {
   "/dashboard": { title: "Executive Dashboard", subtitle: "Live operational overview" },
   "/students": { title: "Student Registry", subtitle: "Registrations, edits & exports" },
+  "/divisions": { title: "Divisions & Zones", subtitle: "Division, zone & sub-user registration counts" },
   "/attendance": { title: "Attendance Desk", subtitle: "QR scan & session register" },
   "/teams": { title: "Teams & Houses", subtitle: "Team structure & mentorship" },
   "/schedule": { title: "Programme Schedule", subtitle: "Sessions, venues & leads" },

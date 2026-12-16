@@ -7,6 +7,7 @@ export type ModuleKey =
   | "teams"
   | "schedule"
   | "staff"
+  | "divisions"
   | "reports"
   | "users";
 
@@ -26,7 +27,10 @@ export type RoleDefinition = {
 export const ALL_ROLES: RoleDefinition[] = [
   { value: "super_admin", label: "Super Admin", description: "Full system, user, role & data control", isSystem: true },
   { value: "camp_director", label: "Camp Director", description: "Full camp operations & audit visibility", isSystem: true },
+  { value: "joint_director", label: "Joint Director", description: "View all division, zone, head & sub-user registration counts", isSystem: true },
   { value: "camp_coordinator", label: "Camp Coordinator", description: "Manage students, teams, schedule & staff", isSystem: true },
+  { value: "divisional_head", label: "Divisional Head", description: "Register students in their division/zones & track sub-users", isSystem: true },
+  { value: "sub_user", label: "Zone Sub-User", description: "Register and manage students in assigned zone", isSystem: true },
   { value: "registration", label: "Registration", description: "Student intake & attendance desk", isSystem: true },
   { value: "academic", label: "Academic", description: "Programme schedule & sessions", isSystem: true },
   { value: "volunteer_coordinator", label: "Volunteer Coordinator", description: "Teams & volunteer allocation", isSystem: true },
@@ -42,6 +46,7 @@ export const ALL_ROLES: RoleDefinition[] = [
 export const PERMISSION_MODULES: { key: ModuleKey; label: string }[] = [
   { key: "dashboard", label: "Dashboard" },
   { key: "students", label: "Students" },
+  { key: "divisions", label: "Divisions & Zones" },
   { key: "attendance", label: "Attendance" },
   { key: "teams", label: "Teams & Volunteers" },
   { key: "schedule", label: "Programme" },
@@ -86,6 +91,7 @@ export function buildAllPermissions(): PermissionMatrix {
   return {
     dashboard: full(),
     students: full(),
+    divisions: full(),
     attendance: full(),
     teams: full(),
     schedule: full(),
@@ -101,6 +107,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
   const base: PermissionMatrix = {
     dashboard: readOnly(false),
     students: readOnly(true),
+    divisions: none(),
     attendance: readOnly(true),
     teams: readOnly(true),
     schedule: readOnly(true),
@@ -114,20 +121,52 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
       return {
         ...base,
         students: full(),
+        divisions: readOnly(true),
         attendance: full(),
         teams: full(),
         schedule: full(),
         staff: full(),
         users: readOnly(false),
       };
+    case "joint_director":
+      return {
+        ...base,
+        dashboard: readOnly(true),
+        divisions: readOnly(true),
+      };
     case "camp_coordinator":
       return {
         ...base,
         students: full(),
+        divisions: readOnly(true),
         attendance: full(),
         teams: full(),
         schedule: full(),
         staff: full(),
+      };
+    case "divisional_head":
+      return {
+        dashboard: readOnly(false),
+        students: { view: true, create: true, edit: true, delete: false, export: true },
+        divisions: readOnly(true),
+        attendance: none(),
+        teams: none(),
+        schedule: readOnly(false),
+        staff: none(),
+        reports: readOnly(true),
+        users: none(),
+      };
+    case "sub_user":
+      return {
+        dashboard: readOnly(false),
+        students: { view: true, create: true, edit: true, delete: false, export: true },
+        divisions: none(),
+        attendance: none(),
+        teams: none(),
+        schedule: readOnly(false),
+        staff: none(),
+        reports: none(),
+        users: none(),
       };
     case "registration":
       return {

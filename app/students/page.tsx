@@ -3,7 +3,17 @@
 import { useEffect, useMemo, useState } from "react";
 import ModulePage, { type ModuleColumn, type ModuleField } from "@/components/ModulePage";
 import { supabase } from "@/lib/supabase";
-import { Upload, Download, X, CheckCircle2, AlertCircle, FileSpreadsheet } from "lucide-react";
+import { useAuth } from "@/components/Providers";
+import {
+  Upload,
+  Download,
+  X,
+  CheckCircle2,
+  AlertCircle,
+  FileSpreadsheet,
+  Clock,
+  Lock,
+} from "lucide-react";
 
 function parseCsvText(text: string): string[][] {
   const clean = text.replace(/^\uFEFF/, "");
@@ -70,6 +80,8 @@ const HEADER_ALIASES: Record<string, string> = {
   institution: "institution",
   school: "institution",
   district: "district",
+  division: "division",
+  zone: "zone",
   address: "address",
   parent_name: "parent_name",
   guardian_name: "parent_name",
@@ -94,6 +106,22 @@ const VALID_STATUSES = new Set([
   "cancelled",
 ]);
 
+function toLocalDatePart(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function toLocalTimePart(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function downloadTemplateCsv() {
   const headers = [
     "registration_no",
@@ -103,6 +131,8 @@ function downloadTemplateCsv() {
     "class_grade",
     "institution",
     "district",
+    "division",
+    "zone",
     "address",
     "parent_name",
     "parent_phone",
@@ -118,6 +148,8 @@ function downloadTemplateCsv() {
     "9",
     "Thaiba Garden School",
     "Malappuram",
+    "Katihar Division",
+    "Zone A",
     '"Main Street, Malappuram"',
     "Abdul Rahman",
     "9876543210",
@@ -135,7 +167,13 @@ function downloadTemplateCsv() {
 }
 
 export default function Students() {
+  const { profile, campWindow, isStudentWindowOpen, refresh } = useAuth();
+  const isSuperAdmin = profile?.role === "super_admin";
+  const isDivHead = profile?.role === "divisional_head";
+  const isSubUser = profile?.role === "sub_user";
+
   const [teams, setTeams] = useState<{ id: string; name: string; code: string }[]>([]);
+  const [registrarNames, setRegistrarNames] = useState<Map<string, string>>(new Map());
   const [refreshKey, setRefreshKey] = useState(0);
 
   // Bulk CSV Import Modal State
@@ -148,13 +186,83 @@ export default function Students() {
     null
   );
 
+  // Admin Registration Time Window Modal State
+  const [winOpen, setWinOpen] = useState(false);
+  const [winEnabled, setWinEnabled] = useState(false);
+  const [winStartDate, setWinStartDate] = useState("");
+  const [winStartTime, setWinStartTime] = useState("09:00");
+  const [winEndDate, setWinEndDate] = useState("");
+  const [winEndTime, setWinEndTime] = useState("18:00");
+  const [winScope, setWinScope] = useState("all_non_admin");
+  const [winNote, setWinNote] = useState("");
+  const [savingWin, setSavingWin] = useState(false);
+  const [winMsg, setWinMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
   useEffect(() => {
     supabase
       .from("teams")
       .select("id,name,code")
       .order("code")
       .then(({ data }) => setTeams(data || []));
+
+    supabase
+      .from("profiles")
+      .select("id,full_name")
+      .then(({ data }) => {
+        setRegistrarNames(new Map((data || []).map((p: any) => [p.id, p.full_name])));
+      });
   }, []);
+
+  const openWindowModal = () => {
+    setWinEnabled(Boolean(campWindow?.registration_window_enabled));
+    setWinStartDate(toLocalDatePart(campWindow?.registration_start_at));
+    setWinStartTime(toLocalTimePart(campWindow?.registration_start_at) || "09:00");
+    setWinEndDate(toLocalDatePart(campWindow?.registration_end_at));
+    setWinEndTime(toLocalTimePart(campWindow?.registration_end_at) || "18:00");
+    setWinScope(campWindow?.registration_window_scope || "all_non_admin");
+    setWinNote(campWindow?.registration_window_note || "");
+    setWinMsg(null);
+    setWinOpen(true);
+  };
+
+  const saveWindowSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingWin(true);
+    setWinMsg(null);
+
+    const startIso = winStartDate
+      ? new Date(`${winStartDate}T${winStartTime || "00:00"}`).toISOString()
+      : null;
+    const endIso = winEndDate
+      ? new Date(`${winEndDate}T${winEndTime || "23:59"}`).toISOString()
+      : null;
+
+    if (startIso && endIso && new Date(endIso) < new Date(startIso)) {
+      setWinMsg({ type: "err", text: "End date/time must be after start date/time." });
+      setSavingWin(false);
+      return;
+    }
+
+    const { error } = await supabase
+      .from("camps")
+      .update({
+        registration_window_enabled: winEnabled,
+        registration_start_at: startIso,
+        registration_end_at: endIso,
+        registration_window_scope: winScope,
+        registration_window_note: winNote.trim() || null,
+      })
+      .eq("code", "INDUCCION-2026");
+
+    if (error) {
+      setWinMsg({ type: "err", text: error.message });
+    } else {
+      await refresh();
+      setWinMsg({ type: "ok", text: "Student registration time period saved." });
+      setWinOpen(false);
+    }
+    setSavingWin(false);
+  };
 
   const teamMap = useMemo(
     () => new Map(teams.map((t) => [t.id, `${t.code} · ${t.name}`])),
@@ -228,6 +336,16 @@ export default function Students() {
         else delete obj.team_id;
       }
 
+      if ((isDivHead || isSubUser) && profile?.division) {
+        obj.division = profile.division;
+      }
+      if (isSubUser && profile?.zone) {
+        obj.zone = profile.zone;
+      }
+      if (profile?.id) {
+        obj.registered_by = profile.id;
+      }
+
       if (obj.status) {
         const st = String(obj.status).toLowerCase();
         obj.status = VALID_STATUSES.has(st) ? st : "pending";
@@ -276,14 +394,56 @@ export default function Students() {
     setImporting(false);
   };
 
+  // If outside the Admin-configured Student Access Time Window, block all student views & actions
+  if (!isStudentWindowOpen) {
+    return (
+      <div className="mx-auto max-w-2xl py-8">
+        <div className="card p-8 sm:p-10 text-center space-y-4">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-700 border border-amber-200">
+            <Lock size={24} />
+          </div>
+          <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-gold">
+            Registration Window Closed
+          </div>
+          <h1 className="font-serif text-3xl text-slate-900">
+            Student access is currently closed
+          </h1>
+          <p className="text-sm text-slate-600 max-w-md mx-auto">
+            {campWindow?.registration_window_note ||
+              "Adding, editing, deleting, and viewing student records is restricted to the active time period configured by the system administrator."}
+          </p>
+
+          {(campWindow?.registration_start_at || campWindow?.registration_end_at) && (
+            <div className="mx-auto mt-4 inline-flex flex-col gap-1 rounded-2xl border border-[#e3eae6] bg-[#f8faf9] px-5 py-3 text-xs text-slate-700">
+              {campWindow.registration_start_at && (
+                <div>
+                  <span className="font-bold">Opens:</span>{" "}
+                  {new Date(campWindow.registration_start_at).toLocaleString()}
+                </div>
+              )}
+              {campWindow.registration_end_at && (
+                <div>
+                  <span className="font-bold">Closes:</span>{" "}
+                  {new Date(campWindow.registration_end_at).toLocaleString()}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   const columns: ModuleColumn[] = [
     { key: "registration_no", label: "Registration ID" },
     { key: "full_name", label: "Student Name" },
+    { key: "division", label: "Division" },
+    { key: "zone", label: "Zone" },
     { key: "dob", label: "Date of Birth", defaultVisible: false },
     { key: "gender", label: "Gender", defaultVisible: false },
     { key: "class_grade", label: "Grade" },
     { key: "institution", label: "Institution", defaultVisible: false },
-    { key: "district", label: "District" },
+    { key: "district", label: "District", defaultVisible: false },
     { key: "address", label: "Address", defaultVisible: false },
     { key: "parent_name", label: "Guardian Name", defaultVisible: false },
     { key: "parent_phone", label: "Guardian Phone" },
@@ -291,7 +451,14 @@ export default function Students() {
     {
       key: "team_id",
       label: "Team",
+      defaultVisible: false,
       format: (v) => (v ? teamMap.get(v) || v : ""),
+    },
+    {
+      key: "registered_by",
+      label: "Registered By",
+      defaultVisible: false,
+      format: (v) => (v ? registrarNames.get(v) || v : ""),
     },
     { key: "status", label: "Status" },
   ];
@@ -303,6 +470,18 @@ export default function Students() {
       placeholder: "e.g. IND26-00001",
     },
     { key: "full_name", label: "Student full name", required: true },
+    {
+      key: "division",
+      label: "Division",
+      disabled: (isDivHead || isSubUser) && Boolean(profile?.division),
+      placeholder: "e.g. Katihar Division",
+    },
+    {
+      key: "zone",
+      label: "Zone",
+      disabled: isSubUser && Boolean(profile?.zone),
+      placeholder: "e.g. Zone A",
+    },
     { key: "dob", label: "Date of birth", type: "date" },
     {
       key: "gender",
@@ -341,34 +520,228 @@ export default function Students() {
     { key: "address", label: "Full address", type: "textarea" },
   ];
 
+  const defaultFormValues = {
+    division: profile?.division || "",
+    zone: profile?.zone || "",
+  };
+
+  const bannerExtra = campWindow?.registration_window_enabled ? (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900">
+      <span className="flex items-center gap-2">
+        <Clock size={14} className="text-emerald-600" />
+        <span>
+          <strong>Active Registration Window:</strong>{" "}
+          {campWindow.registration_start_at
+            ? new Date(campWindow.registration_start_at).toLocaleString()
+            : "Now"}{" "}
+          →{" "}
+          {campWindow.registration_end_at
+            ? new Date(campWindow.registration_end_at).toLocaleString()
+            : "No end limit"}
+        </span>
+      </span>
+      {isSuperAdmin && (
+        <button
+          type="button"
+          onClick={openWindowModal}
+          className="font-bold underline hover:opacity-80"
+        >
+          Configure window
+        </button>
+      )}
+    </div>
+  ) : null;
+
   return (
     <>
       <ModulePage
         title="Student Management"
-        description="Customize full registration records, bulk import CSV, assign teams, and export CSV or PDF."
+        description={
+          isDivHead
+            ? `Register and manage students in ${profile?.division || "your division"}.`
+            : isSubUser
+            ? `Register and manage students in ${profile?.zone || "your zone"} (${
+                profile?.division || "assigned division"
+              }).`
+            : "Customize full registration records, bulk import CSV, manage division/zone intake, and export CSV or PDF."
+        }
         table="students"
         moduleKey="students"
         columns={columns}
         fields={fields}
         refreshKey={refreshKey}
+        defaultFormValues={defaultFormValues}
+        bannerExtra={bannerExtra}
         statusFilterKey="status"
         statusFilterOptions={["pending", "verified", "approved", "waitlisted", "cancelled"]}
         headerExtras={
-          <button
-            type="button"
-            onClick={() => {
-              setImportMsg(null);
-              setParsedRows([]);
-              setFileName("");
-              setImportOpen(true);
-            }}
-            className="btn-secondary"
-          >
-            <Upload size={15} />
-            Import CSV
-          </button>
+          <>
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={openWindowModal}
+                className="btn-secondary"
+              >
+                <Clock size={15} />
+                Time Window
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setImportMsg(null);
+                setParsedRows([]);
+                setFileName("");
+                setImportOpen(true);
+              }}
+              className="btn-secondary"
+            >
+              <Upload size={15} />
+              Import CSV
+            </button>
+          </>
         }
       />
+
+      {/* Admin Student Access Time Window Modal */}
+      {winOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={saveWindowSettings}
+            className="card w-full max-w-lg overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-mint-soft text-forest">
+                  <Clock size={18} />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Student Access Time Period
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Restrict adding, editing, deleting & viewing students to this window
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWinOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <label className="flex items-center justify-between rounded-xl border border-[#e3eae6] bg-[#f8faf9] px-4 py-3 cursor-pointer">
+                <div>
+                  <div className="text-sm font-bold text-slate-900">
+                    Enforce Time Window
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    When enabled, students are locked outside the selected period
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={winEnabled}
+                  onChange={(e) => setWinEnabled(e.target.checked)}
+                  className="h-4 w-4 accent-forest"
+                />
+              </label>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Start Date
+                  <input
+                    type="date"
+                    className="input mt-1.5"
+                    value={winStartDate}
+                    onChange={(e) => setWinStartDate(e.target.value)}
+                  />
+                </label>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Start Time
+                  <input
+                    type="time"
+                    className="input mt-1.5"
+                    value={winStartTime}
+                    onChange={(e) => setWinStartTime(e.target.value)}
+                  />
+                </label>
+                <label className="block text-xs font-semibold text-slate-700">
+                  End Date
+                  <input
+                    type="date"
+                    className="input mt-1.5"
+                    value={winEndDate}
+                    onChange={(e) => setWinEndDate(e.target.value)}
+                  />
+                </label>
+                <label className="block text-xs font-semibold text-slate-700">
+                  End Time
+                  <input
+                    type="time"
+                    className="input mt-1.5"
+                    value={winEndTime}
+                    onChange={(e) => setWinEndTime(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <label className="block text-xs font-semibold text-slate-700">
+                Restrict Access For
+                <select
+                  className="input mt-1.5"
+                  value={winScope}
+                  onChange={(e) => setWinScope(e.target.value)}
+                >
+                  <option value="all_non_admin">All non-admin users</option>
+                  <option value="division_subusers">
+                    Divisional Heads & Zone Sub-Users only
+                  </option>
+                </select>
+              </label>
+
+              <label className="block text-xs font-semibold text-slate-700">
+                Message shown when closed (optional)
+                <input
+                  className="input mt-1.5"
+                  value={winNote}
+                  onChange={(e) => setWinNote(e.target.value)}
+                  placeholder="e.g. Registration is open from Dec 17 to Dec 20."
+                />
+              </label>
+
+              {winMsg && (
+                <div
+                  className={`rounded-xl border px-4 py-2.5 text-xs font-medium ${
+                    winMsg.type === "ok"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                      : "border-red-200 bg-red-50 text-red-800"
+                  }`}
+                >
+                  {winMsg.text}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setWinOpen(false)}
+              >
+                Cancel
+              </button>
+              <button disabled={savingWin} className="btn">
+                {savingWin ? "Saving..." : "Save Time Window"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Bulk CSV Import Modal */}
       {importOpen && (
@@ -397,7 +770,6 @@ export default function Students() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-5">
-              {/* Template Download Strip */}
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#dce6e0] bg-[#f7faf8] p-4">
                 <div>
                   <div className="text-sm font-bold text-slate-900">
@@ -405,9 +777,9 @@ export default function Students() {
                   </div>
                   <div className="text-xs text-slate-500 mt-0.5">
                     Leave <code className="font-mono">registration_no</code> empty to
-                    auto-generate <code className="font-mono">IND26-xxxxx</code> IDs. Use
-                    team codes like <code className="font-mono">T01</code>–
-                    <code className="font-mono">T06</code>.
+                    auto-generate <code className="font-mono">IND26-xxxxx</code> IDs.
+                    Includes <code className="font-mono">division</code> and{" "}
+                    <code className="font-mono">zone</code> columns.
                   </div>
                 </div>
                 <button
@@ -419,7 +791,6 @@ export default function Students() {
                 </button>
               </div>
 
-              {/* File Picker */}
               <div>
                 <div className="text-sm font-bold text-slate-900 mb-2">
                   Step 2: Select your completed CSV file
@@ -458,7 +829,6 @@ export default function Students() {
                 </div>
               )}
 
-              {/* Preview Table */}
               {parsedRows.length > 0 && (
                 <div>
                   <div className="flex items-center justify-between mb-2">
@@ -473,10 +843,9 @@ export default function Students() {
                         <tr>
                           <th>#</th>
                           <th>Full Name</th>
-                          <th>Grade</th>
-                          <th>District</th>
+                          <th>Division</th>
+                          <th>Zone</th>
                           <th>Guardian Phone</th>
-                          <th>Team</th>
                           <th>Status</th>
                         </tr>
                       </thead>
@@ -485,10 +854,9 @@ export default function Students() {
                           <tr key={idx}>
                             <td className="text-xs text-slate-400">{idx + 1}</td>
                             <td className="font-semibold text-slate-900">{r.full_name}</td>
-                            <td>{r.class_grade || "—"}</td>
-                            <td>{r.district || "—"}</td>
+                            <td>{r.division || "—"}</td>
+                            <td>{r.zone || "—"}</td>
                             <td>{r.parent_phone || "—"}</td>
-                            <td>{r.team_id ? teamMap.get(r.team_id) || "Assigned" : "—"}</td>
                             <td className="capitalize">{r.status}</td>
                           </tr>
                         ))}

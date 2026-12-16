@@ -24,6 +24,7 @@ import {
   CartesianGrid,
 } from "recharts";
 import { supabase } from "@/lib/supabase";
+import { useAuth } from "@/components/Providers";
 
 const statusStyle: Record<string, string> = {
   approved: "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -34,6 +35,7 @@ const statusStyle: Record<string, string> = {
 };
 
 export default function Dashboard() {
+  const { profile, can, isStudentWindowOpen } = useAuth();
   const [stats, setStats] = useState({
     students: 0,
     teams: 0,
@@ -153,6 +155,11 @@ export default function Dashboard() {
             <p className="mt-1.5 max-w-2xl text-sm text-white/75">
               Monitor live student intake, session attendance, team allocation, and
               programme schedules across Thaiba Garden College.
+              {(profile?.division || profile?.zone) && (
+                <span className="ml-2 inline-flex items-center rounded-full border border-gold/40 bg-white/10 px-2.5 py-0.5 text-xs font-semibold text-gold-light">
+                  {[profile.division, profile.zone].filter(Boolean).join(" · ")}
+                </span>
+              )}
             </p>
           </div>
 
@@ -162,15 +169,24 @@ export default function Dashboard() {
               className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-forest shadow-sm transition hover:bg-mint-soft"
             >
               <Plus size={16} />
-              Register student
+              {isStudentWindowOpen ? "Register student" : "Student window closed"}
             </Link>
-            <Link
-              href="/attendance"
-              className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-sm transition hover:bg-white/20"
-            >
-              <QrCode size={16} />
-              Scan attendance
-            </Link>
+            {can("divisions", "view") ? (
+              <Link
+                href="/divisions"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-sm transition hover:bg-white/20"
+              >
+                Divisions & Zones
+              </Link>
+            ) : (
+              <Link
+                href="/attendance"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-sm transition hover:bg-white/20"
+              >
+                <QrCode size={16} />
+                Scan attendance
+              </Link>
+            )}
           </div>
         </div>
       </div>
@@ -343,6 +359,15 @@ export default function Dashboard() {
             <div className="space-y-2">
               {[
                 { label: "Register a student", href: "/students", desc: "Add intake record" },
+                ...(can("divisions", "view")
+                  ? [
+                      {
+                        label: "Divisions & Zones",
+                        href: "/divisions",
+                        desc: "Counts by head & sub-user",
+                      },
+                    ]
+                  : []),
                 { label: "Mark attendance", href: "/attendance", desc: "QR or manual check-in" },
                 { label: "Manage teams", href: "/teams", desc: "Assign house leaders" },
                 { label: "Programme schedule", href: "/schedule", desc: "Sessions & venues" },

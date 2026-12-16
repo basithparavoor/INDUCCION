@@ -33,6 +33,7 @@ export type ModuleField = {
   label: string;
   type?: "text" | "number" | "date" | "time" | "select" | "textarea";
   required?: boolean;
+  disabled?: boolean;
   placeholder?: string;
   options?: { value: string; label: string }[];
 };
@@ -61,7 +62,9 @@ export default function ModulePage({
   statusFilterKey,
   statusFilterOptions = [],
   headerExtras,
+  bannerExtra,
   refreshKey = 0,
+  defaultFormValues,
   onFieldChange,
 }: {
   title: string;
@@ -74,7 +77,9 @@ export default function ModulePage({
   statusFilterKey?: string;
   statusFilterOptions?: string[];
   headerExtras?: React.ReactNode;
+  bannerExtra?: React.ReactNode;
   refreshKey?: number;
+  defaultFormValues?: Record<string, any>;
   onFieldChange?: (
     key: string,
     value: any,
@@ -172,7 +177,7 @@ export default function ModulePage({
 
   const openCreate = () => {
     setEditingRow(null);
-    setForm({});
+    setForm(defaultFormValues ? { ...defaultFormValues } : {});
     setModalMode("create");
   };
 
@@ -207,6 +212,7 @@ export default function ModulePage({
         payload[f.key] = f.type === "number" ? Number(raw) : raw;
       } else {
         if (raw === undefined || raw === "") {
+          if (f.disabled) continue;
           payload[f.key] = f.type === "number" ? 0 : null;
         } else {
           payload[f.key] = f.type === "number" ? Number(raw) : raw;
@@ -384,6 +390,8 @@ export default function ModulePage({
           )}
         </div>
       </div>
+
+      {bannerExtra}
 
       {/* Feedback Banner */}
       {feedback && (
@@ -705,6 +713,7 @@ export default function ModulePage({
                       <select
                         className="input mt-1.5"
                         required={f.required}
+                        disabled={f.disabled}
                         value={form[f.key] ?? ""}
                         onChange={(e) => updateFormField(f.key, e.target.value)}
                       >
@@ -720,6 +729,7 @@ export default function ModulePage({
                         rows={3}
                         className="input mt-1.5"
                         required={f.required}
+                        disabled={f.disabled}
                         placeholder={f.placeholder}
                         value={form[f.key] ?? ""}
                         onChange={(e) => updateFormField(f.key, e.target.value)}
@@ -729,6 +739,7 @@ export default function ModulePage({
                         className="input mt-1.5"
                         type={f.type || "text"}
                         required={f.required}
+                        disabled={f.disabled}
                         placeholder={f.placeholder}
                         value={form[f.key] ?? ""}
                         onChange={(e) => updateFormField(f.key, e.target.value)}

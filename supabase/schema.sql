@@ -167,6 +167,9 @@ on conflict(camp_id,code) do nothing;
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
 
 -- Granular permissions, user emails, and role permission templates.
 alter table public.profiles add column if not exists email text;
@@ -267,3 +270,173 @@ begin
 end
 $$;
 grant execute on function public.admin_confirm_user(uuid) to authenticated;
+
+-- Hierarchical division/zone registration structure (divisional_head, sub_user, joint_director).
+alter table public.profiles add column if not exists staff_code text;
+alter table public.profiles add column if not exists division text;
+alter table public.profiles add column if not exists zone text;
+alter table public.profiles add column if not exists parent_user_id uuid references public.profiles(id) on delete set null;
+
+alter table public.students add column if not exists division text;
+alter table public.students add column if not exists zone text;
+alter table public.students add column if not exists registered_by uuid references public.profiles(id) on delete set null default auth.uid();
+
+create or replace function public.can_access_student(st_div text, st_zone text, st_reg_by uuid)
+returns boolean language sql stable security definer set search_path=public
+as $$
+  select exists(
+    select 1 from public.profiles p
+    where p.id = auth.uid() and p.active = true
+      and (
+        p.role not in ('divisional_head', 'sub_user')
+        or (
+          p.role = 'divisional_head' and (
+            st_reg_by = auth.uid()
+            or (p.division is not null and st_div is not null and lower(trim(st_div)) = lower(trim(p.division)))
+            or exists (
+              select 1 from public.profiles sub
+              where sub.id = st_reg_by and sub.parent_user_id = auth.uid()
+            )
+          )
+        )
+        or (
+          p.role = 'sub_user' and (
+            st_reg_by = auth.uid()
+            or (
+              p.zone is not null and st_zone is not null
+              and lower(trim(st_zone)) = lower(trim(p.zone))
+              and (p.division is null or st_div is null or lower(trim(st_div)) = lower(trim(p.division)))
+            )
+          )
+        )
+      )
+  )
+$$;
+
+create or replace function public.can_read_profile(target_id uuid, target_parent uuid, target_div text)
+returns boolean language sql stable security definer set search_path=public
+as $$
+  select exists(
+    select 1 from public.profiles p
+    where p.id = auth.uid() and p.active = true
+      and (
+        target_id = auth.uid()
+        or p.role in ('super_admin','camp_director','camp_coordinator','volunteer_coordinator','joint_director')
+        or (
+          p.role = 'divisional_head' and (
+            target_parent = auth.uid()
+            or (p.division is not null and target_div is not null and lower(trim(target_div)) = lower(trim(p.division)))
+          )
+        )
+      )
+  )
+$$;
+
+drop policy if exists "profile self or admin read" on public.profiles;
+create policy "profile self or admin read" on public.profiles
+  for select to authenticated
+  using (public.can_read_profile(id, parent_user_id, division));
+
+drop policy if exists "staff read students" on public.students;
+create policy "staff read students" on public.students
+  for select to authenticated
+  using (
+    public.can_read_camp()
+    and public.is_student_window_open()
+    and public.can_access_student(division, zone, registered_by)
+  );
+
+drop policy if exists "students insert policy" on public.students;
+create policy "students insert policy" on public.students
+  for insert to authenticated
+  with check (
+    public.is_student_window_open()
+    and (public.has_role(array['super_admin','camp_director','camp_coordinator','registration']::public.app_role[])
+      or public.has_module_access('students','create'))
+    and public.can_access_student(division, zone, coalesce(registered_by, auth.uid()))
+  );
+
+drop policy if exists "students update policy" on public.students;
+create policy "students update policy" on public.students
+  for update to authenticated
+  using (
+    public.is_student_window_open()
+    and (public.has_role(array['super_admin','camp_director','camp_coordinator','registration']::public.app_role[])
+      or public.has_module_access('students','edit'))
+    and public.can_access_student(division, zone, registered_by)
+  )
+  with check (
+    public.is_student_window_open()
+    and (public.has_role(array['super_admin','camp_director','camp_coordinator','registration']::public.app_role[])
+      or public.has_module_access('students','edit'))
+    and public.can_access_student(division, zone, registered_by)
+  );
+
+drop policy if exists "students delete policy" on public.students;
+create policy "students delete policy" on public.students
+  for delete to authenticated
+  using (
+    public.is_student_window_open()
+    and (public.has_role(array['super_admin','camp_director','camp_coordinator','registration']::public.app_role[])
+      or public.has_module_access('students','delete'))
+    and public.can_access_student(division, zone, registered_by)
+  );
+
+-- Admin-configurable time period for student operations.
+alter table public.camps add column if not exists registration_window_enabled boolean not null default false;
+alter table public.camps add column if not exists registration_start_at timestamptz;
+alter table public.camps add column if not exists registration_end_at timestamptz;
+alter table public.camps add column if not exists registration_window_scope text not null default 'all_non_admin';
+alter table public.camps add column if not exists registration_window_note text;
+
+create or replace function public.is_student_window_open()
+returns boolean language sql stable security definer set search_path=public
+as $$
+  select exists(
+    select 1
+    from public.profiles p
+    join public.camps c on c.id = public.default_camp_id()
+    where p.id = auth.uid()
+      and p.active = true
+      and (
+        p.role = 'super_admin'
+        or c.registration_window_enabled = false
+        or (
+          c.registration_window_scope = 'division_subusers'
+          and p.role not in ('divisional_head', 'sub_user')
+        )
+        or (
+          (c.registration_start_at is null or now() >= c.registration_start_at)
+          and (c.registration_end_at is null or now() <= c.registration_end_at)
+        )
+      )
+  )
+$$;
+
+create or replace function public.get_registration_analytics()
+returns table(division text, zone text, registered_by uuid, status text, total bigint)
+language sql stable security definer set search_path=public
+as $$
+  select
+    coalesce(nullif(trim(s.division), ''), 'Unassigned') as division,
+    coalesce(nullif(trim(s.zone), ''), 'Unassigned') as zone,
+    s.registered_by,
+    s.status,
+    count(*)::bigint as total
+  from public.students s
+  join public.profiles p on p.id = auth.uid() and p.active = true
+  where
+    p.role in ('super_admin','camp_director','camp_coordinator','joint_director')
+    or (
+      p.role = 'divisional_head' and (
+        s.registered_by = auth.uid()
+        or (p.division is not null and s.division is not null and lower(trim(s.division)) = lower(trim(p.division)))
+        or exists (
+          select 1 from public.profiles sub
+          where sub.id = s.registered_by and sub.parent_user_id = auth.uid()
+        )
+      )
+    )
+  group by 1, 2, 3, 4;
+$$;
+grant execute on function public.get_registration_analytics() to authenticated;

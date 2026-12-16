@@ -82,6 +82,10 @@ export async function GET(req: NextRequest) {
       email: u.email || prof?.email || "",
       full_name: prof?.full_name || u.user_metadata?.full_name || "Unnamed User",
       role: prof?.role || "viewer",
+      staff_code: prof?.staff_code || "",
+      division: prof?.division || "",
+      zone: prof?.zone || "",
+      parent_user_id: prof?.parent_user_id || null,
       active: prof?.active ?? true,
       permissions: prof?.permissions || {},
       last_sign_in_at: u.last_sign_in_at || null,
@@ -101,6 +105,10 @@ export async function POST(req: NextRequest) {
   const password = String(body.password || "");
   const fullName = String(body.full_name || "").trim();
   const role = String(body.role || "viewer");
+  const staffCode = body.staff_code ? String(body.staff_code).trim() : null;
+  const division = body.division ? String(body.division).trim() : null;
+  const zone = body.zone ? String(body.zone).trim() : null;
+  const parentUserId = body.parent_user_id ? String(body.parent_user_id) : null;
   const active = body.active !== false;
   const permissions = body.permissions || {};
 
@@ -132,6 +140,10 @@ export async function POST(req: NextRequest) {
       email,
       full_name: fullName,
       role,
+      staff_code: staffCode,
+      division,
+      zone,
+      parent_user_id: parentUserId,
       active,
       permissions,
     });
@@ -143,8 +155,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ id: created.user.id, email });
   }
 
-  // Fallback when SUPABASE_SERVICE_ROLE_KEY is not set on server:
-  // Use a non-persisting signup client + super_admin RPC confirmation + RLS profile upsert.
   const { url, anonKey, userClient } = check;
   const signupClient = createClient(url, anonKey, {
     auth: { autoRefreshToken: false, persistSession: false },
@@ -177,6 +187,10 @@ export async function POST(req: NextRequest) {
     email,
     full_name: fullName,
     role,
+    staff_code: staffCode,
+    division,
+    zone,
+    parent_user_id: parentUserId,
     active,
     permissions,
   });
@@ -220,6 +234,18 @@ export async function PATCH(req: NextRequest) {
   if (body.email !== undefined) profileUpdates.email = String(body.email).trim().toLowerCase();
   if (body.full_name !== undefined) profileUpdates.full_name = String(body.full_name).trim();
   if (body.role !== undefined) profileUpdates.role = String(body.role);
+  if (body.staff_code !== undefined) {
+    profileUpdates.staff_code = body.staff_code ? String(body.staff_code).trim() : null;
+  }
+  if (body.division !== undefined) {
+    profileUpdates.division = body.division ? String(body.division).trim() : null;
+  }
+  if (body.zone !== undefined) {
+    profileUpdates.zone = body.zone ? String(body.zone).trim() : null;
+  }
+  if (body.parent_user_id !== undefined) {
+    profileUpdates.parent_user_id = body.parent_user_id ? String(body.parent_user_id) : null;
+  }
   if (body.active !== undefined) profileUpdates.active = Boolean(body.active);
   if (body.permissions !== undefined) profileUpdates.permissions = body.permissions || {};
 

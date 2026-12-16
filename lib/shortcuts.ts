@@ -7,6 +7,7 @@ export type ShortcutActionId =
   | "nav_teams"
   | "nav_schedule"
   | "nav_staff"
+  | "nav_divisions"
   | "nav_reports"
   | "nav_users"
   | "toggle_sidebar"
@@ -71,6 +72,14 @@ export const SHORTCUT_DEFINITIONS: ShortcutDef[] = [
     href: "/staff",
     mod: "staff",
     defaultKeys: "Alt+6",
+  },
+  {
+    id: "nav_divisions",
+    label: "Go to Divisions & Zones",
+    category: "Navigation",
+    href: "/divisions",
+    mod: "divisions",
+    defaultKeys: "Alt+9",
   },
   {
     id: "nav_reports",

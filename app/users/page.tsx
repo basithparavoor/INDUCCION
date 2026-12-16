@@ -43,6 +43,10 @@ type UserRow = {
   email: string;
   full_name: string;
   role: Role;
+  staff_code?: string | null;
+  division?: string | null;
+  zone?: string | null;
+  parent_user_id?: string | null;
   active: boolean;
   permissions: PartialPermissionMatrix;
   last_sign_in_at?: string | null;
@@ -67,6 +71,8 @@ export default function UsersPage() {
   const [tab, setTab] = useState<"users" | "roles">("users");
   const [users, setUsers] = useState<UserRow[]>([]);
   const [duties, setDuties] = useState<StaffAssignment[]>([]);
+  const [regCounts, setRegCounts] = useState<Map<string, number>>(new Map());
+  const [roleFilter, setRoleFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [serverApiReady, setServerApiReady] = useState(false);
@@ -80,10 +86,14 @@ export default function UsersPage() {
   const [formName, setFormName] = useState("");
   const [formEmail, setFormEmail] = useState("");
   const [formPassword, setFormPassword] = useState("");
-  const [formRole, setFormRole] = useState<Role>("registration");
+  const [formRole, setFormRole] = useState<Role>("sub_user");
+  const [formStaffCode, setFormStaffCode] = useState("");
+  const [formDivision, setFormDivision] = useState("");
+  const [formZone, setFormZone] = useState("");
+  const [formParentId, setFormParentId] = useState("");
   const [formActive, setFormActive] = useState(true);
   const [formPerms, setFormPerms] = useState<PermissionMatrix>(() =>
-    getDefaultRolePermissions("registration")
+    getDefaultRolePermissions("sub_user")
   );
 
   // Linked Staff Duty form inside User Modal
@@ -99,14 +109,17 @@ export default function UsersPage() {
     email: string;
     password?: string;
     role: string;
+    staff_code?: string | null;
+    division?: string | null;
+    zone?: string | null;
   } | null>(null);
   const [credMessage, setCredMessage] = useState("");
   const [copiedCred, setCopiedCred] = useState(false);
 
   // Role Template Editor State
-  const [selectedRole, setSelectedRole] = useState<Role>("camp_coordinator");
+  const [selectedRole, setSelectedRole] = useState<Role>("divisional_head");
   const [roleMatrix, setRoleMatrix] = useState<PermissionMatrix>(() =>
-    resolvePermissions("camp_coordinator", roleTemplates)
+    resolvePermissions("divisional_head", roleTemplates)
   );
   const [editRoleName, setEditRoleName] = useState("");
   const [editRoleDesc, setEditRoleDesc] = useState("");
@@ -138,17 +151,29 @@ export default function UsersPage() {
     setEditRoleDesc(def?.description || "");
   }, [selectedRole, roleTemplates, roleMap]);
 
-  const loadDuties = async () => {
-    const { data } = await supabase
-      .from("staff_assignments")
-      .select("id,profile_id,staff_name,department,duty,venue,shift")
-      .order("created_at", { ascending: false });
-    setDuties(data || []);
+  const loadDutiesAndCounts = async () => {
+    const [{ data: d }, { data: agg }] = await Promise.all([
+      supabase
+        .from("staff_assignments")
+        .select("id,profile_id,staff_name,department,duty,venue,shift")
+        .order("created_at", { ascending: false }),
+      supabase.rpc("get_registration_analytics"),
+    ]);
+    setDuties(d || []);
+    const counts = new Map<string, number>();
+    (agg || []).forEach((row: any) => {
+      if (!row.registered_by) return;
+      counts.set(
+        row.registered_by,
+        (counts.get(row.registered_by) || 0) + Number(row.total || 0)
+      );
+    });
+    setRegCounts(counts);
   };
 
   const loadUsers = async () => {
     setLoading(true);
-    await loadDuties();
+    await loadDutiesAndCounts();
     const token = session?.access_token;
     if (token && isSuperAdmin) {
       const res = await fetch("/api/admin/users", {
@@ -181,6 +206,10 @@ export default function UsersPage() {
           email: p.email || "",
           full_name: p.full_name,
           role: p.role,
+          staff_code: p.staff_code || "",
+          division: p.division || "",
+          zone: p.zone || "",
+          parent_user_id: p.parent_user_id || null,
           active: p.active,
           permissions: p.permissions || {},
           created_at: p.created_at,
@@ -193,6 +222,24 @@ export default function UsersPage() {
   useEffect(() => {
     if (canView) loadUsers();
   }, [canView, isSuperAdmin, session?.access_token]);
+
+  const userById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
+
+  const divisionalHeads = useMemo(
+    () =>
+      users
+        .filter((u) => u.role === "divisional_head")
+        .sort((a, b) => a.full_name.localeCompare(b.full_name)),
+    [users]
+  );
+
+  const uniqueDivisions = useMemo(() => {
+    const s = new Set<string>();
+    users.forEach((u) => {
+      if (u.division) s.add(u.division);
+    });
+    return Array.from(s).sort();
+  }, [users]);
 
   const dutiesByUser = useMemo(() => {
     const map = new Map<string, StaffAssignment[]>();
@@ -210,14 +257,24 @@ export default function UsersPage() {
     [duties]
   );
 
-  const openCreate = () => {
+  const filteredUsers = useMemo(
+    () =>
+      users.filter((u) => roleFilter === "all" || u.role === roleFilter),
+    [users, roleFilter]
+  );
+
+  const openCreate = (presetRole: Role = "sub_user") => {
     setEditingId(null);
     setFormName("");
     setFormEmail("");
     setFormPassword("");
-    setFormRole("registration");
+    setFormRole(presetRole);
+    setFormStaffCode("");
+    setFormDivision("");
+    setFormZone("");
+    setFormParentId("");
     setFormActive(true);
-    setFormPerms(resolvePermissions("registration", roleTemplates));
+    setFormPerms(resolvePermissions(presetRole, roleTemplates));
     setDutyDept("");
     setDutyTitle("");
     setDutyVenue("");
@@ -231,6 +288,10 @@ export default function UsersPage() {
     setFormEmail(u.email || "");
     setFormPassword("");
     setFormRole(u.role);
+    setFormStaffCode(u.staff_code || "");
+    setFormDivision(u.division || "");
+    setFormZone(u.zone || "");
+    setFormParentId(u.parent_user_id || "");
     setFormActive(u.active);
     setFormPerms(resolvePermissions(u.role, roleTemplates, u.permissions));
     setDutyDept("");
@@ -243,6 +304,14 @@ export default function UsersPage() {
   const handleRoleChangeInForm = (newRole: Role) => {
     setFormRole(newRole);
     setFormPerms(resolvePermissions(newRole, roleTemplates));
+  };
+
+  const handleParentHeadChange = (headId: string) => {
+    setFormParentId(headId);
+    const head = userById.get(headId);
+    if (head?.division) {
+      setFormDivision(head.division);
+    }
   };
 
   const toggleUserPerm = (mod: ModuleKey, act: ActionKey) => {
@@ -270,7 +339,7 @@ export default function UsersPage() {
       setDutyTitle("");
       setDutyVenue("");
       setDutyShift("");
-      await loadDuties();
+      await loadDutiesAndCounts();
     }
   };
 
@@ -280,7 +349,7 @@ export default function UsersPage() {
       .update({ profile_id: profileId, staff_name: staffName })
       .eq("id", dutyId);
     if (error) setFeedback({ type: "err", text: error.message });
-    else await loadDuties();
+    else await loadDutiesAndCounts();
   };
 
   const unlinkDuty = async (dutyId: string) => {
@@ -289,7 +358,7 @@ export default function UsersPage() {
       .update({ profile_id: null })
       .eq("id", dutyId);
     if (error) setFeedback({ type: "err", text: error.message });
-    else await loadDuties();
+    else await loadDutiesAndCounts();
   };
 
   const buildCredentialMessage = (info: {
@@ -297,12 +366,21 @@ export default function UsersPage() {
     email: string;
     password?: string;
     role: string;
+    staff_code?: string | null;
+    division?: string | null;
+    zone?: string | null;
   }) => {
     const origin =
       typeof window !== "undefined"
         ? window.location.origin
         : "https://induccion-five.vercel.app";
     const roleLabel = roleMap.get(info.role)?.label || info.role.replaceAll("_", " ");
+    const defaultPwdHint =
+      info.role === "divisional_head" && info.staff_code
+        ? `${info.staff_code}@2026`
+        : null;
+    const pwd = info.password || defaultPwdHint;
+
     const lines = [
       "*INDUCCION 5.0 — Staff Portal Access*",
       `Hello ${info.full_name},`,
@@ -311,13 +389,13 @@ export default function UsersPage() {
       "",
       `*Portal URL:* ${origin}/login`,
       `*Email:* ${info.email || "—"}`,
-      info.password
-        ? `*Password:* ${info.password}`
-        : "*Password:* (Use your assigned password)",
+      pwd ? `*Password:* ${pwd}` : "*Password:* (Use your assigned password)",
       `*Role:* ${roleLabel}`,
-      "",
-      "Please sign in and keep your login details confidential.",
     ];
+    if (info.staff_code) lines.push(`*Staff ID:* ${info.staff_code}`);
+    if (info.division) lines.push(`*Division:* ${info.division}`);
+    if (info.zone) lines.push(`*Zone:* ${info.zone}`);
+    lines.push("", "Please sign in and keep your login details confidential.");
     return lines.join("\n");
   };
 
@@ -326,6 +404,9 @@ export default function UsersPage() {
     email: string;
     password?: string;
     role: string;
+    staff_code?: string | null;
+    division?: string | null;
+    zone?: string | null;
   }) => {
     setCredModal(info);
     setCredMessage(buildCredentialMessage(info));
@@ -349,6 +430,17 @@ export default function UsersPage() {
 
     const token = session?.access_token;
     const overrides = formRole === "super_admin" ? {} : formPerms;
+    const payloadCommon = {
+      full_name: formName,
+      email: formEmail,
+      role: formRole,
+      staff_code: formStaffCode.trim() || null,
+      division: formDivision.trim() || null,
+      zone: formZone.trim() || null,
+      parent_user_id: formParentId || null,
+      active: formActive,
+      permissions: overrides,
+    };
 
     if (modalMode === "create") {
       const res = await fetch("/api/admin/users", {
@@ -358,12 +450,8 @@ export default function UsersPage() {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          full_name: formName,
-          email: formEmail,
+          ...payloadCommon,
           password: formPassword,
-          role: formRole,
-          active: formActive,
-          permissions: overrides,
         }),
       });
       const json = await res.json();
@@ -383,6 +471,9 @@ export default function UsersPage() {
           email: formEmail.trim().toLowerCase(),
           password: formPassword,
           role: formRole,
+          staff_code: formStaffCode.trim() || null,
+          division: formDivision.trim() || null,
+          zone: formZone.trim() || null,
         });
         await loadUsers();
       }
@@ -400,12 +491,9 @@ export default function UsersPage() {
           },
           body: JSON.stringify({
             id: editingId,
-            full_name: formName,
+            ...payloadCommon,
             email: formEmail || undefined,
             password: formPassword || undefined,
-            role: formRole,
-            active: formActive,
-            permissions: overrides,
           }),
         });
         const json = await res.json();
@@ -423,6 +511,9 @@ export default function UsersPage() {
               email: formEmail.trim().toLowerCase(),
               password: formPassword,
               role: formRole,
+              staff_code: formStaffCode.trim() || null,
+              division: formDivision.trim() || null,
+              zone: formZone.trim() || null,
             });
           }
           setFeedback({ type: "ok", text: `Updated ${formName}.` });
@@ -435,6 +526,10 @@ export default function UsersPage() {
           .update({
             full_name: formName,
             role: formRole,
+            staff_code: formStaffCode.trim() || null,
+            division: formDivision.trim() || null,
+            zone: formZone.trim() || null,
+            parent_user_id: formParentId || null,
             active: formActive,
             permissions: overrides,
           })
@@ -606,19 +701,28 @@ export default function UsersPage() {
   const systemRoles = rolesList.filter((r) => r.isSystem);
   const customRoles = rolesList.filter((r) => !r.isSystem);
 
-  const exportRows = users.map((u) => ({
+  const exportRows = filteredUsers.map((u) => ({
     ...u,
+    staff_code: u.staff_code || "—",
     role_label: roleMap.get(u.role)?.label || u.role.replaceAll("_", " "),
+    division: u.division || "—",
+    zone: u.zone || "—",
+    reports_to: u.parent_user_id ? userById.get(u.parent_user_id)?.full_name || "—" : "—",
+    reg_count: regCounts.get(u.id) || 0,
     duties: (dutiesByUser.get(u.id) || [])
       .map((d) => `${d.department}: ${d.duty}`)
       .join("; "),
   }));
 
   const exportCols = [
+    { key: "staff_code", label: "ID" },
     { key: "full_name", label: "Full Name" },
     { key: "email", label: "Email" },
     { key: "role_label", label: "Role" },
-    { key: "duties", label: "Linked Staff Duties" },
+    { key: "division", label: "Division" },
+    { key: "zone", label: "Zone" },
+    { key: "reports_to", label: "Reports To" },
+    { key: "reg_count", label: "Registered" },
     { key: "active", label: "Status", format: (v: boolean) => (v ? "Active" : "Disabled") },
   ];
 
@@ -632,11 +736,11 @@ export default function UsersPage() {
             Administration
           </div>
           <h1 className="mt-1 font-serif text-3xl sm:text-4xl tracking-tight text-slate-900">
-            Users, Staff & Custom Roles
+            Users, Divisional Heads & Roles
           </h1>
           <p className="mt-1.5 text-sm text-slate-500">
-            Create user accounts, link staff duties, add custom named roles, and
-            configure permissions.
+            Manage Divisional Heads, add Zone Sub-Users under them, create Joint
+            Directors, and configure custom roles.
           </p>
         </div>
 
@@ -648,7 +752,7 @@ export default function UsersPage() {
             onClick={() =>
               exportRowsToCsv(exportRows, exportCols, "induccion-users.csv")
             }
-            disabled={!users.length}
+            disabled={!exportRows.length}
             className="btn-secondary"
           >
             <Download size={15} /> CSV
@@ -656,11 +760,11 @@ export default function UsersPage() {
           <button
             onClick={() =>
               exportRowsToPdf(exportRows, exportCols, {
-                title: "Staff Users, Duties & Roles",
+                title: "Users, Divisional Heads & Registration Counts",
                 filename: "induccion-users.pdf",
               })
             }
-            disabled={!users.length}
+            disabled={!exportRows.length}
             className="btn-secondary"
           >
             <FileText size={15} /> PDF
@@ -674,7 +778,7 @@ export default function UsersPage() {
               <button onClick={openCreateRoleModal} className="btn-secondary">
                 <Tag size={15} /> Add role
               </button>
-              <button onClick={openCreate} className="btn">
+              <button onClick={() => openCreate("sub_user")} className="btn">
                 <UserPlus size={16} /> Add user
               </button>
             </>
@@ -704,7 +808,7 @@ export default function UsersPage() {
         </div>
       )}
 
-      {/* Tabs */}
+      {/* Tabs + Role Filter */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e4ebe7] pb-3">
         <div className="flex gap-2">
           <button
@@ -715,7 +819,7 @@ export default function UsersPage() {
                 : "bg-white text-slate-600 hover:bg-mint-soft"
             }`}
           >
-            Staff Accounts ({users.length})
+            User Accounts ({filteredUsers.length})
           </button>
           <button
             onClick={() => setTab("roles")}
@@ -728,6 +832,23 @@ export default function UsersPage() {
             Roles & Permission Matrix ({rolesList.length})
           </button>
         </div>
+
+        {tab === "users" && (
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value)}
+              className="input w-auto text-xs font-semibold"
+            >
+              <option value="all">All Roles ({users.length})</option>
+              {rolesList.map((r) => (
+                <option key={r.value} value={r.value}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       {tab === "users" ? (
@@ -736,21 +857,31 @@ export default function UsersPage() {
             <table className="table w-full">
               <thead>
                 <tr>
-                  <th>Staff Member</th>
+                  <th>ID / Name</th>
                   <th>Email</th>
                   <th>Role</th>
-                  <th>Linked Staff Duties</th>
+                  <th>Division / Zone</th>
+                  <th>Reports To</th>
+                  <th>Registered</th>
                   <th>Status</th>
                   <th className="text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {users.map((u) => {
-                  const userDuties = dutiesByUser.get(u.id) || [];
+                {filteredUsers.map((u) => {
                   const rDef = roleMap.get(u.role);
+                  const parentUser = u.parent_user_id ? userById.get(u.parent_user_id) : null;
+                  const count = regCounts.get(u.id) || 0;
                   return (
                     <tr key={u.id}>
-                      <td className="font-semibold text-slate-900">{u.full_name}</td>
+                      <td>
+                        <div className="font-semibold text-slate-900">{u.full_name}</div>
+                        {u.staff_code && (
+                          <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                            {u.staff_code}
+                          </div>
+                        )}
+                      </td>
                       <td className="font-mono text-xs text-slate-600">
                         {u.email || "—"}
                       </td>
@@ -764,21 +895,27 @@ export default function UsersPage() {
                           )}
                         </span>
                       </td>
-                      <td>
-                        {userDuties.length ? (
-                          <div className="flex flex-wrap gap-1">
-                            {userDuties.map((d) => (
-                              <span
-                                key={d.id}
-                                className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs text-slate-700"
-                              >
-                                {d.department}: {d.duty}
-                              </span>
-                            ))}
+                      <td className="text-xs">
+                        {u.division || u.zone ? (
+                          <div>
+                            <div className="font-semibold text-slate-800">
+                              {u.division || "—"}
+                            </div>
+                            {u.zone && (
+                              <div className="text-slate-500">Zone: {u.zone}</div>
+                            )}
                           </div>
                         ) : (
-                          <span className="text-xs text-slate-400">No linked duty</span>
+                          <span className="text-slate-400">—</span>
                         )}
+                      </td>
+                      <td className="text-xs text-slate-600">
+                        {parentUser ? parentUser.full_name : "—"}
+                      </td>
+                      <td>
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-mono text-xs font-bold text-slate-700">
+                          {count}
+                        </span>
                       </td>
                       <td>
                         <span
@@ -801,6 +938,9 @@ export default function UsersPage() {
                                 email: u.email,
                                 password: sessionPasswords[u.id],
                                 role: u.role,
+                                staff_code: u.staff_code,
+                                division: u.division,
+                                zone: u.zone,
                               })
                             }
                             className="rounded-lg p-1.5 text-slate-500 hover:bg-mint-soft hover:text-forest"
@@ -810,7 +950,7 @@ export default function UsersPage() {
                           {isSuperAdmin && (
                             <>
                               <button
-                                title="Edit user, duties & permissions"
+                                title="Edit user, division/zone & permissions"
                                 onClick={() => openEdit(u)}
                                 className="rounded-lg p-1.5 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
                               >
@@ -832,9 +972,9 @@ export default function UsersPage() {
                     </tr>
                   );
                 })}
-                {!users.length && (
+                {!filteredUsers.length && (
                   <tr>
-                    <td colSpan={6} className="py-10 text-center text-sm text-slate-400">
+                    <td colSpan={8} className="py-10 text-center text-sm text-slate-400">
                       {loading ? "Loading users..." : "No users found."}
                     </td>
                   </tr>
@@ -845,7 +985,6 @@ export default function UsersPage() {
         </div>
       ) : (
         <div className="grid gap-6 lg:grid-cols-12">
-          {/* Role Selector */}
           <div className="card p-4 lg:col-span-4 space-y-3 max-h-[640px] overflow-y-auto">
             <div className="flex items-center justify-between px-2 pt-1">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -928,7 +1067,6 @@ export default function UsersPage() {
             </div>
           </div>
 
-          {/* Role Details + Permission Matrix */}
           <div className="card p-6 lg:col-span-8 space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
               <div>
@@ -1142,11 +1280,12 @@ export default function UsersPage() {
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
                   {modalMode === "create"
-                    ? "Add new staff user"
+                    ? "Add new user"
                     : `Edit user: ${formName}`}
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Configure login credentials, linked staff duties, role, and permissions
+                  Configure login credentials, division/zone hierarchy, duties &
+                  permissions
                 </p>
               </div>
               <button
@@ -1167,7 +1306,7 @@ export default function UsersPage() {
                     required
                     value={formName}
                     onChange={(e) => setFormName(e.target.value)}
-                    placeholder="e.g. Dr. Ahmad"
+                    placeholder="e.g. Abdul Rahman"
                   />
                 </label>
 
@@ -1226,6 +1365,61 @@ export default function UsersPage() {
                     </optgroup>
                   </select>
                 </label>
+
+                <label className="block text-xs font-semibold text-slate-700">
+                  Staff / ID Code (optional)
+                  <input
+                    className="input mt-1.5 font-mono"
+                    value={formStaffCode}
+                    onChange={(e) => setFormStaffCode(e.target.value)}
+                    placeholder="e.g. TGI308 or SUB-01"
+                  />
+                </label>
+
+                {formRole === "sub_user" && (
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Under Divisional Head (Parent)
+                    <select
+                      className="input mt-1.5"
+                      value={formParentId}
+                      onChange={(e) => handleParentHeadChange(e.target.value)}
+                    >
+                      <option value="">Select Divisional Head…</option>
+                      {divisionalHeads.map((h) => (
+                        <option key={h.id} value={h.id}>
+                          {h.full_name}
+                          {h.division ? ` — ${h.division}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                <label className="block text-xs font-semibold text-slate-700">
+                  Division
+                  <input
+                    list="division-suggestions"
+                    className="input mt-1.5"
+                    value={formDivision}
+                    onChange={(e) => setFormDivision(e.target.value)}
+                    placeholder="e.g. Katihar Division"
+                  />
+                  <datalist id="division-suggestions">
+                    {uniqueDivisions.map((d) => (
+                      <option key={d} value={d} />
+                    ))}
+                  </datalist>
+                </label>
+
+                <label className="block text-xs font-semibold text-slate-700">
+                  Zone (for Zone Sub-Users; multiple can share a zone)
+                  <input
+                    className="input mt-1.5"
+                    value={formZone}
+                    onChange={(e) => setFormZone(e.target.value)}
+                    placeholder="e.g. Zone A / North Zone"
+                  />
+                </label>
               </div>
 
               <label className="inline-flex items-center gap-2.5 text-sm font-medium text-slate-700 cursor-pointer">
@@ -1240,17 +1434,15 @@ export default function UsersPage() {
 
               {/* Linked Staff Duties Section */}
               <div className="rounded-xl border border-[#e3eae6] bg-[#f9fbfa] p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900">
-                      Linked Staff Duties
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      {modalMode === "create"
-                        ? "Optional: assign an initial department duty when creating this account"
-                        : "Duties linked to this user in Staff & Duties"}
-                    </p>
-                  </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Linked Staff Duties
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {modalMode === "create"
+                      ? "Optional: assign an initial department duty when creating this account"
+                      : "Duties linked to this user in Staff & Duties"}
+                  </p>
                 </div>
 
                 {modalMode === "edit" && editingId && (
@@ -1463,7 +1655,7 @@ export default function UsersPage() {
                 edit the text before copying).
               </p>
               <textarea
-                rows={11}
+                rows={12}
                 value={credMessage}
                 onChange={(e) => setCredMessage(e.target.value)}
                 className="input font-mono text-xs leading-relaxed"
