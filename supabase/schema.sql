@@ -321,7 +321,7 @@ as $$
     where p.id = auth.uid() and p.active = true
       and (
         target_id = auth.uid()
-        or p.role in ('super_admin','camp_director','camp_coordinator','volunteer_coordinator','joint_director')
+        or p.role in ('super_admin','camp_director','camp_coordinator','volunteer_coordinator','joint_director','hr_assistant')
         or (
           p.role = 'divisional_head' and (
             target_parent = auth.uid()
@@ -426,7 +426,7 @@ as $$
   from public.students s
   join public.profiles p on p.id = auth.uid() and p.active = true
   where
-    p.role in ('super_admin','camp_director','camp_coordinator','joint_director')
+    p.role in ('super_admin','camp_director','camp_coordinator','joint_director','hr_assistant')
     or (
       p.role = 'divisional_head' and (
         s.registered_by = auth.uid()

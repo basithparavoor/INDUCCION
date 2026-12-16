@@ -2,6 +2,7 @@ export type SystemRole =
   | "super_admin"
   | "camp_director"
   | "joint_director"
+  | "hr_assistant"
   | "camp_coordinator"
   | "divisional_head"
   | "sub_user"

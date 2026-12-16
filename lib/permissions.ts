@@ -28,6 +28,7 @@ export const ALL_ROLES: RoleDefinition[] = [
   { value: "super_admin", label: "Super Admin", description: "Full system, user, role & data control", isSystem: true },
   { value: "camp_director", label: "Camp Director", description: "Full camp operations & audit visibility", isSystem: true },
   { value: "joint_director", label: "Joint Director", description: "View all division, zone, head & sub-user registration counts", isSystem: true },
+  { value: "hr_assistant", label: "HR Assistant", description: "View & export students, divisions, staff duties, teams & attendance", isSystem: true },
   { value: "camp_coordinator", label: "Camp Coordinator", description: "Manage students, teams, schedule & staff", isSystem: true },
   { value: "divisional_head", label: "Divisional Head", description: "Register students in their division/zones & track sub-users", isSystem: true },
   { value: "sub_user", label: "Zone Sub-User", description: "Register and manage students in assigned zone", isSystem: true },
@@ -129,6 +130,12 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         users: readOnly(false),
       };
     case "joint_director":
+      return {
+        ...base,
+        dashboard: readOnly(true),
+        divisions: readOnly(true),
+      };
+    case "hr_assistant":
       return {
         ...base,
         dashboard: readOnly(true),
