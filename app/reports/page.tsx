@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { useAuth } from "@/components/Providers";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import {
   Download,
@@ -12,70 +13,129 @@ import {
   CalendarDays,
   BriefcaseBusiness,
   ClipboardCheck,
+  GraduationCap,
 } from "lucide-react";
 
+function calcAge(dob: string | null | undefined): string {
+  if (!dob) return "";
+  const birth = new Date(dob);
+  if (Number.isNaN(birth.getTime())) return "";
+  const today = new Date();
+  let age = today.getFullYear() - birth.getFullYear();
+  const m = today.getMonth() - birth.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) age--;
+  return age >= 0 ? String(age) : "";
+}
+
 export default function Reports() {
+  const { profile, can } = useAuth();
+  const isScoped =
+    profile?.role === "divisional_head" || profile?.role === "sub_user";
+  const isDivHead = profile?.role === "divisional_head";
+
   const [students, setStudents] = useState<any[]>([]);
+  const [zoneSummary, setZoneSummary] = useState<any[]>([]);
   const [sessions, setSessions] = useState<any[]>([]);
   const [staff, setStaff] = useState<any[]>([]);
   const [attendance, setAttendance] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    Promise.all([
-      supabase
+    if (!profile) return;
+
+    (async () => {
+      setLoading(true);
+      const { data: s } = await supabase
         .from("students")
         .select(
-          "registration_no,full_name,dob,gender,class_grade,institution,division,zone,parent_name,parent_phone,emergency_phone,status"
+          "registration_no,full_name,dob,gender,class_grade,institution,division,zone,parent_name,parent_phone,emergency_phone"
         )
-        .order("full_name"),
-      supabase
-        .from("sessions")
-        .select("session_date,start_time,end_time,title,venue,lead_name")
-        .order("session_date"),
-      supabase
-        .from("staff_assignments")
-        .select("staff_name,department,duty,venue,shift")
-        .order("staff_name"),
-      supabase
-        .from("attendance_records")
-        .select("attendance_date,session_label,status,students(registration_no,full_name)")
-        .order("attendance_date", { ascending: false })
-        .limit(500),
-    ]).then(([s, sess, st, att]) => {
-      setStudents(s.data || []);
-      setSessions(sess.data || []);
-      setStaff(st.data || []);
-      setAttendance(
-        (att.data || []).map((a: any) => ({
-          attendance_date: a.attendance_date,
-          session_label: a.session_label,
-          registration_no: a.students?.registration_no || "—",
-          full_name: a.students?.full_name || "—",
-          status: a.status,
+        .order("full_name");
+
+      setStudents(
+        (s || []).map((row: any) => ({
+          ...row,
+          age_calc: calcAge(row.dob),
         }))
       );
-      setLoading(false);
-    });
-  }, []);
 
-  const approvedCount = students.filter((s) =>
-    ["approved", "verified"].includes((s.status || "").toLowerCase())
-  ).length;
-  const districts = new Set(students.map((s) => s.district).filter(Boolean)).size;
+      if (isDivHead) {
+        const { data: agg } = await supabase.rpc("get_registration_analytics");
+        const zMap = new Map<string, { zone: string; total: number }>();
+        (agg || []).forEach((r: any) => {
+          const z = r.zone && r.zone !== "Unassigned" ? r.zone : "Division Direct";
+          const cur = zMap.get(z) || { zone: z, total: 0 };
+          cur.total += Number(r.total || 0);
+          zMap.set(z, cur);
+        });
+        setZoneSummary(Array.from(zMap.values()));
+      }
+
+      if (!isScoped) {
+        const [sess, st, att] = await Promise.all([
+          can("schedule", "view")
+            ? supabase
+                .from("sessions")
+                .select("session_date,start_time,end_time,title,venue,lead_name")
+                .order("session_date")
+            : Promise.resolve({ data: [] }),
+          can("staff", "view")
+            ? supabase
+                .from("staff_assignments")
+                .select("staff_name,department,duty,venue,shift")
+                .order("staff_name")
+            : Promise.resolve({ data: [] }),
+          can("attendance", "view")
+            ? supabase
+                .from("attendance_records")
+                .select(
+                  "attendance_date,session_label,status,students(registration_no,full_name)"
+                )
+                .order("attendance_date", { ascending: false })
+                .limit(500)
+            : Promise.resolve({ data: [] }),
+        ]);
+
+        setSessions(sess.data || []);
+        setStaff(st.data || []);
+        setAttendance(
+          (att.data || []).map((a: any) => ({
+            attendance_date: a.attendance_date,
+            session_label: a.session_label,
+            registration_no: a.students?.registration_no || "—",
+            full_name: a.students?.full_name || "—",
+            status: a.status,
+          }))
+        );
+      }
+
+      setLoading(false);
+    })();
+  }, [profile, isScoped, isDivHead, can]);
+
+  const g7Count = students.filter((s) => s.class_grade === "7TH").length;
+  const g8Count = students.filter((s) => s.class_grade === "8TH").length;
 
   const studentCols: ExportColumn[] = [
     { key: "registration_no", label: "Registration ID" },
     { key: "full_name", label: "Full Name" },
     { key: "dob", label: "Date of Birth" },
+    { key: "age_calc", label: "Age" },
     { key: "gender", label: "Gender" },
     { key: "class_grade", label: "To Class / Grade" },
     { key: "institution", label: "Current Institution" },
     { key: "parent_name", label: "Parent Name" },
     { key: "parent_phone", label: "Parent Mobile" },
     { key: "emergency_phone", label: "Emergency Contact" },
-    { key: "division", label: "Division" },
+    ...(isScoped ? [{ key: "zone", label: "Zone" }] : [
+      { key: "division", label: "Division" },
+      { key: "zone", label: "Zone" },
+    ]),
+  ];
+
+  const zoneCols: ExportColumn[] = [
     { key: "zone", label: "Zone" },
+    { key: "total", label: "Registered Students" },
   ];
 
   const sessionCols: ExportColumn[] = [
@@ -105,54 +165,76 @@ export default function Reports() {
 
   const exports = [
     {
-      title: "Student Registration Report",
-      desc: `Full student roster, guardian contacts, districts, and approval status (${students.length} records).`,
+      title: isScoped ? "My Student Registrations Report" : "Student Registration Report",
+      desc: `Student roster, DOB, age, parent contacts & grade (${students.length} records).`,
       icon: FileSpreadsheet,
       accent: "bg-mint-soft text-forest",
       rows: students,
       cols: studentCols,
       base: "induccion-students-report",
     },
-    {
-      title: "Attendance Log Report",
-      desc: `Session-by-session student attendance history (${attendance.length} records).`,
-      icon: ClipboardCheck,
-      accent: "bg-emerald-50 text-emerald-700",
-      rows: attendance,
-      cols: attendanceCols,
-      base: "induccion-attendance-report",
-    },
-    {
-      title: "Programme Schedule Report",
-      desc: `Camp sessions, timings, venues, and leads (${sessions.length} sessions).`,
-      icon: CalendarDays,
-      accent: "bg-sky-50 text-sky-800",
-      rows: sessions,
-      cols: sessionCols,
-      base: "induccion-schedule-report",
-    },
-    {
-      title: "Staff & Duty Roster Report",
-      desc: `Department duty assignments, venues, and shifts (${staff.length} assignments).`,
-      icon: BriefcaseBusiness,
-      accent: "bg-purple-50 text-purple-800",
-      rows: staff,
-      cols: staffCols,
-      base: "induccion-staff-report",
-    },
+    ...(isDivHead
+      ? [
+          {
+            title: `${profile?.division || "Division"} Zone Summary`,
+            desc: `Zone-wise registration counts under your division (${zoneSummary.length} zones).`,
+            icon: MapPin,
+            accent: "bg-amber-50 text-amber-800",
+            rows: zoneSummary,
+            cols: zoneCols,
+            base: "induccion-my-division-zones",
+          },
+        ]
+      : []),
+    ...(!isScoped
+      ? [
+          {
+            title: "Attendance Log Report",
+            desc: `Session-by-session student attendance history (${attendance.length} records).`,
+            icon: ClipboardCheck,
+            accent: "bg-emerald-50 text-emerald-700",
+            rows: attendance,
+            cols: attendanceCols,
+            base: "induccion-attendance-report",
+          },
+          {
+            title: "Programme Schedule Report",
+            desc: `Camp sessions, timings, venues, and leads (${sessions.length} sessions).`,
+            icon: CalendarDays,
+            accent: "bg-sky-50 text-sky-800",
+            rows: sessions,
+            cols: sessionCols,
+            base: "induccion-schedule-report",
+          },
+          {
+            title: "Staff & Duty Roster Report",
+            desc: `Department duty assignments, venues, and shifts (${staff.length} assignments).`,
+            icon: BriefcaseBusiness,
+            accent: "bg-purple-50 text-purple-800",
+            rows: staff,
+            cols: staffCols,
+            base: "induccion-staff-report",
+          },
+        ]
+      : []),
   ];
 
   return (
     <div className="space-y-6">
       <div>
         <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-gold">
-          Camp Operations
+          {isScoped
+            ? [profile?.division, profile?.zone].filter(Boolean).join(" · ") ||
+              "Scoped Exports"
+            : "Camp Operations"}
         </div>
         <h1 className="mt-1 font-serif text-3xl sm:text-4xl tracking-tight text-slate-900">
-          Reports & Exports
+          {isScoped ? "My Reports & Exports" : "Reports & Exports"}
         </h1>
         <p className="mt-1.5 text-sm text-slate-500">
-          Export clean CSV spreadsheets and formatted institutional PDF reports.
+          {isScoped
+            ? "Export your scoped registration lists as CSV spreadsheets or formatted PDF reports."
+            : "Export clean CSV spreadsheets and formatted institutional PDF reports."}
         </p>
       </div>
 
@@ -173,27 +255,27 @@ export default function Reports() {
         </div>
         <div className="card p-5 flex items-center gap-4">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-            <FileSpreadsheet size={20} />
+            <GraduationCap size={20} />
           </div>
           <div>
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Verified / Approved
+              7TH Grade
             </div>
             <div className="text-2xl font-extrabold text-slate-900">
-              {loading ? "—" : approvedCount}
+              {loading ? "—" : g7Count}
             </div>
           </div>
         </div>
         <div className="card p-5 flex items-center gap-4">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-amber-800">
-            <MapPin size={20} />
+            <GraduationCap size={20} />
           </div>
           <div>
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Districts Represented
+              8TH Grade
             </div>
             <div className="text-2xl font-extrabold text-slate-900">
-              {loading ? "—" : districts}
+              {loading ? "—" : g8Count}
             </div>
           </div>
         </div>
@@ -245,7 +327,7 @@ export default function Reports() {
         <div className="border-b border-[#e8eeea] px-6 py-4">
           <h3 className="text-sm font-bold text-slate-900">Student export preview</h3>
           <p className="text-xs text-slate-500">
-            Showing up to the first 10 records from the student export dataset
+            Showing up to the first 10 records from your export dataset
           </p>
         </div>
         <div className="overflow-x-auto">
@@ -254,10 +336,10 @@ export default function Reports() {
               <tr>
                 <th>ID</th>
                 <th>Full Name</th>
-                <th>Grade</th>
-                <th>District</th>
-                <th>Guardian</th>
-                <th>Status</th>
+                <th>Age</th>
+                <th>Gender</th>
+                <th>To Class</th>
+                <th>Parent Mobile</th>
               </tr>
             </thead>
             <tbody>
@@ -269,10 +351,10 @@ export default function Reports() {
                     </span>
                   </td>
                   <td className="font-semibold text-slate-900">{s.full_name}</td>
+                  <td>{s.age_calc || "—"}</td>
+                  <td>{s.gender || "—"}</td>
                   <td>{s.class_grade || "—"}</td>
-                  <td>{s.district || "—"}</td>
-                  <td>{s.parent_name || s.parent_phone || "—"}</td>
-                  <td className="capitalize">{s.status}</td>
+                  <td>{s.parent_phone || "—"}</td>
                 </tr>
               ))}
               {!students.length && (

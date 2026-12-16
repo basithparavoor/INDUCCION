@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Users,
@@ -13,6 +13,10 @@ import {
   Plus,
   QrCode,
   CheckCircle2,
+  MapPin,
+  UserCheck,
+  FileSpreadsheet,
+  Lock,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -35,7 +39,10 @@ const statusStyle: Record<string, string> = {
 };
 
 export default function Dashboard() {
-  const { profile, can, isStudentWindowOpen } = useAuth();
+  const { profile, can, isStudentWindowOpen, campWindow } = useAuth();
+  const isDivHead = profile?.role === "divisional_head";
+  const isSubUser = profile?.role === "sub_user";
+
   const [stats, setStats] = useState({
     students: 0,
     teams: 0,
@@ -46,11 +53,65 @@ export default function Dashboard() {
   });
   const [recent, setRecent] = useState<any[]>([]);
   const [statusChart, setStatusChart] = useState<{ name: string; count: number }[]>([]);
+  const [analytics, setAnalytics] = useState<any[]>([]);
+  const [subUsers, setSubUsers] = useState<any[]>([]);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (!profile) return;
+
     (async () => {
+      setLoading(true);
+
+      if (isDivHead) {
+        const [{ data: agg }, { data: subs }, { data: rec }, { count: divCount }] =
+          await Promise.all([
+            supabase.rpc("get_registration_analytics"),
+            supabase
+              .from("profiles")
+              .select("id,full_name,staff_code,zone,division,active")
+              .eq("role", "sub_user")
+              .order("full_name"),
+            supabase
+              .from("students")
+              .select("id,full_name,registration_no,class_grade,zone,registered_by,created_at")
+              .order("created_at", { ascending: false })
+              .limit(6),
+            supabase.from("students").select("*", { count: "exact", head: true }),
+          ]);
+
+        setAnalytics(agg || []);
+        setSubUsers(subs || []);
+        setRecent(rec || []);
+        setStats((prev) => ({
+          ...prev,
+          students:
+            divCount ??
+            (agg || []).reduce((s: number, r: any) => s + Number(r.total || 0), 0),
+        }));
+        setLoading(false);
+        return;
+      }
+
+      if (isSubUser) {
+        const [{ data: rec }, { data: allZone }] = await Promise.all([
+          supabase
+            .from("students")
+            .select("id,full_name,registration_no,class_grade,gender,institution,registered_by,created_at")
+            .order("created_at", { ascending: false })
+            .limit(8),
+          supabase
+            .from("students")
+            .select("id,class_grade,registered_by"),
+        ]);
+        setRecent(rec || []);
+        setAnalytics(allZone || []);
+        setLoading(false);
+        return;
+      }
+
+      // Central Camp / Joint Director / Admin Dashboard
       const [s, t, f, a, r, sess, allStudents] = await Promise.all([
         supabase.from("students").select("*", { count: "exact", head: true }),
         supabase.from("teams").select("*", { count: "exact", head: true }),
@@ -61,7 +122,7 @@ export default function Dashboard() {
           .eq("status", "present"),
         supabase
           .from("students")
-          .select("id,full_name,registration_no,status,district,created_at")
+          .select("id,full_name,registration_no,status,division,created_at")
           .order("created_at", { ascending: false })
           .limit(6),
         supabase.from("sessions").select("*", { count: "exact", head: true }),
@@ -101,8 +162,433 @@ export default function Dashboard() {
       if (s.error) setErr(s.error.message);
       setLoading(false);
     })();
-  }, []);
+  }, [profile, isDivHead, isSubUser]);
 
+  // Divisional Head Derived Data
+  const divMetrics = useMemo(() => {
+    const total = analytics.reduce((s, r) => s + Number(r.total || 0), 0);
+    const direct = analytics
+      .filter((r) => r.registered_by === profile?.id)
+      .reduce((s, r) => s + Number(r.total || 0), 0);
+
+    const zoneMap = new Map<string, { zone: string; total: number; subUsers: string[] }>();
+    const ensureZone = (z: string) => {
+      const k = (z || "Division Direct").trim();
+      if (!zoneMap.has(k)) zoneMap.set(k, { zone: k, total: 0, subUsers: [] });
+      return zoneMap.get(k)!;
+    };
+
+    subUsers.forEach((su) => {
+      if (su.zone) ensureZone(su.zone).subUsers.push(su.full_name);
+    });
+    analytics.forEach((r) => {
+      const z = r.zone && r.zone !== "Unassigned" ? r.zone : "Division Direct";
+      ensureZone(z).total += Number(r.total || 0);
+    });
+
+    const bySubMap = new Map<string, number>();
+    analytics.forEach((r) => {
+      if (r.registered_by) {
+        bySubMap.set(
+          r.registered_by,
+          (bySubMap.get(r.registered_by) || 0) + Number(r.total || 0)
+        );
+      }
+    });
+
+    const zones = Array.from(zoneMap.values()).sort((a, b) => b.total - a.total);
+    const subRows = subUsers.map((su) => ({
+      ...su,
+      count: bySubMap.get(su.id) || 0,
+    }));
+
+    return { total, direct, zones, subRows };
+  }, [analytics, subUsers, profile?.id]);
+
+  // =========================================================================
+  // 1. DIVISIONAL HEAD DEDICATED DASHBOARD
+  // =========================================================================
+  if (isDivHead) {
+    return (
+      <div className="space-y-7">
+        <div className="relative overflow-hidden rounded-2xl border border-[#194d43]/20 bg-gradient-to-r from-[#0e3029] via-forest to-[#185247] p-6 sm:p-8 text-white shadow-elevated">
+          <div className="pointer-events-none absolute -right-12 -top-12 h-56 w-56 rounded-full bg-gold/20 blur-3xl" />
+          <div className="relative z-10 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <div className="inline-flex items-center gap-2 rounded-full border border-gold/30 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-gold-light">
+                <MapPin size={13} />
+                {profile?.division || "Divisional Portal"} ·{" "}
+                {profile?.staff_code || "Divisional Head"}
+              </div>
+              <h1 className="mt-3 font-serif text-3xl sm:text-4xl tracking-tight text-white">
+                {profile?.division || "My Division"} Overview
+              </h1>
+              <p className="mt-1.5 max-w-2xl text-sm text-white/75">
+                Register students in your division, monitor zone-wise progress, and track
+                sub-user counts under your division.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2.5">
+              <Link
+                href="/students"
+                className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-forest shadow-sm transition hover:bg-mint-soft"
+              >
+                {isStudentWindowOpen ? <Plus size={16} /> : <Lock size={15} />}
+                {isStudentWindowOpen ? "Register student" : "Window closed"}
+              </Link>
+              <Link
+                href="/divisions"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-sm transition hover:bg-white/20"
+              >
+                <MapPin size={16} />
+                Monitor Zones
+              </Link>
+              <Link
+                href="/reports"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-sm transition hover:bg-white/20"
+              >
+                <FileSpreadsheet size={16} />
+                Export Reports
+              </Link>
+            </div>
+          </div>
+        </div>
+
+        {campWindow?.registration_window_enabled && (
+          <div
+            className={`rounded-xl border px-4 py-3 text-xs font-semibold ${
+              isStudentWindowOpen
+                ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                : "border-amber-200 bg-amber-50 text-amber-900"
+            }`}
+          >
+            {isStudentWindowOpen
+              ? `Student registration window is OPEN${
+                  campWindow.registration_end_at
+                    ? ` until ${new Date(campWindow.registration_end_at).toLocaleString()}`
+                    : ""
+                }.`
+              : campWindow.registration_window_note ||
+                "Student registration window is currently CLOSED."}
+          </div>
+        )}
+
+        {/* Division KPI Cards */}
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {[
+            {
+              label: "Division Students",
+              val: divMetrics.total,
+              note: profile?.division || "Assigned division",
+              icon: Users,
+              accent: "bg-emerald-50 text-forest border-emerald-100",
+            },
+            {
+              label: "My Direct Entries",
+              val: divMetrics.direct,
+              note: "Registered by your account",
+              icon: UserRoundCheck,
+              accent: "bg-amber-50 text-amber-800 border-amber-100",
+            },
+            {
+              label: "Zones Under Division",
+              val: divMetrics.zones.length,
+              note: "Active zones monitored",
+              icon: MapPin,
+              accent: "bg-sky-50 text-sky-800 border-sky-100",
+            },
+            {
+              label: "Zone Sub-Users",
+              val: divMetrics.subRows.length,
+              note: "Sub-users in your division",
+              icon: UserCheck,
+              accent: "bg-mint-soft text-forest border-emerald-100",
+            },
+          ].map(({ label, val, note, icon: Icon, accent }) => (
+            <div key={label} className="card card-hover p-5">
+              <div className="flex items-start justify-between">
+                <div>
+                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    {label}
+                  </div>
+                  <div className="mt-3 text-3xl font-extrabold text-slate-900">
+                    {loading ? "—" : val}
+                  </div>
+                </div>
+                <div
+                  className={`flex h-11 w-11 items-center justify-center rounded-xl border ${accent}`}
+                >
+                  <Icon size={20} />
+                </div>
+              </div>
+              <div className="mt-3 text-xs text-slate-400">{note}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Zone Monitor + Sub-Users List */}
+        <div className="grid gap-6 xl:grid-cols-3">
+          <div className="card p-6 xl:col-span-2">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Zones in {profile?.division || "My Division"}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Student registrations across zones under you
+                </p>
+              </div>
+              <Link
+                href="/divisions"
+                className="text-xs font-semibold text-forest hover:underline"
+              >
+                Full zone monitor →
+              </Link>
+            </div>
+            <div className="h-56 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={divMetrics.zones} barSize={36}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#edf2ef" vertical={false} />
+                  <XAxis dataKey="zone" tick={{ fontSize: 12 }} axisLine={false} tickLine={false} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 12 }} axisLine={false} tickLine={false} />
+                  <Tooltip />
+                  <Bar dataKey="total" fill="#123D35" radius={[8, 8, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="card overflow-hidden">
+            <div className="border-b border-[#eaf0ec] px-5 py-4">
+              <h2 className="text-base font-bold text-slate-900">Zone Sub-Users</h2>
+              <p className="text-xs text-slate-500">
+                Sub-users reporting in your division
+              </p>
+            </div>
+            <div className="divide-y divide-[#eef2ef] max-h-64 overflow-y-auto">
+              {divMetrics.subRows.length ? (
+                divMetrics.subRows.map((su) => (
+                  <div
+                    key={su.id}
+                    className="flex items-center justify-between px-5 py-3"
+                  >
+                    <div>
+                      <div className="text-sm font-semibold text-slate-900">
+                        {su.full_name}
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        {su.zone || "Unassigned zone"}
+                      </div>
+                    </div>
+                    <span className="rounded-full bg-mint-soft px-2.5 py-0.5 font-mono text-xs font-bold text-forest">
+                      {su.count}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div className="p-6 text-center text-xs text-slate-400">
+                  No zone sub-users assigned under your division yet.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Recent Students in Division */}
+        <div className="card overflow-hidden">
+          <div className="flex items-center justify-between border-b border-[#eaf0ec] px-6 py-4">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Recent Registrations in {profile?.division || "My Division"}
+              </h2>
+              <p className="text-xs text-slate-500">
+                Latest student records from your division and zones
+              </p>
+            </div>
+            <Link
+              href="/students"
+              className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold text-forest hover:bg-mint-soft"
+            >
+              Manage students <ArrowUpRight size={14} />
+            </Link>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="table w-full">
+              <thead>
+                <tr>
+                  <th>Registration ID</th>
+                  <th>Student Name</th>
+                  <th>To Class</th>
+                  <th>Zone</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recent.length ? (
+                  recent.map((x) => (
+                    <tr key={x.id}>
+                      <td>
+                        <span className="rounded-md bg-slate-100 px-2 py-1 font-mono text-xs font-medium text-slate-700">
+                          {x.registration_no || "—"}
+                        </span>
+                      </td>
+                      <td className="font-semibold text-slate-900">{x.full_name}</td>
+                      <td>{x.class_grade || "—"}</td>
+                      <td>{x.zone || "Division Direct"}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={4} className="py-8 text-center text-sm text-slate-400">
+                      {isStudentWindowOpen
+                        ? "No registrations in your division yet."
+                        : "Student records are hidden outside the registration time window."}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 2. ZONE SUB-USER DEDICATED DASHBOARD
+  // =========================================================================
+  if (isSubUser) {
+    const totalZone = analytics.length;
+    const myDirect = analytics.filter((s) => s.registered_by === profile?.id).length;
+    const g7 = analytics.filter((s) => s.class_grade === "7TH").length;
+    const g8 = analytics.filter((s) => s.class_grade === "8TH").length;
+
+    return (
+      <div className="space-y-7">
+        <div className="relative overflow-hidden rounded-2xl border border-[#194d43]/20 bg-gradient-to-r from-[#0e3029] via-forest to-[#185247] p-6 sm:p-8 text-white shadow-elevated">
+          <div className="relative z-10 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <div className="inline-flex items-center gap-2 rounded-full border border-gold/30 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-gold-light">
+                <MapPin size={13} />
+                {[profile?.division, profile?.zone].filter(Boolean).join(" · ") ||
+                  "Zone Registration Desk"}
+              </div>
+              <h1 className="mt-3 font-serif text-3xl sm:text-4xl tracking-tight text-white">
+                {profile?.zone || "Zone"} Registration Portal
+              </h1>
+              <p className="mt-1.5 max-w-2xl text-sm text-white/75">
+                Register, edit, and export students for your assigned zone.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2.5">
+              <Link
+                href="/students"
+                className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-forest shadow-sm transition hover:bg-mint-soft"
+              >
+                {isStudentWindowOpen ? <Plus size={16} /> : <Lock size={15} />}
+                {isStudentWindowOpen ? "Register student" : "Window closed"}
+              </Link>
+              <Link
+                href="/reports"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-sm transition hover:bg-white/20"
+              >
+                <FileSpreadsheet size={16} />
+                Export Report
+              </Link>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div className="card p-5">
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Zone Students
+            </div>
+            <div className="mt-3 text-3xl font-extrabold text-slate-900">
+              {loading ? "—" : totalZone}
+            </div>
+            <div className="mt-2 text-xs text-slate-400">
+              Total in {profile?.zone || "your zone"}
+            </div>
+          </div>
+          <div className="card p-5">
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Registered By Me
+            </div>
+            <div className="mt-3 text-3xl font-extrabold text-forest">
+              {loading ? "—" : myDirect}
+            </div>
+            <div className="mt-2 text-xs text-slate-400">Your direct entries</div>
+          </div>
+          <div className="card p-5">
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Class Breakdown
+            </div>
+            <div className="mt-3 text-2xl font-extrabold text-slate-900">
+              {loading ? "—" : `7TH: ${g7} · 8TH: ${g8}`}
+            </div>
+            <div className="mt-2 text-xs text-slate-400">By target grade</div>
+          </div>
+        </div>
+
+        <div className="card overflow-hidden">
+          <div className="flex items-center justify-between border-b border-[#eaf0ec] px-6 py-4">
+            <h2 className="text-base font-bold text-slate-900">
+              Recent Zone Registrations
+            </h2>
+            <Link
+              href="/students"
+              className="text-xs font-semibold text-forest hover:underline"
+            >
+              Open Student Management →
+            </Link>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="table w-full">
+              <thead>
+                <tr>
+                  <th>Registration ID</th>
+                  <th>Student Name</th>
+                  <th>Gender</th>
+                  <th>To Class</th>
+                  <th>Institution</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recent.length ? (
+                  recent.map((x) => (
+                    <tr key={x.id}>
+                      <td>
+                        <span className="rounded-md bg-slate-100 px-2 py-1 font-mono text-xs font-medium text-slate-700">
+                          {x.registration_no || "—"}
+                        </span>
+                      </td>
+                      <td className="font-semibold text-slate-900">{x.full_name}</td>
+                      <td>{x.gender || "—"}</td>
+                      <td>{x.class_grade || "—"}</td>
+                      <td>{x.institution || "—"}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-sm text-slate-400">
+                      {isStudentWindowOpen
+                        ? "No students registered in your zone yet."
+                        : "Student records are hidden outside the registration time window."}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 3. CENTRAL ADMIN / JOINT DIRECTOR / HR / STAFF DASHBOARD
+  // =========================================================================
   const cards = [
     {
       label: "Registered students",
@@ -140,7 +626,6 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-7">
-      {/* Top Hero Banner */}
       <div className="relative overflow-hidden rounded-2xl border border-[#194d43]/20 bg-gradient-to-r from-[#0e3029] via-forest to-[#185247] p-6 sm:p-8 text-white shadow-elevated">
         <div className="pointer-events-none absolute -right-12 -top-12 h-56 w-56 rounded-full bg-gold/20 blur-3xl" />
         <div className="relative z-10 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
@@ -153,32 +638,31 @@ export default function Dashboard() {
               Camp Operations Command
             </h1>
             <p className="mt-1.5 max-w-2xl text-sm text-white/75">
-              Monitor live student intake, session attendance, team allocation, and
+              Monitor live student intake, division & zone counts, attendance, and
               programme schedules across Thaiba Garden College.
-              {(profile?.division || profile?.zone) && (
-                <span className="ml-2 inline-flex items-center rounded-full border border-gold/40 bg-white/10 px-2.5 py-0.5 text-xs font-semibold text-gold-light">
-                  {[profile.division, profile.zone].filter(Boolean).join(" · ")}
-                </span>
-              )}
             </p>
           </div>
 
           <div className="flex flex-wrap gap-2.5">
-            <Link
-              href="/students"
-              className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-forest shadow-sm transition hover:bg-mint-soft"
-            >
-              <Plus size={16} />
-              {isStudentWindowOpen ? "Register student" : "Student window closed"}
-            </Link>
-            {can("divisions", "view") ? (
+            {can("students", "create") && (
+              <Link
+                href="/students"
+                className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-forest shadow-sm transition hover:bg-mint-soft"
+              >
+                <Plus size={16} />
+                {isStudentWindowOpen ? "Register student" : "Student window closed"}
+              </Link>
+            )}
+            {can("divisions", "view") && (
               <Link
                 href="/divisions"
                 className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-sm transition hover:bg-white/20"
               >
+                <MapPin size={16} />
                 Divisions & Zones
               </Link>
-            ) : (
+            )}
+            {can("attendance", "create") && (
               <Link
                 href="/attendance"
                 className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-sm transition hover:bg-white/20"
@@ -197,7 +681,6 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* KPI Grid */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map(({ label, value, icon: Icon, note, accent }) => (
           <div key={label} className="card card-hover p-5">
@@ -224,9 +707,7 @@ export default function Dashboard() {
         ))}
       </div>
 
-      {/* Main Content Grid */}
       <div className="grid gap-6 xl:grid-cols-3">
-        {/* Left 2 cols: Recent registrations + Registration chart */}
         <div className="space-y-6 xl:col-span-2">
           <div className="card overflow-hidden">
             <div className="flex items-center justify-between border-b border-[#eaf0ec] px-6 py-4">
@@ -252,7 +733,7 @@ export default function Dashboard() {
                   <tr>
                     <th>Student</th>
                     <th>Registration ID</th>
-                    <th>District</th>
+                    <th>Division</th>
                     <th>Status</th>
                   </tr>
                 </thead>
@@ -280,7 +761,7 @@ export default function Dashboard() {
                               {x.registration_no || "—"}
                             </span>
                           </td>
-                          <td className="text-slate-500">{x.district || "—"}</td>
+                          <td className="text-slate-500">{x.division || "—"}</td>
                           <td>
                             <span
                               className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold capitalize ${badge}`}
@@ -303,7 +784,6 @@ export default function Dashboard() {
             </div>
           </div>
 
-          {/* Student Pipeline Chart */}
           <div className="card p-6">
             <div className="flex items-center justify-between mb-4">
               <div>
@@ -349,7 +829,6 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Right Column: Shortcuts & Readiness */}
         <div className="space-y-6">
           <div className="card p-6">
             <h2 className="text-base font-bold text-slate-900">Quick actions</h2>
@@ -358,38 +837,32 @@ export default function Dashboard() {
             </p>
             <div className="space-y-2">
               {[
-                { label: "Register a student", href: "/students", desc: "Add intake record" },
-                ...(can("divisions", "view")
-                  ? [
-                      {
-                        label: "Divisions & Zones",
-                        href: "/divisions",
-                        desc: "Counts by head & sub-user",
-                      },
-                    ]
-                  : []),
-                { label: "Mark attendance", href: "/attendance", desc: "QR or manual check-in" },
-                { label: "Manage teams", href: "/teams", desc: "Assign house leaders" },
-                { label: "Programme schedule", href: "/schedule", desc: "Sessions & venues" },
-                { label: "Reports & exports", href: "/reports", desc: "Download CSV & PDF" },
-              ].map((item) => (
-                <Link
-                  href={item.href}
-                  key={item.href}
-                  className="group flex items-center justify-between rounded-xl border border-transparent bg-[#f7faf8] px-4 py-3 transition hover:border-[#d5e3dc] hover:bg-mint-soft"
-                >
-                  <div>
-                    <div className="text-sm font-semibold text-slate-800 group-hover:text-forest">
-                      {item.label}
+                { label: "Student registry", href: "/students", mod: "students" as const, desc: "View or register students" },
+                { label: "Divisions & Zones", href: "/divisions", mod: "divisions" as const, desc: "Counts by head & sub-user" },
+                { label: "Mark attendance", href: "/attendance", mod: "attendance" as const, desc: "QR or manual check-in" },
+                { label: "Manage teams", href: "/teams", mod: "teams" as const, desc: "Assign house leaders" },
+                { label: "Programme schedule", href: "/schedule", mod: "schedule" as const, desc: "Sessions & venues" },
+                { label: "Reports & exports", href: "/reports", mod: "reports" as const, desc: "Download CSV & PDF" },
+              ]
+                .filter((i) => can(i.mod, "view"))
+                .map((item) => (
+                  <Link
+                    href={item.href}
+                    key={item.href}
+                    className="group flex items-center justify-between rounded-xl border border-transparent bg-[#f7faf8] px-4 py-3 transition hover:border-[#d5e3dc] hover:bg-mint-soft"
+                  >
+                    <div>
+                      <div className="text-sm font-semibold text-slate-800 group-hover:text-forest">
+                        {item.label}
+                      </div>
+                      <div className="text-[11px] text-slate-500">{item.desc}</div>
                     </div>
-                    <div className="text-[11px] text-slate-500">{item.desc}</div>
-                  </div>
-                  <ArrowUpRight
-                    size={16}
-                    className="text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-forest"
-                  />
-                </Link>
-              ))}
+                    <ArrowUpRight
+                      size={16}
+                      className="text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-forest"
+                    />
+                  </Link>
+                ))}
             </div>
           </div>
 

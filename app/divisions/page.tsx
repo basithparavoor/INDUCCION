@@ -46,6 +46,8 @@ type ProfileRow = {
 
 export default function DivisionsPage() {
   const { can, profile } = useAuth();
+  const isDivHead = profile?.role === "divisional_head";
+  const myDivision = (profile?.division || "").trim();
   const canView = can("divisions", "view");
   const canExport = can("divisions", "export");
 
@@ -177,13 +179,28 @@ export default function DivisionsPage() {
 
     profiles.forEach((p) => {
       if (p.role === "sub_user" && (p.division || p.zone)) {
-        const entry = ensure(p.division || "Unassigned", p.zone || "Unassigned");
+        const div = (p.division || "Unassigned").trim();
+        if (isDivHead && myDivision && div.toLowerCase() !== myDivision.toLowerCase()) {
+          return;
+        }
+        const entry = ensure(div, p.zone || "Unassigned");
         entry.subUsers.push(p.full_name);
       }
     });
 
     analytics.forEach((a) => {
-      const entry = ensure(a.division, a.zone);
+      if (
+        isDivHead &&
+        myDivision &&
+        a.division.toLowerCase() !== myDivision.toLowerCase() &&
+        a.division !== "Unassigned"
+      ) {
+        return;
+      }
+      const entry = ensure(
+        isDivHead && myDivision ? myDivision : a.division,
+        a.zone === "Unassigned" && isDivHead ? "Division Direct" : a.zone
+      );
       entry.total += a.total;
       if (a.status === "pending") entry.pending += a.total;
       else if (a.status === "verified") entry.verified += a.total;
@@ -193,7 +210,7 @@ export default function DivisionsPage() {
     return Array.from(map.values())
       .filter((z) => divisionFilter === "all" || z.division === divisionFilter)
       .sort((a, b) => b.total - a.total || a.division.localeCompare(b.division));
-  }, [analytics, profiles, divisionFilter]);
+  }, [analytics, profiles, divisionFilter, isDivHead, myDivision]);
 
   // Per-user counts (Divisional Heads & Sub-Users)
   const userBreakdown = useMemo(() => {
@@ -214,6 +231,16 @@ export default function DivisionsPage() {
 
     return profiles
       .filter((p) => p.role === "divisional_head" || p.role === "sub_user")
+      .filter((p) => {
+        if (!isDivHead) return true;
+        return (
+          p.id === profile?.id ||
+          p.parent_user_id === profile?.id ||
+          (myDivision &&
+            p.role === "sub_user" &&
+            (p.division || "").trim().toLowerCase() === myDivision.toLowerCase())
+        );
+      })
       .filter((p) => divisionFilter === "all" || (p.division || "Unassigned") === divisionFilter)
       .map((p) => {
         const direct = directMap.get(p.id) || 0;
@@ -244,8 +271,10 @@ export default function DivisionsPage() {
   }
 
   const totalStudents = analytics.reduce((s, r) => s + r.total, 0);
-  const headCount = profiles.filter((p) => p.role === "divisional_head").length;
-  const subCount = profiles.filter((p) => p.role === "sub_user").length;
+  const headCount = isDivHead
+    ? 1
+    : profiles.filter((p) => p.role === "divisional_head").length;
+  const subCount = userBreakdown.filter((p) => p.role === "sub_user").length;
 
   const divCols: ExportColumn[] = [
     { key: "division", label: "Division" },
@@ -292,54 +321,76 @@ export default function DivisionsPage() {
               : "Joint Director & Command Analytics"}
           </div>
           <h1 className="mt-1 font-serif text-3xl sm:text-4xl tracking-tight text-slate-900">
-            Divisions, Zones & Sub-User Counts
+            {isDivHead
+              ? `${myDivision || "My Division"} & Zones`
+              : "Divisions, Zones & Sub-User Counts"}
           </h1>
           <p className="mt-1.5 text-sm text-slate-500">
-            Track total student registrations across every division, zone, divisional
-            head, and zone sub-user.
+            {isDivHead
+              ? "Monitor zones and sub-user registration counts under your division."
+              : "Track total student registrations across every division, zone, divisional head, and zone sub-user."}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={divisionFilter}
-            onChange={(e) => setDivisionFilter(e.target.value)}
-            className="input w-auto text-xs font-semibold"
-          >
-            <option value="all">All Divisions</option>
-            {divisionSummary.map((d) => (
-              <option key={d.division} value={d.division}>
-                {d.division}
-              </option>
-            ))}
-          </select>
+          {!isDivHead && (
+            <select
+              value={divisionFilter}
+              onChange={(e) => setDivisionFilter(e.target.value)}
+              className="input w-auto text-xs font-semibold"
+            >
+              <option value="all">All Divisions</option>
+              {divisionSummary.map((d) => (
+                <option key={d.division} value={d.division}>
+                  {d.division}
+                </option>
+              ))}
+            </select>
+          )}
 
           {canExport && (
             <>
+              {!isDivHead && (
+                <button
+                  onClick={() =>
+                    exportRowsToCsv(
+                      divExportRows,
+                      divCols,
+                      "induccion-divisions-summary.csv"
+                    )
+                  }
+                  disabled={!divExportRows.length}
+                  className="btn-secondary"
+                >
+                  <Download size={15} /> Divisions CSV
+                </button>
+              )}
               <button
                 onClick={() =>
                   exportRowsToCsv(
-                    divExportRows,
-                    divCols,
-                    "induccion-divisions-summary.csv"
+                    userExportRows,
+                    userCols,
+                    "induccion-zone-users-counts.csv"
                   )
                 }
-                disabled={!divExportRows.length}
+                disabled={!userExportRows.length}
                 className="btn-secondary"
               >
-                <Download size={15} /> Divisions CSV
+                <Download size={15} /> Counts CSV
               </button>
               <button
                 onClick={() =>
                   exportRowsToPdf(userExportRows, userCols, {
-                    title: "Division, Zone & User Registration Counts",
+                    title: isDivHead
+                      ? `${myDivision || "Division"} Registration Counts`
+                      : "Division, Zone & User Registration Counts",
                     filename: "induccion-division-user-counts.pdf",
                   })
                 }
                 disabled={!userExportRows.length}
                 className="btn-secondary"
               >
-                <FileText size={15} /> Users PDF
+                <FileText size={15} /> PDF
               </button>
             </>
           )}
@@ -396,99 +447,121 @@ export default function DivisionsPage() {
         ))}
       </div>
 
-      {/* Chart + Division Table */}
-      <div className="grid gap-6 xl:grid-cols-5">
-        <div className="card p-6 xl:col-span-2">
+      {/* Chart + Division Table (Divisional Heads see only their zones chart; Joint Director/Admin sees all divisions) */}
+      {!isDivHead ? (
+        <div className="grid gap-6 xl:grid-cols-5">
+          <div className="card p-6 xl:col-span-2">
+            <h2 className="text-base font-bold text-slate-900">
+              Registrations by Division
+            </h2>
+            <p className="text-xs text-slate-500 mb-4">
+              Live student intake across divisions
+            </p>
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={divisionSummary.slice(0, 10)}
+                  layout="vertical"
+                  margin={{ left: 10, right: 16 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#edf2ef" horizontal={false} />
+                  <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
+                  <YAxis
+                    type="category"
+                    dataKey="division"
+                    width={120}
+                    tick={{ fontSize: 11 }}
+                  />
+                  <Tooltip />
+                  <Bar dataKey="total" fill="#123D35" radius={[0, 6, 6, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="card overflow-hidden xl:col-span-3">
+            <div className="flex items-center justify-between border-b border-[#e8eeea] px-6 py-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">Division Breakdown</h2>
+                <p className="text-xs text-slate-500">
+                  Click a division row to filter zones and sub-users below
+                </p>
+              </div>
+              {divisionFilter !== "all" && (
+                <button
+                  onClick={() => setDivisionFilter("all")}
+                  className="text-xs font-semibold text-forest hover:underline"
+                >
+                  Show all divisions
+                </button>
+              )}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="table w-full">
+                <thead>
+                  <tr>
+                    <th>Division</th>
+                    <th>Divisional Head(s)</th>
+                    <th>Sub-Users</th>
+                    <th>Total</th>
+                    <th>Approved</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {divisionSummary.map((d) => (
+                    <tr
+                      key={d.division}
+                      onClick={() =>
+                        setDivisionFilter(
+                          divisionFilter === d.division ? "all" : d.division
+                        )
+                      }
+                      className={`cursor-pointer ${
+                        divisionFilter === d.division ? "bg-mint-soft/70" : ""
+                      }`}
+                    >
+                      <td className="font-bold text-slate-900">{d.division}</td>
+                      <td className="text-xs text-slate-600">
+                        {d.heads.length ? d.heads.join(", ") : "—"}
+                      </td>
+                      <td>{d.subUsersCount}</td>
+                      <td className="font-extrabold text-forest">{d.total}</td>
+                      <td>{d.approved}</td>
+                    </tr>
+                  ))}
+                  {!divisionSummary.length && (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-sm text-slate-400">
+                        {loading ? "Loading division data..." : "No division records yet."}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="card p-6">
           <h2 className="text-base font-bold text-slate-900">
-            Registrations by Division
+            Registrations by Zone ({myDivision || "My Division"})
           </h2>
           <p className="text-xs text-slate-500 mb-4">
-            Live student intake across divisions
+            Live student intake across zones under your division
           </p>
-          <div className="h-64 w-full">
+          <div className="h-56 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={divisionSummary.slice(0, 10)}
-                layout="vertical"
-                margin={{ left: 10, right: 16 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke="#edf2ef" horizontal={false} />
-                <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
-                <YAxis
-                  type="category"
-                  dataKey="division"
-                  width={120}
-                  tick={{ fontSize: 11 }}
-                />
+              <BarChart data={zoneSummary} barSize={38}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#edf2ef" vertical={false} />
+                <XAxis dataKey="zone" tick={{ fontSize: 12 }} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
                 <Tooltip />
-                <Bar dataKey="total" fill="#123D35" radius={[0, 6, 6, 0]} />
+                <Bar dataKey="total" fill="#123D35" radius={[8, 8, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
-
-        <div className="card overflow-hidden xl:col-span-3">
-          <div className="flex items-center justify-between border-b border-[#e8eeea] px-6 py-4">
-            <div>
-              <h2 className="text-base font-bold text-slate-900">Division Breakdown</h2>
-              <p className="text-xs text-slate-500">
-                Click a division row to filter zones and sub-users below
-              </p>
-            </div>
-            {divisionFilter !== "all" && (
-              <button
-                onClick={() => setDivisionFilter("all")}
-                className="text-xs font-semibold text-forest hover:underline"
-              >
-                Show all divisions
-              </button>
-            )}
-          </div>
-          <div className="overflow-x-auto">
-            <table className="table w-full">
-              <thead>
-                <tr>
-                  <th>Division</th>
-                  <th>Divisional Head(s)</th>
-                  <th>Sub-Users</th>
-                  <th>Total</th>
-                  <th>Approved</th>
-                </tr>
-              </thead>
-              <tbody>
-                {divisionSummary.map((d) => (
-                  <tr
-                    key={d.division}
-                    onClick={() =>
-                      setDivisionFilter(
-                        divisionFilter === d.division ? "all" : d.division
-                      )
-                    }
-                    className={`cursor-pointer ${
-                      divisionFilter === d.division ? "bg-mint-soft/70" : ""
-                    }`}
-                  >
-                    <td className="font-bold text-slate-900">{d.division}</td>
-                    <td className="text-xs text-slate-600">
-                      {d.heads.length ? d.heads.join(", ") : "—"}
-                    </td>
-                    <td>{d.subUsersCount}</td>
-                    <td className="font-extrabold text-forest">{d.total}</td>
-                    <td>{d.approved}</td>
-                  </tr>
-                ))}
-                {!divisionSummary.length && (
-                  <tr>
-                    <td colSpan={5} className="py-8 text-center text-sm text-slate-400">
-                      {loading ? "Loading division data..." : "No division records yet."}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
+      )}
 
       {/* Zone Breakdown */}
       <div className="card overflow-hidden">

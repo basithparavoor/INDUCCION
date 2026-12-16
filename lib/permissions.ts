@@ -154,11 +154,11 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
     case "divisional_head":
       return {
         dashboard: readOnly(false),
-        students: { view: true, create: true, edit: true, delete: false, export: true },
+        students: full(),
         divisions: readOnly(true),
         attendance: none(),
         teams: none(),
-        schedule: readOnly(false),
+        schedule: none(),
         staff: none(),
         reports: readOnly(true),
         users: none(),
@@ -166,13 +166,13 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
     case "sub_user":
       return {
         dashboard: readOnly(false),
-        students: { view: true, create: true, edit: true, delete: false, export: true },
+        students: full(),
         divisions: none(),
         attendance: none(),
         teams: none(),
-        schedule: readOnly(false),
+        schedule: none(),
         staff: none(),
-        reports: none(),
+        reports: readOnly(true),
         users: none(),
       };
     case "registration":

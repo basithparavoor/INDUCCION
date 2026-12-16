@@ -436,20 +436,33 @@ export default function Students() {
     { key: "parent_name", label: "Parent Name" },
     { key: "parent_phone", label: "Parent Mobile" },
     { key: "emergency_phone", label: "Emergency Contact" },
-    { key: "division", label: "Division", defaultVisible: false },
-    { key: "zone", label: "Zone", defaultVisible: false },
-    {
-      key: "team_id",
-      label: "Assigned Team",
-      defaultVisible: false,
-      format: (v) => (v ? teamMap.get(v) || v : ""),
-    },
-    {
-      key: "registered_by",
-      label: "Registered By",
-      defaultVisible: false,
-      format: (v) => (v ? registrarNames.get(v) || v : ""),
-    },
+    ...(isCentralAdmin
+      ? [
+          { key: "division", label: "Division", defaultVisible: false },
+          { key: "zone", label: "Zone", defaultVisible: false },
+          {
+            key: "team_id",
+            label: "Assigned Team",
+            defaultVisible: false,
+            format: (v: any) => (v ? teamMap.get(v) || v : ""),
+          },
+          {
+            key: "registered_by",
+            label: "Registered By",
+            defaultVisible: false,
+            format: (v: any) => (v ? registrarNames.get(v) || v : ""),
+          },
+        ]
+      : isDivHead
+      ? [
+          { key: "zone", label: "Zone" },
+          {
+            key: "registered_by",
+            label: "Registered By",
+            format: (v: any) => (v ? registrarNames.get(v) || v : ""),
+          },
+        ]
+      : []),
   ];
 
   const fields: ModuleField[] = [

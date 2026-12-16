@@ -280,11 +280,15 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                 <div className="space-y-1">
                   {visibleItems.map(({ label, href, icon: Icon }) => {
                     const active = path === href;
+                    const displayLabel =
+                      href === "/divisions" && profile?.role === "divisional_head"
+                        ? "My Division & Zones"
+                        : label;
                     return (
                       <Link
                         key={href}
                         href={href}
-                        title={collapsed ? label : undefined}
+                        title={collapsed ? displayLabel : undefined}
                         onClick={() => setOpen(false)}
                         className={`group flex items-center rounded-xl transition-all duration-150 ${
                           collapsed
@@ -305,7 +309,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                                 : "text-white/60 transition-colors group-hover:text-gold-light"
                             }`}
                           />
-                          {!collapsed && <span className="truncate">{label}</span>}
+                          {!collapsed && <span className="truncate">{displayLabel}</span>}
                         </span>
                         {!collapsed && active && (
                           <ChevronRight size={14} className="text-gold shrink-0" />
@@ -422,6 +426,10 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                 {pinnedItems.map((item) => {
                   const isActive = path === item.href;
                   const bind = config.bindings[item.id];
+                  const shortLabel =
+                    item.href === "/divisions" && profile?.role === "divisional_head"
+                      ? "My Zones"
+                      : item.label.replace("Go to ", "");
                   return (
                     <Link
                       key={item.id}
@@ -432,7 +440,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                           : "text-slate-600 hover:bg-mint-soft hover:text-forest"
                       }`}
                     >
-                      <span>{item.label.replace("Go to ", "")}</span>
+                      <span>{shortLabel}</span>
                       {bind && (
                         <span
                           className={`text-[10px] ${
