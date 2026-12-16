@@ -508,3 +508,124 @@ begin
 end;
 $$;
 grant execute on function public.mark_student_arrival(uuid[], boolean) to authenticated;
+
+-- Team-specific periods, assigned teachers, team mentor access, and set time windows
+create table if not exists public.camp_periods (
+  id uuid primary key default gen_random_uuid(),
+  camp_id uuid references public.camps(id) on delete cascade default public.default_camp_id(),
+  team_id uuid references public.teams(id) on delete cascade,
+  period_date date not null default (now() at time zone 'Asia/Kolkata')::date,
+  period_name text not null,
+  start_time time not null,
+  end_time time not null,
+  teacher_id uuid references public.profiles(id) on delete set null,
+  teacher_name text,
+  allow_team_mentor boolean not null default true,
+  enforce_time_window boolean not null default true,
+  venue text,
+  created_at timestamptz not null default now()
+);
+
+alter table public.camp_periods enable row level security;
+
+drop policy if exists "staff read camp_periods" on public.camp_periods;
+create policy "staff read camp_periods" on public.camp_periods
+  for select to authenticated using (public.can_read_camp());
+
+drop policy if exists "admin manage camp_periods" on public.camp_periods;
+create policy "admin manage camp_periods" on public.camp_periods
+  for all to authenticated
+  using (public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[]))
+  with check (public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[]));
+
+grant select, insert, update, delete on public.camp_periods to authenticated;
+grant all on public.camp_periods to service_role;
+
+alter table public.attendance_records add column if not exists period_id uuid references public.camp_periods(id) on delete set null;
+create unique index if not exists attendance_records_student_period_uidx
+  on public.attendance_records(student_id, period_id) where period_id is not null;
+
+create or replace function public.can_mark_period_attendance(p_period_id uuid, p_student_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.camp_periods cp
+    join public.students s on s.id = p_student_id
+    join public.profiles me on me.id = auth.uid() and me.active = true
+    left join public.teams t on t.id = s.team_id
+    where cp.id = p_period_id
+      and (cp.team_id is null or s.team_id = cp.team_id)
+      and (
+        me.role in ('super_admin', 'camp_director', 'camp_coordinator')
+        or (
+          (
+            cp.teacher_id = auth.uid()
+            or (cp.allow_team_mentor = true and t.mentor_id = auth.uid())
+          )
+          and (
+            cp.enforce_time_window = false
+            or (
+              (now() at time zone 'Asia/Kolkata')::date = cp.period_date
+              and (now() at time zone 'Asia/Kolkata')::time >= cp.start_time
+              and (now() at time zone 'Asia/Kolkata')::time <= cp.end_time
+            )
+          )
+        )
+      )
+  );
+$$;
+
+drop policy if exists "staff mark attendance" on public.attendance_records;
+create policy "staff mark attendance" on public.attendance_records
+  for insert to authenticated
+  with check (
+    public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[])
+    or (
+      period_id is not null
+      and public.can_mark_period_attendance(period_id, student_id)
+    )
+    or (
+      period_id is null
+      and (
+        public.has_role(array['registration','team_mentor','department_supervisor','academic']::public.app_role[])
+        or public.has_module_access('attendance','edit')
+      )
+    )
+  );
+
+drop policy if exists "staff update attendance" on public.attendance_records;
+create policy "staff update attendance" on public.attendance_records
+  for update to authenticated
+  using (
+    public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[])
+    or (
+      period_id is not null
+      and public.can_mark_period_attendance(period_id, student_id)
+    )
+    or (
+      period_id is null
+      and (
+        public.has_role(array['registration','team_mentor','department_supervisor','academic']::public.app_role[])
+        or public.has_module_access('attendance','edit')
+      )
+    )
+  )
+  with check (
+    public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[])
+    or (
+      period_id is not null
+      and public.can_mark_period_attendance(period_id, student_id)
+    )
+    or (
+      period_id is null
+      and (
+        public.has_role(array['registration','team_mentor','department_supervisor','academic']::public.app_role[])
+        or public.has_module_access('attendance','edit')
+      )
+    )
+  );

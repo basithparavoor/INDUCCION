@@ -16,6 +16,11 @@ import {
   Trash2,
   X,
   UserCheck,
+  Clock,
+  Plus,
+  Pencil,
+  Lock,
+  BookOpen,
 } from "lucide-react";
 
 const presets = [
@@ -25,22 +30,92 @@ const presets = [
   "Evening Reflection",
 ];
 
+type TeamRow = {
+  id: string;
+  code: string;
+  name: string;
+  mentor_id: string | null;
+};
+
+type TeacherProfile = {
+  id: string;
+  full_name: string;
+  email: string | null;
+  role: string;
+};
+
+type PeriodRow = {
+  id: string;
+  team_id: string | null;
+  period_date: string;
+  period_name: string;
+  start_time: string;
+  end_time: string;
+  teacher_id: string | null;
+  teacher_name: string | null;
+  allow_team_mentor: boolean;
+  enforce_time_window: boolean;
+  venue: string | null;
+};
+
+function getNowIst() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date());
+  const get = (t: string) => parts.find((p) => p.type === t)?.value || "";
+  const hh = get("hour") === "24" ? "00" : get("hour");
+  return {
+    dateStr: `${get("year")}-${get("month")}-${get("day")}`,
+    timeStr: `${hh}:${get("minute")}:${get("second")}`,
+  };
+}
+
+function fmtTimeShort(t: string | null | undefined) {
+  if (!t) return "";
+  return t.slice(0, 5);
+}
+
+function isWithinPeriodWindow(p: PeriodRow, nowIst: { dateStr: string; timeStr: string }) {
+  if (!p.enforce_time_window) return true;
+  if (nowIst.dateStr !== p.period_date) return false;
+  const start = p.start_time.length === 5 ? `${p.start_time}:00` : p.start_time;
+  const end = p.end_time.length === 5 ? `${p.end_time}:59` : p.end_time;
+  return nowIst.timeStr >= start && nowIst.timeStr <= end;
+}
+
 export default function Attendance() {
   const { can, profile } = useAuth();
   const canEdit = can("attendance", "edit");
   const canDelete = can("attendance", "delete");
   const canExport = can("attendance", "export");
-  const canManageArrival =
+
+  const isCentralAdmin =
     profile?.role === "super_admin" ||
     profile?.role === "camp_director" ||
-    profile?.role === "camp_coordinator" ||
-    profile?.role === "registration" ||
-    canEdit;
+    profile?.role === "camp_coordinator";
 
-  const [mode, setMode] = useState<"arrival" | "session">("session");
+  const canManagePeriods =
+    isCentralAdmin || profile?.role === "academic";
+
+  const canManageArrival =
+    isCentralAdmin || profile?.role === "registration";
+
+  const [mode, setMode] = useState<"session" | "arrival" | "periods">("session");
   const [students, setStudents] = useState<any[]>([]);
+  const [teams, setTeams] = useState<TeamRow[]>([]);
+  const [teachers, setTeachers] = useState<TeacherProfile[]>([]);
+  const [periods, setPeriods] = useState<PeriodRow[]>([]);
+
+  const [selectedPeriodId, setSelectedPeriodId] = useState<string>("custom");
   const [session, setSession] = useState("General attendance");
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => getNowIst().dateStr);
   const [status, setStatus] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(
     null
@@ -49,55 +124,229 @@ export default function Attendance() {
   const [search, setSearch] = useState("");
   const [attStatusFilter, setAttStatusFilter] = useState("all");
   const [divisionFilter, setDivisionFilter] = useState("all");
+  const [teamFilter, setTeamFilter] = useState("all");
   const [genderFilter, setGenderFilter] = useState("all");
+  const [nowIst, setNowIst] = useState(() => getNowIst());
 
-  const loadStudents = () => {
-    supabase
-      .from("students")
-      .select("id,full_name,registration_no,gender,division,zone,arrived,arrived_at")
-      .order("full_name")
-      .then(({ data }) => setStudents(data || []));
+  // Admin Period Manager Modal & Filters
+  const [periodTeamFilter, setPeriodTeamFilter] = useState("all");
+  const [periodDateFilter, setPeriodDateFilter] = useState("all");
+  const [periodModalOpen, setPeriodModalOpen] = useState(false);
+  const [editingPeriodId, setEditingPeriodId] = useState<string | null>(null);
+  const [pTeamId, setPTeamId] = useState("");
+  const [pName, setPName] = useState("");
+  const [pDate, setPDate] = useState(() => getNowIst().dateStr);
+  const [pStart, setPStart] = useState("09:00");
+  const [pEnd, setPEnd] = useState("10:00");
+  const [pTeacherId, setPTeacherId] = useState("");
+  const [pTeacherName, setPTeacherName] = useState("");
+  const [pVenue, setPVenue] = useState("");
+  const [pAllowMentor, setPAllowMentor] = useState(true);
+  const [pEnforceWindow, setPEnforceWindow] = useState(true);
+  const [savingPeriod, setSavingPeriod] = useState(false);
+
+  useEffect(() => {
+    const id = setInterval(() => setNowIst(getNowIst()), 30000);
+    return () => clearInterval(id);
+  }, []);
+
+  const loadAllBaseData = async () => {
+    const [{ data: st }, { data: tm }, { data: profs }, { data: per }] =
+      await Promise.all([
+        supabase
+          .from("students")
+          .select("id,full_name,registration_no,gender,division,zone,team_id,arrived,arrived_at")
+          .order("full_name"),
+        supabase
+          .from("teams")
+          .select("id,code,name,mentor_id")
+          .order("code"),
+        supabase
+          .from("profiles")
+          .select("id,full_name,email,role")
+          .eq("active", true)
+          .order("full_name"),
+        supabase
+          .from("camp_periods")
+          .select("*")
+          .order("period_date", { ascending: true })
+          .order("start_time", { ascending: true }),
+      ]);
+
+    setStudents(st || []);
+    setTeams((tm as TeamRow[]) || []);
+    setTeachers((profs as TeacherProfile[]) || []);
+    setPeriods((per as PeriodRow[]) || []);
   };
 
   useEffect(() => {
-    loadStudents();
+    loadAllBaseData();
   }, []);
 
-  const loadSessionStatus = () => {
+  const teamMap = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams]);
+  const teacherMap = useMemo(
+    () => new Map(teachers.map((t) => [t.id, t])),
+    [teachers]
+  );
+
+  // Periods relevant to current user
+  const visiblePeriods = useMemo(() => {
+    if (isCentralAdmin || profile?.role === "academic") return periods;
+    if (!profile?.id) return [];
+    return periods.filter((p) => {
+      if (p.teacher_id === profile.id) return true;
+      if (p.allow_team_mentor && p.team_id) {
+        const tm = teamMap.get(p.team_id);
+        if (tm?.mentor_id === profile.id) return true;
+      }
+      if (p.allow_team_mentor && !p.team_id) {
+        return teams.some((t) => t.mentor_id === profile.id);
+      }
+      return false;
+    });
+  }, [periods, isCentralAdmin, profile?.id, profile?.role, teamMap, teams]);
+
+  // Auto-select open or first assigned period for non-admin teachers / mentors
+  useEffect(() => {
+    if (isCentralAdmin) return;
+    if (selectedPeriodId !== "custom") return;
+    if (!visiblePeriods.length) return;
+    const activeOpen = visiblePeriods.find((p) => isWithinPeriodWindow(p, nowIst));
+    setSelectedPeriodId((activeOpen || visiblePeriods[0]).id);
+  }, [isCentralAdmin, visiblePeriods, selectedPeriodId, nowIst]);
+
+  const selectedPeriod = useMemo(
+    () =>
+      selectedPeriodId !== "custom"
+        ? periods.find((p) => p.id === selectedPeriodId) || null
+        : null,
+    [periods, selectedPeriodId]
+  );
+
+  const selectedPeriodTeam = selectedPeriod?.team_id
+    ? teamMap.get(selectedPeriod.team_id) || null
+    : null;
+
+  const isPeriodOpenNow = selectedPeriod
+    ? isWithinPeriodWindow(selectedPeriod, nowIst)
+    : true;
+
+  const isAssignedToSelectedPeriod = useMemo(() => {
+    if (!selectedPeriod || !profile?.id) return false;
+    if (selectedPeriod.teacher_id === profile.id) return true;
+    if (selectedPeriod.allow_team_mentor) {
+      if (selectedPeriodTeam?.mentor_id === profile.id) return true;
+      if (!selectedPeriod.team_id && teams.some((t) => t.mentor_id === profile.id)) {
+        return true;
+      }
+    }
+    return false;
+  }, [selectedPeriod, selectedPeriodTeam, profile?.id, teams]);
+
+  const canMarkSelectedPeriod = selectedPeriod
+    ? isCentralAdmin || (isAssignedToSelectedPeriod && isPeriodOpenNow)
+    : canEdit;
+
+  const effectiveSessionLabel = selectedPeriod
+    ? `${selectedPeriod.period_name}${selectedPeriodTeam ? ` · ${selectedPeriodTeam.code}` : ""}`
+    : session.trim() || "General attendance";
+
+  const effectiveDate = selectedPeriod ? selectedPeriod.period_date : date;
+
+  const loadSessionStatus = async () => {
+    if (selectedPeriod) {
+      const { data } = await supabase
+        .from("attendance_records")
+        .select("student_id,status")
+        .eq("period_id", selectedPeriod.id);
+      const map: Record<string, string> = {};
+      (data || []).forEach((row) => {
+        map[row.student_id] = row.status;
+      });
+      setStatus(map);
+      return;
+    }
+
     const label = session.trim() || "General attendance";
-    supabase
+    const { data } = await supabase
       .from("attendance_records")
       .select("student_id,status")
+      .is("period_id", null)
       .eq("session_label", label)
-      .eq("attendance_date", date)
-      .then(({ data }) => {
-        const map: Record<string, string> = {};
-        (data || []).forEach((row) => {
-          map[row.student_id] = row.status;
-        });
-        setStatus(map);
-      });
+      .eq("attendance_date", date);
+    const map: Record<string, string> = {};
+    (data || []).forEach((row) => {
+      map[row.student_id] = row.status;
+    });
+    setStatus(map);
   };
 
   useEffect(() => {
     loadSessionStatus();
-  }, [session, date]);
+  }, [selectedPeriod?.id, session, date]);
 
   const mark = async (id: string, value: string, studentName?: string) => {
+    if (selectedPeriod && !canMarkSelectedPeriod) {
+      setFeedback({
+        type: "err",
+        text: !isAssignedToSelectedPeriod
+          ? "Only the assigned teacher or team mentor can mark attendance for this period."
+          : `Attendance window is locked. Allowed time: ${selectedPeriod.period_date} (${fmtTimeShort(selectedPeriod.start_time)}–${fmtTimeShort(selectedPeriod.end_time)}).`,
+      });
+      return;
+    }
+
     setStatus((s) => ({ ...s, [id]: value }));
     const { data: user } = await supabase.auth.getUser();
-    const { error } = await supabase.from("attendance_records").upsert(
-      {
-        student_id: id,
-        session_label: session.trim() || "General attendance",
-        attendance_date: date,
-        status: value,
-        marked_by: user.user?.id,
-      },
-      { onConflict: "student_id,session_label,attendance_date" }
-    );
+
+    let error: any = null;
+    if (selectedPeriod) {
+      const { data: existing } = await supabase
+        .from("attendance_records")
+        .select("id")
+        .eq("student_id", id)
+        .eq("period_id", selectedPeriod.id)
+        .maybeSingle();
+
+      if (existing?.id) {
+        const res = await supabase
+          .from("attendance_records")
+          .update({
+            status: value,
+            marked_by: user.user?.id,
+            session_label: effectiveSessionLabel,
+            attendance_date: effectiveDate,
+          })
+          .eq("id", existing.id);
+        error = res.error;
+      } else {
+        const res = await supabase.from("attendance_records").insert({
+          student_id: id,
+          period_id: selectedPeriod.id,
+          session_label: effectiveSessionLabel,
+          attendance_date: effectiveDate,
+          status: value,
+          marked_by: user.user?.id,
+        });
+        error = res.error;
+      }
+    } else {
+      const res = await supabase.from("attendance_records").upsert(
+        {
+          student_id: id,
+          session_label: effectiveSessionLabel,
+          attendance_date: effectiveDate,
+          status: value,
+          marked_by: user.user?.id,
+        },
+        { onConflict: "student_id,session_label,attendance_date" }
+      );
+      error = res.error;
+    }
+
     if (error) {
       setFeedback({ type: "err", text: error.message });
+      loadSessionStatus();
     } else {
       setFeedback({
         type: "ok",
@@ -109,12 +358,20 @@ export default function Attendance() {
   };
 
   const clearMark = async (id: string, studentName: string) => {
-    const { error } = await supabase
-      .from("attendance_records")
-      .delete()
-      .eq("student_id", id)
-      .eq("session_label", session.trim() || "General attendance")
-      .eq("attendance_date", date);
+    const query = selectedPeriod
+      ? supabase
+          .from("attendance_records")
+          .delete()
+          .eq("student_id", id)
+          .eq("period_id", selectedPeriod.id)
+      : supabase
+          .from("attendance_records")
+          .delete()
+          .eq("student_id", id)
+          .eq("session_label", effectiveSessionLabel)
+          .eq("attendance_date", effectiveDate);
+
+    const { error } = await query;
     if (error) {
       setFeedback({ type: "err", text: error.message });
     } else {
@@ -145,7 +402,7 @@ export default function Attendance() {
     });
     if (error) {
       setFeedback({ type: "err", text: error.message });
-      loadStudents();
+      loadAllBaseData();
     } else {
       setFeedback({
         type: "ok",
@@ -183,8 +440,98 @@ export default function Attendance() {
       });
       return;
     }
+    if (selectedPeriod?.team_id && s.team_id !== selectedPeriod.team_id) {
+      setFeedback({
+        type: "err",
+        text: `${s.full_name} does not belong to ${selectedPeriodTeam?.name || "this period's team"}.`,
+      });
+      return;
+    }
     await mark(s.id, "present", s.full_name);
     setQr("");
+  };
+
+  // Period CRUD (Admin / Academic)
+  const openCreatePeriod = () => {
+    setEditingPeriodId(null);
+    setPTeamId(teams[0]?.id || "");
+    setPName("");
+    setPDate(getNowIst().dateStr);
+    setPStart("09:00");
+    setPEnd("10:00");
+    setPTeacherId("");
+    setPTeacherName("");
+    setPVenue("");
+    setPAllowMentor(true);
+    setPEnforceWindow(true);
+    setPeriodModalOpen(true);
+  };
+
+  const openEditPeriod = (p: PeriodRow) => {
+    setEditingPeriodId(p.id);
+    setPTeamId(p.team_id || "");
+    setPName(p.period_name);
+    setPDate(p.period_date);
+    setPStart(fmtTimeShort(p.start_time));
+    setPEnd(fmtTimeShort(p.end_time));
+    setPTeacherId(p.teacher_id || "");
+    setPTeacherName(p.teacher_name || "");
+    setPVenue(p.venue || "");
+    setPAllowMentor(p.allow_team_mentor);
+    setPEnforceWindow(p.enforce_time_window);
+    setPeriodModalOpen(true);
+  };
+
+  const savePeriod = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pName.trim() || !pDate || !pStart || !pEnd) return;
+    if (pEnd <= pStart) {
+      setFeedback({ type: "err", text: "End time must be after start time." });
+      return;
+    }
+    setSavingPeriod(true);
+    const chosenTeacher = pTeacherId ? teacherMap.get(pTeacherId) : null;
+    const payload = {
+      team_id: pTeamId || null,
+      period_date: pDate,
+      period_name: pName.trim(),
+      start_time: pStart,
+      end_time: pEnd,
+      teacher_id: pTeacherId || null,
+      teacher_name: chosenTeacher?.full_name || pTeacherName.trim() || null,
+      allow_team_mentor: pAllowMentor,
+      enforce_time_window: pEnforceWindow,
+      venue: pVenue.trim() || null,
+    };
+
+    const res = editingPeriodId
+      ? await supabase.from("camp_periods").update(payload).eq("id", editingPeriodId)
+      : await supabase.from("camp_periods").insert(payload);
+
+    setSavingPeriod(false);
+    if (res.error) {
+      setFeedback({ type: "err", text: res.error.message });
+    } else {
+      setPeriodModalOpen(false);
+      setFeedback({
+        type: "ok",
+        text: editingPeriodId
+          ? `Updated period "${pName.trim()}".`
+          : `Created period "${pName.trim()}".`,
+      });
+      await loadAllBaseData();
+    }
+  };
+
+  const deletePeriod = async (p: PeriodRow) => {
+    const { error } = await supabase.from("camp_periods").delete().eq("id", p.id);
+    if (error) {
+      setFeedback({ type: "err", text: error.message });
+    } else {
+      if (selectedPeriodId === p.id) setSelectedPeriodId("custom");
+      setFeedback({ type: "ok", text: `Deleted period "${p.period_name}".` });
+      await loadAllBaseData();
+    }
   };
 
   const arrivedStudents = useMemo(
@@ -192,7 +539,28 @@ export default function Attendance() {
     [students]
   );
 
-  const counts = arrivedStudents.reduce(
+  // Scope session attendance by selectedPeriod team (and arrived status!)
+  const sessionRoster = useMemo(() => {
+    if (!selectedPeriod) return arrivedStudents;
+    return arrivedStudents.filter((s) => {
+      if (selectedPeriod.team_id && s.team_id !== selectedPeriod.team_id) {
+        return false;
+      }
+      // If period applies to All Teams and current user is a Team Mentor (not teacher & not central admin), scope to their mentored team(s)
+      if (
+        !selectedPeriod.team_id &&
+        !isCentralAdmin &&
+        selectedPeriod.teacher_id !== profile?.id &&
+        selectedPeriod.allow_team_mentor
+      ) {
+        const tm = s.team_id ? teamMap.get(s.team_id) : null;
+        return tm?.mentor_id === profile?.id;
+      }
+      return true;
+    });
+  }, [arrivedStudents, selectedPeriod, isCentralAdmin, profile?.id, teamMap]);
+
+  const counts = sessionRoster.reduce(
     (acc, s) => {
       const v = status[s.id];
       if (v && v in acc) acc[v as keyof typeof acc] += 1;
@@ -209,10 +577,17 @@ export default function Attendance() {
     return Array.from(set).sort();
   }, [students]);
 
-  const baseStudents = mode === "arrival" ? students : arrivedStudents;
+  const baseStudents = mode === "arrival" ? students : sessionRoster;
 
   const filtered = baseStudents.filter((s) => {
     if (divisionFilter !== "all" && (s.division || "") !== divisionFilter) return false;
+    if (teamFilter !== "all") {
+      if (teamFilter === "__missing__") {
+        if (s.team_id) return false;
+      } else if (s.team_id !== teamFilter) {
+        return false;
+      }
+    }
     if (genderFilter !== "all" && (s.gender || "").toUpperCase() !== genderFilter) return false;
     if (mode === "arrival") {
       if (attStatusFilter === "arrived" && !s.arrived) return false;
@@ -231,19 +606,42 @@ export default function Attendance() {
     );
   });
 
-  const exportRows = filtered.map((s) => ({
-    registration_no: s.registration_no || "—",
-    full_name: s.full_name,
-    attendance_date: date,
-    session_label: mode === "arrival" ? "Camp Arrival Check-In" : session.trim() || "General attendance",
-    status: mode === "arrival" ? (s.arrived ? "arrived" : "not_arrived") : status[s.id] || "unmarked",
-  }));
+  const periodDates = useMemo(() => {
+    const s = new Set<string>();
+    periods.forEach((p) => s.add(p.period_date));
+    return Array.from(s).sort();
+  }, [periods]);
+
+  const filteredPeriods = useMemo(() => {
+    return periods.filter((p) => {
+      if (periodTeamFilter !== "all" && (p.team_id || "__all__") !== periodTeamFilter) {
+        return false;
+      }
+      if (periodDateFilter !== "all" && p.period_date !== periodDateFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [periods, periodTeamFilter, periodDateFilter]);
+
+  const exportRows = filtered.map((s) => {
+    const tm = s.team_id ? teamMap.get(s.team_id) : null;
+    return {
+      registration_no: s.registration_no || "—",
+      full_name: s.full_name,
+      team: tm ? `${tm.code} · ${tm.name}` : "Unassigned",
+      attendance_date: effectiveDate,
+      session_label: mode === "arrival" ? "Camp Arrival Check-In" : effectiveSessionLabel,
+      status: mode === "arrival" ? (s.arrived ? "arrived" : "not_arrived") : status[s.id] || "unmarked",
+    };
+  });
 
   const exportCols = [
     { key: "registration_no", label: "Registration ID" },
     { key: "full_name", label: "Student Name" },
+    { key: "team", label: "Team" },
     { key: "attendance_date", label: "Date" },
-    { key: "session_label", label: "Session" },
+    { key: "session_label", label: "Period / Session" },
     { key: "status", label: "Status" },
   ];
 
@@ -255,21 +653,21 @@ export default function Attendance() {
             Camp Operations
           </div>
           <h1 className="mt-1 font-serif text-3xl sm:text-4xl tracking-tight text-slate-900">
-            Attendance Desk
+            Attendance & Periods Desk
           </h1>
           <p className="mt-1.5 text-sm text-slate-500">
-            Scan student QR codes, mark session attendance, and export CSV/PDF logs.
+            Check students in on arrival, manage team periods & teachers, and mark time-windowed attendance.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {canExport && (
+          {canExport && mode !== "periods" && (
             <>
               <button
                 onClick={() =>
                   exportRowsToCsv(
                     exportRows,
                     exportCols,
-                    `induccion-attendance-${date}.csv`
+                    `induccion-attendance-${effectiveDate}.csv`
                   )
                 }
                 disabled={!exportRows.length}
@@ -281,8 +679,8 @@ export default function Attendance() {
                 onClick={() =>
                   exportRowsToPdf(exportRows, exportCols, {
                     title: "Attendance Register",
-                    subtitle: `Session: ${session || "General attendance"} · Date: ${date}`,
-                    filename: `induccion-attendance-${date}.pdf`,
+                    subtitle: `Period/Session: ${effectiveSessionLabel} · Date: ${effectiveDate}`,
+                    filename: `induccion-attendance-${effectiveDate}.pdf`,
                   })
                 }
                 disabled={!exportRows.length}
@@ -292,15 +690,22 @@ export default function Attendance() {
               </button>
             </>
           )}
-          <div className="inline-flex items-center gap-2 rounded-xl border border-[#dce6e0] bg-white px-3 py-2 text-xs font-semibold text-slate-600 shadow-sm">
-            <Calendar size={14} className="text-gold" />
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="bg-transparent font-mono text-slate-900 outline-none"
-            />
-          </div>
+          {mode !== "periods" && !selectedPeriod && (
+            <div className="inline-flex items-center gap-2 rounded-xl border border-[#dce6e0] bg-white px-3 py-2 text-xs font-semibold text-slate-600 shadow-sm">
+              <Calendar size={14} className="text-gold" />
+              <input
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="bg-transparent font-mono text-slate-900 outline-none"
+              />
+            </div>
+          )}
+          {canManagePeriods && mode === "periods" && (
+            <button type="button" onClick={openCreatePeriod} className="btn">
+              <Plus size={16} /> Add Period
+            </button>
+          )}
         </div>
       </div>
 
@@ -319,7 +724,7 @@ export default function Attendance() {
                 : "bg-white text-slate-600 hover:bg-mint-soft"
             }`}
           >
-            Session Attendance (Arrived: {arrivedStudents.length})
+            Period & Session Attendance ({sessionRoster.length})
           </button>
           {canManageArrival && (
             <button
@@ -338,447 +743,1016 @@ export default function Attendance() {
               Camp Arrival Check-In ({arrivedStudents.length}/{students.length})
             </button>
           )}
+          {canManagePeriods && (
+            <button
+              type="button"
+              onClick={() => setMode("periods")}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                mode === "periods"
+                  ? "bg-forest text-white shadow-sm"
+                  : "bg-white text-slate-600 hover:bg-mint-soft"
+              }`}
+            >
+              <BookOpen size={15} />
+              Periods & Teachers ({periods.length})
+            </button>
+          )}
         </div>
         {mode === "session" && (
           <span className="text-xs text-slate-500">
-            Showing only students marked <strong>Arrived</strong> at camp
+            Showing only <strong>Arrived</strong> students · IST Now:{" "}
+            <span className="font-mono font-semibold">{nowIst.timeStr.slice(0, 5)}</span>
           </span>
         )}
       </div>
 
-      {/* Live Summary Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-        {[
-          {
-            label: mode === "arrival" ? "Registered Students" : "Arrived Students",
-            val: mode === "arrival" ? students.length : arrivedStudents.length,
-            cls: "text-slate-900",
-          },
-          { label: "Present", val: counts.present, cls: "text-emerald-700" },
-          { label: "Absent", val: counts.absent, cls: "text-red-700" },
-          { label: "Late", val: counts.late, cls: "text-amber-700" },
-          { label: "Excused", val: counts.excused, cls: "text-sky-700" },
-        ].map((item) => (
-          <div key={item.label} className="card px-4 py-3.5">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {item.label}
-            </div>
-            <div className={`mt-1 text-2xl font-extrabold ${item.cls}`}>
-              {item.val}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Scanner & Session Cards */}
-      <div className="grid gap-5 lg:grid-cols-2">
-        <div className="card p-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-mint-soft text-forest">
-              <QrCode size={18} />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">
-                {mode === "arrival"
-                  ? "QR Camp Arrival Check-In"
-                  : "QR / Registration Scanner"}
-              </h2>
-              <p className="text-xs text-slate-500">
-                {mode === "arrival"
-                  ? "Scan student ID card QR or enter ID to mark as Arrived at camp"
-                  : "Scan barcode/QR or type registration ID (e.g. IND26-00001)"}
-              </p>
-            </div>
-          </div>
-          <form onSubmit={scan} className="mt-4 flex gap-2.5">
-            <input
-              className="input font-mono"
-              value={qr}
-              onChange={(e) => setQr(e.target.value)}
-              placeholder="IND26-00001"
-              disabled={mode === "arrival" ? !canManageArrival : !canEdit}
-            />
-            <button
-              disabled={mode === "arrival" ? !canManageArrival : !canEdit}
-              className="btn whitespace-nowrap"
-            >
-              {mode === "arrival" ? "Mark Arrived" : "Mark Present"}
-            </button>
-          </form>
-        </div>
-
-        <div className="card p-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-800">
-              <ClipboardCheck size={18} />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">Active Session</h2>
-              <p className="text-xs text-slate-500">
-                Each mark is saved under this session label for {date}
-              </p>
-            </div>
-          </div>
-          <input
-            className="input mt-4"
-            value={session}
-            onChange={(e) => setSession(e.target.value)}
-            placeholder="e.g. Day 1 – Orientation"
-          />
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            {presets.map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => setSession(p)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                  session === p
-                    ? "bg-forest text-white"
-                    : "bg-slate-100 text-slate-600 hover:bg-mint-soft hover:text-forest"
-                }`}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
       {feedback && (
         <div
-          className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium ${
+          className={`flex items-center justify-between gap-2 rounded-xl border px-4 py-3 text-sm font-medium ${
             feedback.type === "ok"
               ? "border-emerald-200 bg-emerald-50 text-emerald-900"
               : "border-red-200 bg-red-50 text-red-800"
           }`}
         >
-          {feedback.type === "ok" ? (
-            <CheckCircle2 size={16} className="text-emerald-600" />
-          ) : (
-            <AlertCircle size={16} className="text-red-600" />
-          )}
-          {feedback.text}
+          <span className="flex items-center gap-2">
+            {feedback.type === "ok" ? (
+              <CheckCircle2 size={16} className="text-emerald-600" />
+            ) : (
+              <AlertCircle size={16} className="text-red-600" />
+            )}
+            {feedback.text}
+          </span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="rounded-lg p-1 opacity-60 hover:opacity-100"
+          >
+            <X size={14} />
+          </button>
         </div>
       )}
 
-      {/* Register Table */}
-      <div className="card overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8eeea] px-5 py-3.5">
-          <div className="font-bold text-sm text-slate-900">
-            {mode === "arrival"
-              ? "Camp arrival check-in list"
-              : "Student attendance register"}{" "}
-            <span className="ml-1 font-normal text-slate-400">
-              ({filtered.length} students)
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-2 rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-1.5">
-              <Search size={14} className="text-slate-400" />
-              <input
-                className="bg-transparent text-xs outline-none placeholder:text-slate-400"
-                placeholder="Filter student or ID..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </div>
-
-            <select
-              value={attStatusFilter}
-              onChange={(e) => setAttStatusFilter(e.target.value)}
-              className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
-            >
-              <option value="all">
-                {mode === "arrival" ? "All Arrival Statuses" : "All Statuses"}
-              </option>
-              {mode === "arrival" ? (
-                <>
-                  <option value="arrived">Arrived</option>
-                  <option value="not_arrived">Not Arrived</option>
-                </>
-              ) : (
-                <>
-                  <option value="unmarked">Unmarked</option>
-                  <option value="present">Present</option>
-                  <option value="absent">Absent</option>
-                  <option value="late">Late</option>
-                  <option value="excused">Excused</option>
-                </>
-              )}
-            </select>
-
-            {divisionOptions.length > 1 && (
+      {/* ADMIN PERIODS & TEACHERS MANAGER TAB */}
+      {mode === "periods" ? (
+        <div className="space-y-4">
+          <div className="card p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
               <select
-                value={divisionFilter}
-                onChange={(e) => setDivisionFilter(e.target.value)}
-                className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+                value={periodTeamFilter}
+                onChange={(e) => setPeriodTeamFilter(e.target.value)}
+                className="input w-auto text-xs font-semibold"
               >
-                <option value="all">All Divisions</option>
-                {divisionOptions.map((d) => (
+                <option value="all">All Teams</option>
+                <option value="__all__">All Teams (Shared Period)</option>
+                {teams.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.code} · {t.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={periodDateFilter}
+                onChange={(e) => setPeriodDateFilter(e.target.value)}
+                className="input w-auto text-xs font-semibold"
+              >
+                <option value="all">All Dates</option>
+                {periodDates.map((d) => (
                   <option key={d} value={d}>
                     {d}
                   </option>
                 ))}
               </select>
-            )}
+            </div>
+            <button type="button" onClick={openCreatePeriod} className="btn text-xs">
+              <Plus size={14} /> Add Period & Teacher
+            </button>
+          </div>
 
-            <select
-              value={genderFilter}
-              onChange={(e) => setGenderFilter(e.target.value)}
-              className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
-            >
-              <option value="all">All Genders</option>
-              <option value="MALE">MALE</option>
-              <option value="FEMALE">FEMALE</option>
-            </select>
+          <div className="card overflow-hidden">
+            {/* Mobile Cards */}
+            <div className="md:hidden divide-y divide-[#eef2ef]">
+              {filteredPeriods.map((p) => {
+                const tm = p.team_id ? teamMap.get(p.team_id) : null;
+                const tchr = p.teacher_id ? teacherMap.get(p.teacher_id) : null;
+                const mentor = tm?.mentor_id ? teacherMap.get(tm.mentor_id) : null;
+                const openNow = isWithinPeriodWindow(p, nowIst);
+                return (
+                  <div key={p.id} className="p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-sm text-slate-900">
+                          {p.period_name}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-[11px] font-semibold text-forest">
+                            {tm ? `${tm.code} · ${tm.name}` : "All Teams"}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              openNow
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-slate-100 text-slate-500"
+                            }`}
+                          >
+                            {openNow ? "Live Now" : "Scheduled"}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEditPeriod(p)}
+                          className="rounded-lg p-1.5 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
+                        >
+                          <Pencil size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deletePeriod(p)}
+                          className="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#f8faf9] p-3 text-xs">
+                      <div>
+                        <span className="text-[10px] uppercase text-slate-400 block">
+                          Date & Time
+                        </span>
+                        <span className="font-mono font-semibold text-slate-800">
+                          {p.period_date} · {fmtTimeShort(p.start_time)}–{fmtTimeShort(p.end_time)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase text-slate-400 block">
+                          Assigned Teacher
+                        </span>
+                        <span className="font-medium text-slate-800">
+                          {tchr?.full_name || p.teacher_name || "—"}
+                        </span>
+                      </div>
+                      <div className="col-span-2 flex items-center justify-between pt-1">
+                        <span className="text-[11px] text-slate-500">
+                          Team Mentor: {p.allow_team_mentor ? mentor?.full_name || "Allowed" : "Disabled"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedPeriodId(p.id);
+                            setMode("session");
+                          }}
+                          className="font-semibold text-forest hover:underline text-xs"
+                        >
+                          Open Attendance →
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+              {!filteredPeriods.length && (
+                <div className="py-10 text-center text-sm text-slate-400">
+                  No periods configured yet. Click &ldquo;Add Period & Teacher&rdquo; to set up team schedules.
+                </div>
+              )}
+            </div>
 
-            {(search || attStatusFilter !== "all" || divisionFilter !== "all" || genderFilter !== "all") && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearch("");
-                  setAttStatusFilter("all");
-                  setDivisionFilter("all");
-                  setGenderFilter("all");
-                }}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
-              >
-                <X size={12} /> Clear
-              </button>
-            )}
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="table w-full">
+                <thead>
+                  <tr>
+                    <th>Team</th>
+                    <th>Period</th>
+                    <th>Date & Time</th>
+                    <th>Assigned Teacher</th>
+                    <th>Team Mentor Access</th>
+                    <th>Window Status</th>
+                    <th className="text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredPeriods.map((p) => {
+                    const tm = p.team_id ? teamMap.get(p.team_id) : null;
+                    const tchr = p.teacher_id ? teacherMap.get(p.teacher_id) : null;
+                    const mentor = tm?.mentor_id ? teacherMap.get(tm.mentor_id) : null;
+                    const openNow = isWithinPeriodWindow(p, nowIst);
+                    return (
+                      <tr key={p.id}>
+                        <td>
+                          <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-xs font-semibold text-forest">
+                            {tm ? `${tm.code} · ${tm.name}` : "All Teams"}
+                          </span>
+                        </td>
+                        <td>
+                          <div className="font-semibold text-slate-900">
+                            {p.period_name}
+                          </div>
+                          {p.venue && (
+                            <div className="text-xs text-slate-400">{p.venue}</div>
+                          )}
+                        </td>
+                        <td className="font-mono text-xs text-slate-700">
+                          {p.period_date} · {fmtTimeShort(p.start_time)}–{fmtTimeShort(p.end_time)}
+                        </td>
+                        <td className="font-medium text-slate-800">
+                          {tchr?.full_name || p.teacher_name || "—"}
+                        </td>
+                        <td className="text-xs text-slate-600">
+                          {p.allow_team_mentor
+                            ? mentor
+                              ? `Allowed (${mentor.full_name})`
+                              : "Allowed for Mentor"
+                            : "Teacher only"}
+                        </td>
+                        <td>
+                          {openNow ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                              Open Now
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-500">
+                              {p.enforce_time_window ? "Scheduled Window" : "Always Open"}
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedPeriodId(p.id);
+                                setMode("session");
+                              }}
+                              className="rounded-lg bg-mint-soft px-2.5 py-1 text-xs font-semibold text-forest hover:bg-forest hover:text-white transition"
+                            >
+                              Take Attendance
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditPeriod(p)}
+                              className="rounded-lg p-1.5 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
+                            >
+                              <Pencil size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deletePeriod(p)}
+                              className="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {!filteredPeriods.length && (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-sm text-slate-400">
+                        No periods configured yet. Click &ldquo;Add Period & Teacher&rdquo; to set up team schedules.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
+      ) : (
+        <>
+          {/* Live Summary Strip */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            {[
+              {
+                label: mode === "arrival" ? "Registered Students" : "Arrived in Roster",
+                val: mode === "arrival" ? students.length : sessionRoster.length,
+                cls: "text-slate-900",
+              },
+              { label: "Present", val: counts.present, cls: "text-emerald-700" },
+              { label: "Absent", val: counts.absent, cls: "text-red-700" },
+              { label: "Late", val: counts.late, cls: "text-amber-700" },
+              { label: "Excused", val: counts.excused, cls: "text-sky-700" },
+            ].map((item) => (
+              <div key={item.label} className="card px-4 py-3.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  {item.label}
+                </div>
+                <div className={`mt-1 text-2xl font-extrabold ${item.cls}`}>
+                  {item.val}
+                </div>
+              </div>
+            ))}
+          </div>
 
-        {/* Mobile Card View */}
-        <div className="md:hidden divide-y divide-[#eef2ef]">
-          {filtered.map((s) => (
-            <div key={s.id} className="p-4 space-y-3">
+          {/* Scanner & Period / Session Cards */}
+          <div className="grid gap-5 lg:grid-cols-2">
+            <div className="card p-6">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-mint-soft text-forest">
+                  <QrCode size={18} />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    {mode === "arrival"
+                      ? "QR Camp Arrival Check-In"
+                      : "QR / Registration Scanner"}
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {mode === "arrival"
+                      ? "Scan student ID card QR or enter ID to mark as Arrived at camp"
+                      : "Scan student ID card QR or enter registration ID (e.g. IND26-00001)"}
+                  </p>
+                </div>
+              </div>
+              <form onSubmit={scan} className="mt-4 flex gap-2.5">
+                <input
+                  className="input font-mono"
+                  value={qr}
+                  onChange={(e) => setQr(e.target.value)}
+                  placeholder="IND26-00001"
+                  disabled={
+                    mode === "arrival" ? !canManageArrival : !canMarkSelectedPeriod
+                  }
+                />
+                <button
+                  disabled={
+                    mode === "arrival" ? !canManageArrival : !canMarkSelectedPeriod
+                  }
+                  className="btn whitespace-nowrap"
+                >
+                  {mode === "arrival" ? "Mark Arrived" : "Mark Present"}
+                </button>
+              </form>
+            </div>
+
+            <div className="card p-6 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="font-semibold text-sm text-slate-900 truncate">
-                    {s.full_name}
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-800">
+                    <ClipboardCheck size={18} />
                   </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                    <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
-                      {s.registration_no || "—"}
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Team Period & Teacher Assignment
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Choose a team period (teacher + mentor time window) or general session
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <select
+                className="input text-xs font-semibold"
+                value={selectedPeriodId}
+                onChange={(e) => setSelectedPeriodId(e.target.value)}
+              >
+                {visiblePeriods.map((p) => {
+                  const tm = p.team_id ? teamMap.get(p.team_id) : null;
+                  const tchr = p.teacher_id ? teacherMap.get(p.teacher_id) : null;
+                  return (
+                    <option key={p.id} value={p.id}>
+                      {p.period_date} · {fmtTimeShort(p.start_time)}–{fmtTimeShort(p.end_time)} · {p.period_name}
+                      {tm ? ` (${tm.code} ${tm.name})` : " (All Teams)"}
+                      {tchr ? ` — ${tchr.full_name}` : ""}
+                    </option>
+                  );
+                })}
+                {(isCentralAdmin || canEdit) && (
+                  <option value="custom">Custom / General Session</option>
+                )}
+              </select>
+
+              {selectedPeriod ? (
+                <div
+                  className={`rounded-xl border px-3.5 py-2.5 text-xs space-y-1 ${
+                    canMarkSelectedPeriod
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                      : "border-amber-200 bg-amber-50 text-amber-900"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                    <span className="inline-flex items-center gap-1.5">
+                      {canMarkSelectedPeriod ? (
+                        <Clock size={13} className="text-emerald-600" />
+                      ) : (
+                        <Lock size={13} className="text-amber-700" />
+                      )}
+                      {selectedPeriod.period_date} · {fmtTimeShort(selectedPeriod.start_time)}–{fmtTimeShort(selectedPeriod.end_time)} IST
                     </span>
-                    {s.division && (
-                      <span className="text-[11px] text-slate-500">
-                        {s.division}
-                      </span>
+                    <span>
+                      {isCentralAdmin
+                        ? "Admin Access (Always Open)"
+                        : canMarkSelectedPeriod
+                        ? "Window Open — Marking Enabled"
+                        : !isAssignedToSelectedPeriod
+                        ? "Read-Only (Not Assigned)"
+                        : "Locked Outside Set Time Window"}
+                    </span>
+                  </div>
+                  <div className="text-[11px] opacity-90">
+                    Team:{" "}
+                    <strong>
+                      {selectedPeriodTeam
+                        ? `${selectedPeriodTeam.code} · ${selectedPeriodTeam.name}`
+                        : "All Teams"}
+                    </strong>{" "}
+                    · Teacher:{" "}
+                    <strong>
+                      {(selectedPeriod.teacher_id &&
+                        teacherMap.get(selectedPeriod.teacher_id)?.full_name) ||
+                        selectedPeriod.teacher_name ||
+                        "Unassigned"}
+                    </strong>
+                    {selectedPeriod.allow_team_mentor && (
+                      <>
+                        {" "}
+                        · Mentor:{" "}
+                        <strong>
+                          {selectedPeriodTeam?.mentor_id
+                            ? teacherMap.get(selectedPeriodTeam.mentor_id)?.full_name || "Assigned"
+                            : "Allowed"}
+                        </strong>
+                      </>
                     )}
                   </div>
                 </div>
-                {mode === "session" && status[s.id] && canDelete && (
-                  <button
-                    title="Clear mark"
-                    onClick={() => clearMark(s.id, s.full_name)}
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+              ) : (
+                <>
+                  <input
+                    className="input"
+                    value={session}
+                    onChange={(e) => setSession(e.target.value)}
+                    placeholder="e.g. Day 1 – Orientation"
+                  />
+                  <div className="flex flex-wrap gap-1.5">
+                    {presets.map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setSession(p)}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                          session === p
+                            ? "bg-forest text-white"
+                            : "bg-slate-100 text-slate-600 hover:bg-mint-soft hover:text-forest"
+                        }`}
+                      >
+                        {p}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Register Table */}
+          <div className="card overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8eeea] px-5 py-3.5">
+              <div className="font-bold text-sm text-slate-900">
+                {mode === "arrival"
+                  ? "Camp arrival check-in list"
+                  : selectedPeriod
+                  ? `${selectedPeriod.period_name} (${selectedPeriodTeam ? selectedPeriodTeam.code : "All Teams"}) register`
+                  : "Student attendance register"}{" "}
+                <span className="ml-1 font-normal text-slate-400">
+                  ({filtered.length} students)
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-2 rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-1.5">
+                  <Search size={14} className="text-slate-400" />
+                  <input
+                    className="bg-transparent text-xs outline-none placeholder:text-slate-400"
+                    placeholder="Filter student or ID..."
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                </div>
+
+                <select
+                  value={attStatusFilter}
+                  onChange={(e) => setAttStatusFilter(e.target.value)}
+                  className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+                >
+                  <option value="all">
+                    {mode === "arrival" ? "All Arrival Statuses" : "All Statuses"}
+                  </option>
+                  {mode === "arrival" ? (
+                    <>
+                      <option value="arrived">Arrived</option>
+                      <option value="not_arrived">Not Arrived</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="unmarked">Unmarked</option>
+                      <option value="present">Present</option>
+                      <option value="absent">Absent</option>
+                      <option value="late">Late</option>
+                      <option value="excused">Excused</option>
+                    </>
+                  )}
+                </select>
+
+                {teams.length > 0 && !selectedPeriod?.team_id && (
+                  <select
+                    value={teamFilter}
+                    onChange={(e) => setTeamFilter(e.target.value)}
+                    className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
                   >
-                    <Trash2 size={15} />
+                    <option value="all">All Teams</option>
+                    {teams.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.code} · {t.name}
+                      </option>
+                    ))}
+                    <option value="__missing__">Unassigned Team</option>
+                  </select>
+                )}
+
+                {divisionOptions.length > 1 && (
+                  <select
+                    value={divisionFilter}
+                    onChange={(e) => setDivisionFilter(e.target.value)}
+                    className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+                  >
+                    <option value="all">All Divisions</option>
+                    {divisionOptions.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <select
+                  value={genderFilter}
+                  onChange={(e) => setGenderFilter(e.target.value)}
+                  className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+                >
+                  <option value="all">All Genders</option>
+                  <option value="MALE">MALE</option>
+                  <option value="FEMALE">FEMALE</option>
+                </select>
+
+                {(search ||
+                  attStatusFilter !== "all" ||
+                  teamFilter !== "all" ||
+                  divisionFilter !== "all" ||
+                  genderFilter !== "all") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch("");
+                      setAttStatusFilter("all");
+                      setTeamFilter("all");
+                      setDivisionFilter("all");
+                      setGenderFilter("all");
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                  >
+                    <X size={12} /> Clear
                   </button>
                 )}
               </div>
-              {mode === "arrival" ? (
-                <button
-                  type="button"
-                  disabled={!canManageArrival}
-                  onClick={() => toggleArrival(s.id, !s.arrived, s.full_name)}
-                  className={`w-full rounded-xl py-2.5 text-xs font-semibold transition disabled:opacity-50 ${
-                    s.arrived
-                      ? "bg-emerald-700 text-white shadow-sm"
-                      : "border border-[#d6e2dc] bg-mint-soft text-forest hover:bg-emerald-100"
-                  }`}
-                >
-                  {s.arrived ? "Arrived ✓ (Tap to Undo)" : "Mark Arrived at Camp"}
-                </button>
-              ) : (
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    {
-                      key: "present",
-                      label: "Present",
-                      active: "bg-emerald-700 text-white shadow-sm",
-                      idle: "bg-emerald-50 text-emerald-800",
-                    },
-                    {
-                      key: "absent",
-                      label: "Absent",
-                      active: "bg-red-700 text-white shadow-sm",
-                      idle: "bg-red-50 text-red-700",
-                    },
-                    {
-                      key: "late",
-                      label: "Late",
-                      active: "bg-amber-600 text-white shadow-sm",
-                      idle: "bg-amber-50 text-amber-800",
-                    },
-                    {
-                      key: "excused",
-                      label: "Excused",
-                      active: "bg-sky-700 text-white shadow-sm",
-                      idle: "bg-sky-50 text-sky-800",
-                    },
-                  ].map((opt) => (
-                    <button
-                      key={opt.key}
-                      disabled={!canEdit}
-                      onClick={() => mark(s.id, opt.key, s.full_name)}
-                      className={`rounded-xl py-2 text-xs font-semibold transition disabled:opacity-50 ${
-                        status[s.id] === opt.key ? opt.active : opt.idle
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
-          ))}
-          {!filtered.length && (
-            <div className="p-10 text-center space-y-2">
-              <p className="text-sm text-slate-400">
-                {mode === "session" && arrivedStudents.length === 0
-                  ? "No students have arrived at camp yet."
-                  : baseStudents.length
-                  ? "No students match your filter."
-                  : "Add students first to begin check-in."}
-              </p>
-              {mode === "session" && arrivedStudents.length === 0 && canManageArrival && (
-                <button
-                  type="button"
-                  onClick={() => setMode("arrival")}
-                  className="btn text-xs"
-                >
-                  <UserCheck size={14} /> Go to Camp Arrival Check-In
-                </button>
-              )}
-            </div>
-          )}
-        </div>
 
-        {/* Desktop Table */}
-        <div className="hidden md:block overflow-x-auto">
-          <table className="table w-full">
-            <thead>
-              <tr>
-                <th>Student</th>
-                <th>Registration ID</th>
-                <th>Division</th>
-                <th>{mode === "arrival" ? "Camp Arrival" : "Status"}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((s) => (
-                <tr key={s.id}>
-                  <td className="font-semibold text-slate-900">{s.full_name}</td>
-                  <td>
-                    <span className="rounded-md bg-slate-100 px-2 py-1 font-mono text-xs font-medium text-slate-700">
-                      {s.registration_no || "—"}
-                    </span>
-                  </td>
-                  <td className="text-xs text-slate-600">{s.division || "—"}</td>
-                  <td>
-                    {mode === "arrival" ? (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={!canManageArrival}
-                          onClick={() => toggleArrival(s.id, !s.arrived, s.full_name)}
-                          className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
-                            s.arrived
-                              ? "bg-emerald-700 text-white shadow-sm"
-                              : "bg-mint-soft text-forest hover:bg-emerald-100"
-                          }`}
-                        >
-                          {s.arrived ? "Arrived ✓" : "Mark Arrived"}
-                        </button>
-                        {s.arrived && s.arrived_at && (
-                          <span className="text-[11px] text-slate-400">
-                            {new Date(s.arrived_at).toLocaleTimeString([], {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
+            {/* Mobile Card View */}
+            <div className="md:hidden divide-y divide-[#eef2ef]">
+              {filtered.map((s) => {
+                const tm = s.team_id ? teamMap.get(s.team_id) : null;
+                return (
+                  <div key={s.id} className="p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-sm text-slate-900 truncate">
+                          {s.full_name}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
+                            {s.registration_no || "—"}
                           </span>
-                        )}
+                          {tm && (
+                            <span className="rounded-full bg-mint-soft px-2 py-0.5 text-[10px] font-semibold text-forest">
+                              {tm.code}
+                            </span>
+                          )}
+                          {s.division && (
+                            <span className="text-[11px] text-slate-500">
+                              {s.division}
+                            </span>
+                          )}
+                        </div>
                       </div>
+                      {mode === "session" && status[s.id] && canDelete && canMarkSelectedPeriod && (
+                        <button
+                          title="Clear mark"
+                          onClick={() => clearMark(s.id, s.full_name)}
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      )}
+                    </div>
+                    {mode === "arrival" ? (
+                      <button
+                        type="button"
+                        disabled={!canManageArrival}
+                        onClick={() => toggleArrival(s.id, !s.arrived, s.full_name)}
+                        className={`w-full rounded-xl py-2.5 text-xs font-semibold transition disabled:opacity-50 ${
+                          s.arrived
+                            ? "bg-emerald-700 text-white shadow-sm"
+                            : "border border-[#d6e2dc] bg-mint-soft text-forest hover:bg-emerald-100"
+                        }`}
+                      >
+                        {s.arrived ? "Arrived ✓ (Tap to Undo)" : "Mark Arrived at Camp"}
+                      </button>
                     ) : (
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="grid grid-cols-2 gap-2">
                         {[
                           {
                             key: "present",
                             label: "Present",
                             active: "bg-emerald-700 text-white shadow-sm",
-                            idle: "bg-emerald-50 text-emerald-800 hover:bg-emerald-100",
+                            idle: "bg-emerald-50 text-emerald-800",
                           },
                           {
                             key: "absent",
                             label: "Absent",
                             active: "bg-red-700 text-white shadow-sm",
-                            idle: "bg-red-50 text-red-700 hover:bg-red-100",
+                            idle: "bg-red-50 text-red-700",
                           },
                           {
                             key: "late",
                             label: "Late",
                             active: "bg-amber-600 text-white shadow-sm",
-                            idle: "bg-amber-50 text-amber-800 hover:bg-amber-100",
+                            idle: "bg-amber-50 text-amber-800",
                           },
                           {
                             key: "excused",
                             label: "Excused",
                             active: "bg-sky-700 text-white shadow-sm",
-                            idle: "bg-sky-50 text-sky-800 hover:bg-sky-100",
+                            idle: "bg-sky-50 text-sky-800",
                           },
                         ].map((opt) => (
                           <button
                             key={opt.key}
-                            disabled={!canEdit}
+                            disabled={!canMarkSelectedPeriod}
                             onClick={() => mark(s.id, opt.key, s.full_name)}
-                            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                            className={`rounded-xl py-2 text-xs font-semibold transition disabled:opacity-50 ${
                               status[s.id] === opt.key ? opt.active : opt.idle
                             }`}
                           >
                             {opt.label}
                           </button>
                         ))}
-                        {status[s.id] && canDelete && (
-                          <button
-                            title="Clear mark"
-                            onClick={() => clearMark(s.id, s.full_name)}
-                            className="ml-1 rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        )}
                       </div>
                     )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!filtered.length && (
-            <div className="p-10 text-center space-y-2">
-              <p className="text-sm text-slate-400">
-                {mode === "session" && arrivedStudents.length === 0
-                  ? "No students have arrived at camp yet. Switch to Camp Arrival Check-In to check students in first."
-                  : baseStudents.length
-                  ? "No students match your filter."
-                  : "Add students first to begin check-in."}
-              </p>
-              {mode === "session" && arrivedStudents.length === 0 && canManageArrival && (
-                <button
-                  type="button"
-                  onClick={() => setMode("arrival")}
-                  className="btn text-xs"
-                >
-                  <UserCheck size={14} /> Open Camp Arrival Check-In
-                </button>
+                  </div>
+                );
+              })}
+              {!filtered.length && (
+                <div className="p-10 text-center space-y-2">
+                  <p className="text-sm text-slate-400">
+                    {mode === "session" && arrivedStudents.length === 0
+                      ? "No students have arrived at camp yet."
+                      : mode === "session" && selectedPeriod && sessionRoster.length === 0
+                      ? `No arrived students are assigned to ${selectedPeriodTeam?.name || "this period"} yet.`
+                      : baseStudents.length
+                      ? "No students match your filter."
+                      : "Add students first to begin check-in."}
+                  </p>
+                  {mode === "session" && arrivedStudents.length === 0 && canManageArrival && (
+                    <button
+                      type="button"
+                      onClick={() => setMode("arrival")}
+                      className="btn text-xs"
+                    >
+                      <UserCheck size={14} /> Go to Camp Arrival Check-In
+                    </button>
+                  )}
+                </div>
               )}
             </div>
-          )}
+
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="table w-full">
+                <thead>
+                  <tr>
+                    <th>Student</th>
+                    <th>Registration ID</th>
+                    <th>Team</th>
+                    <th>Division</th>
+                    <th>{mode === "arrival" ? "Camp Arrival" : "Status"}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map((s) => {
+                    const tm = s.team_id ? teamMap.get(s.team_id) : null;
+                    return (
+                      <tr key={s.id}>
+                        <td className="font-semibold text-slate-900">{s.full_name}</td>
+                        <td>
+                          <span className="rounded-md bg-slate-100 px-2 py-1 font-mono text-xs font-medium text-slate-700">
+                            {s.registration_no || "—"}
+                          </span>
+                        </td>
+                        <td>
+                          {tm ? (
+                            <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-xs font-semibold text-forest">
+                              {tm.code} · {tm.name}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="text-xs text-slate-600">{s.division || "—"}</td>
+                        <td>
+                          {mode === "arrival" ? (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={!canManageArrival}
+                                onClick={() => toggleArrival(s.id, !s.arrived, s.full_name)}
+                                className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                                  s.arrived
+                                    ? "bg-emerald-700 text-white shadow-sm"
+                                    : "bg-mint-soft text-forest hover:bg-emerald-100"
+                                }`}
+                              >
+                                {s.arrived ? "Arrived ✓" : "Mark Arrived"}
+                              </button>
+                              {s.arrived && s.arrived_at && (
+                                <span className="text-[11px] text-slate-400">
+                                  {new Date(s.arrived_at).toLocaleTimeString([], {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {[
+                                {
+                                  key: "present",
+                                  label: "Present",
+                                  active: "bg-emerald-700 text-white shadow-sm",
+                                  idle: "bg-emerald-50 text-emerald-800 hover:bg-emerald-100",
+                                },
+                                {
+                                  key: "absent",
+                                  label: "Absent",
+                                  active: "bg-red-700 text-white shadow-sm",
+                                  idle: "bg-red-50 text-red-700 hover:bg-red-100",
+                                },
+                                {
+                                  key: "late",
+                                  label: "Late",
+                                  active: "bg-amber-600 text-white shadow-sm",
+                                  idle: "bg-amber-50 text-amber-800 hover:bg-amber-100",
+                                },
+                                {
+                                  key: "excused",
+                                  label: "Excused",
+                                  active: "bg-sky-700 text-white shadow-sm",
+                                  idle: "bg-sky-50 text-sky-800 hover:bg-sky-100",
+                                },
+                              ].map((opt) => (
+                                <button
+                                  key={opt.key}
+                                  disabled={!canMarkSelectedPeriod}
+                                  onClick={() => mark(s.id, opt.key, s.full_name)}
+                                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                                    status[s.id] === opt.key ? opt.active : opt.idle
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                              {status[s.id] && canDelete && canMarkSelectedPeriod && (
+                                <button
+                                  title="Clear mark"
+                                  onClick={() => clearMark(s.id, s.full_name)}
+                                  className="ml-1 rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {!filtered.length && (
+                <div className="p-10 text-center space-y-2">
+                  <p className="text-sm text-slate-400">
+                    {mode === "session" && arrivedStudents.length === 0
+                      ? "No students have arrived at camp yet. Switch to Camp Arrival Check-In to check students in first."
+                      : mode === "session" && selectedPeriod && sessionRoster.length === 0
+                      ? `No arrived students are assigned to ${selectedPeriodTeam?.name || "this period"} yet.`
+                      : baseStudents.length
+                      ? "No students match your filter."
+                      : "Add students first to begin check-in."}
+                  </p>
+                  {mode === "session" && arrivedStudents.length === 0 && canManageArrival && (
+                    <button
+                      type="button"
+                      onClick={() => setMode("arrival")}
+                      className="btn text-xs"
+                    >
+                      <UserCheck size={14} /> Open Camp Arrival Check-In
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Add / Edit Period Modal */}
+      {periodModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={savePeriod}
+            className="card w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {editingPeriodId ? "Edit Team Period & Teacher" : "Add Team Period & Teacher"}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Set separate periods for each team, assigned teacher, and attendance window
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPeriodModalOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Team
+                  <select
+                    className="input mt-1.5"
+                    value={pTeamId}
+                    onChange={(e) => setPTeamId(e.target.value)}
+                  >
+                    <option value="">All Teams</option>
+                    {teams.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.code} · {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block text-xs font-semibold text-slate-700">
+                  Date <span className="text-red-500">*</span>
+                  <input
+                    type="date"
+                    required
+                    className="input mt-1.5"
+                    value={pDate}
+                    onChange={(e) => setPDate(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <label className="block text-xs font-semibold text-slate-700">
+                Period Name / Subject <span className="text-red-500">*</span>
+                <input
+                  required
+                  className="input mt-1.5"
+                  value={pName}
+                  onChange={(e) => setPName(e.target.value)}
+                  placeholder="e.g. Period 1 · Quran & Tajwid"
+                />
+              </label>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Start Time (IST) <span className="text-red-500">*</span>
+                  <input
+                    type="time"
+                    required
+                    className="input mt-1.5"
+                    value={pStart}
+                    onChange={(e) => setPStart(e.target.value)}
+                  />
+                </label>
+
+                <label className="block text-xs font-semibold text-slate-700">
+                  End Time (IST) <span className="text-red-500">*</span>
+                  <input
+                    type="time"
+                    required
+                    className="input mt-1.5"
+                    value={pEnd}
+                    onChange={(e) => setPEnd(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <label className="block text-xs font-semibold text-slate-700">
+                Assigned Teacher Account
+                <select
+                  className="input mt-1.5"
+                  value={pTeacherId}
+                  onChange={(e) => {
+                    const tid = e.target.value;
+                    setPTeacherId(tid);
+                    const tchr = teacherMap.get(tid);
+                    if (tchr) setPTeacherName(tchr.full_name);
+                  }}
+                >
+                  <option value="">Select Teacher User…</option>
+                  {teachers.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.full_name} ({t.role.replaceAll("_", " ")})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Teacher Display Name (optional)
+                  <input
+                    className="input mt-1.5"
+                    value={pTeacherName}
+                    onChange={(e) => setPTeacherName(e.target.value)}
+                    placeholder="Auto-filled or custom"
+                  />
+                </label>
+
+                <label className="block text-xs font-semibold text-slate-700">
+                  Venue / Classroom (optional)
+                  <input
+                    className="input mt-1.5"
+                    value={pVenue}
+                    onChange={(e) => setPVenue(e.target.value)}
+                    placeholder="e.g. Hall B"
+                  />
+                </label>
+              </div>
+
+              <div className="space-y-2.5 rounded-xl border border-[#e3eae6] bg-[#f8faf9] p-4">
+                <label className="flex items-start gap-2.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pAllowMentor}
+                    onChange={(e) => setPAllowMentor(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-forest"
+                  />
+                  <span>
+                    Allow Team Mentor to also mark attendance for their team during this period
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pEnforceWindow}
+                    onChange={(e) => setPEnforceWindow(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-forest"
+                  />
+                  <span>
+                    Enforce set date & time window ({pStart}–{pEnd}) for Teacher & Team Mentor
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setPeriodModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={savingPeriod} className="btn">
+                {savingPeriod ? "Saving..." : editingPeriodId ? "Save Period" : "Create Period"}
+              </button>
+            </div>
+          </form>
         </div>
-      </div>
+      )}
     </div>
   );
 }

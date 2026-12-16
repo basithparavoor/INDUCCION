@@ -185,6 +185,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
       return {
         ...base,
         schedule: full(),
+        attendance: { view: true, create: true, edit: true, delete: false, export: true },
       };
     case "volunteer_coordinator":
       return {
