@@ -26,7 +26,7 @@ export default function Reports() {
       supabase
         .from("students")
         .select(
-          "registration_no,full_name,gender,class_grade,institution,district,parent_name,parent_phone,emergency_phone,status"
+          "registration_no,full_name,dob,gender,class_grade,institution,division,zone,parent_name,parent_phone,emergency_phone,status"
         )
         .order("full_name"),
       supabase
@@ -67,12 +67,15 @@ export default function Reports() {
   const studentCols: ExportColumn[] = [
     { key: "registration_no", label: "Registration ID" },
     { key: "full_name", label: "Full Name" },
-    { key: "class_grade", label: "Grade" },
-    { key: "institution", label: "Institution" },
-    { key: "district", label: "District" },
-    { key: "parent_name", label: "Guardian" },
-    { key: "parent_phone", label: "Guardian Phone" },
-    { key: "status", label: "Status" },
+    { key: "dob", label: "Date of Birth" },
+    { key: "gender", label: "Gender" },
+    { key: "class_grade", label: "To Class / Grade" },
+    { key: "institution", label: "Current Institution" },
+    { key: "parent_name", label: "Parent Name" },
+    { key: "parent_phone", label: "Parent Mobile" },
+    { key: "emergency_phone", label: "Emergency Contact" },
+    { key: "division", label: "Division" },
+    { key: "zone", label: "Zone" },
   ];
 
   const sessionCols: ExportColumn[] = [

@@ -34,6 +34,9 @@ export type ModuleField = {
   type?: "text" | "number" | "date" | "time" | "select" | "textarea";
   required?: boolean;
   disabled?: boolean;
+  readOnly?: boolean;
+  editOnly?: boolean;
+  omitFromPayload?: boolean;
   placeholder?: string;
   options?: { value: string; label: string }[];
 };
@@ -65,6 +68,8 @@ export default function ModulePage({
   bannerExtra,
   refreshKey = 0,
   defaultFormValues,
+  hiddenCreatePayload,
+  bulkAssignField,
   onFieldChange,
 }: {
   title: string;
@@ -80,6 +85,12 @@ export default function ModulePage({
   bannerExtra?: React.ReactNode;
   refreshKey?: number;
   defaultFormValues?: Record<string, any>;
+  hiddenCreatePayload?: Record<string, any>;
+  bulkAssignField?: {
+    key: string;
+    label: string;
+    options: { value: string; label: string }[];
+  };
   onFieldChange?: (
     key: string,
     value: any,
@@ -194,7 +205,10 @@ export default function ModulePage({
     fields.forEach((f) => {
       initial[f.key] = row[f.key] ?? "";
     });
-    setForm(initial);
+    const synced = onFieldChange
+      ? onFieldChange("__init__", null, initial)
+      : initial;
+    setForm(synced);
     setViewingRow(null);
     setModalMode("edit");
   };
@@ -206,6 +220,8 @@ export default function ModulePage({
 
     const payload: Record<string, any> = {};
     for (const f of fields) {
+      if (f.omitFromPayload || f.readOnly) continue;
+      if (modalMode === "create" && f.editOnly) continue;
       const raw = form[f.key];
       if (modalMode === "create") {
         if (raw === undefined || raw === "") continue;
@@ -218,6 +234,14 @@ export default function ModulePage({
           payload[f.key] = f.type === "number" ? Number(raw) : raw;
         }
       }
+    }
+
+    if (modalMode === "create" && hiddenCreatePayload) {
+      Object.entries(hiddenCreatePayload).forEach(([k, v]) => {
+        if (v !== undefined && v !== "" && payload[k] === undefined) {
+          payload[k] = v;
+        }
+      });
     }
 
     const res =
@@ -263,24 +287,29 @@ export default function ModulePage({
     setSaving(false);
   };
 
-  const bulkUpdateStatus = async (newStatus: string) => {
-    if (!statusFilterKey || !selectedIds.size || !newStatus) return;
+  const bulkUpdateField = async (key: string, value: string, label: string) => {
+    if (!selectedIds.size || !value) return;
     setSaving(true);
     const ids = Array.from(selectedIds);
     const { error } = await supabase
       .from(table)
-      .update({ [statusFilterKey]: newStatus })
+      .update({ [key]: value })
       .in("id", ids);
     if (error) {
       setFeedback({ type: "err", text: error.message });
     } else {
       setFeedback({
         type: "ok",
-        text: `Updated ${ids.length} records to "${newStatus.replaceAll("_", " ")}".`,
+        text: `Updated ${ids.length} records (${label}).`,
       });
       await load();
     }
     setSaving(false);
+  };
+
+  const bulkUpdateStatus = async (newStatus: string) => {
+    if (!statusFilterKey || !selectedIds.size || !newStatus) return;
+    await bulkUpdateField(statusFilterKey, newStatus, newStatus.replaceAll("_", " "));
   };
 
   const getExportRows = () =>
@@ -435,6 +464,35 @@ export default function ModulePage({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {bulkAssignField && bulkAssignField.options.length > 0 && canEdit && (
+              <select
+                defaultValue=""
+                disabled={saving}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    const opt = bulkAssignField.options.find(
+                      (o) => o.value === e.target.value
+                    );
+                    bulkUpdateField(
+                      bulkAssignField.key,
+                      e.target.value,
+                      opt?.label || e.target.value
+                    );
+                  }
+                  e.target.value = "";
+                }}
+                className="rounded-xl border border-[#c7d7cf] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+              >
+                <option value="" disabled>
+                  {bulkAssignField.label}…
+                </option>
+                {bulkAssignField.options.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            )}
             {statusFilterKey && statusFilterOptions.length > 0 && canEdit && (
               <select
                 defaultValue=""
@@ -700,7 +758,9 @@ export default function ModulePage({
 
             <div className="flex-1 overflow-y-auto p-6">
               <div className="grid gap-4 sm:grid-cols-2">
-                {fields.map((f) => (
+                {fields
+                  .filter((f) => !(modalMode === "create" && f.editOnly))
+                  .map((f) => (
                   <label
                     key={f.key}
                     className={`block text-xs font-semibold text-slate-700 ${
@@ -730,16 +790,20 @@ export default function ModulePage({
                         className="input mt-1.5"
                         required={f.required}
                         disabled={f.disabled}
+                        readOnly={f.readOnly}
                         placeholder={f.placeholder}
                         value={form[f.key] ?? ""}
                         onChange={(e) => updateFormField(f.key, e.target.value)}
                       />
                     ) : (
                       <input
-                        className="input mt-1.5"
+                        className={`input mt-1.5 ${
+                          f.readOnly ? "bg-slate-50 text-slate-600 cursor-not-allowed" : ""
+                        }`}
                         type={f.type || "text"}
                         required={f.required}
                         disabled={f.disabled}
+                        readOnly={f.readOnly}
                         placeholder={f.placeholder}
                         value={form[f.key] ?? ""}
                         onChange={(e) => updateFormField(f.key, e.target.value)}

@@ -15,6 +15,19 @@ import {
   Lock,
 } from "lucide-react";
 
+function calcAge(dob: string | null | undefined): string {
+  if (!dob) return "";
+  const birth = new Date(dob);
+  if (Number.isNaN(birth.getTime())) return "";
+  const today = new Date();
+  let age = today.getFullYear() - birth.getFullYear();
+  const m = today.getMonth() - birth.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) {
+    age--;
+  }
+  return age >= 0 ? String(age) : "";
+}
+
 function parseCsvText(text: string): string[][] {
   const clean = text.replace(/^\uFEFF/, "");
   const rows: string[][] = [];
@@ -65,46 +78,44 @@ function parseCsvText(text: string): string[][] {
 }
 
 const HEADER_ALIASES: Record<string, string> = {
-  registration_no: "registration_no",
-  registration_id: "registration_no",
-  reg_no: "registration_no",
   full_name: "full_name",
+  student_full_name: "full_name",
   student_name: "full_name",
   name: "full_name",
   dob: "dob",
   date_of_birth: "dob",
   gender: "gender",
   class_grade: "class_grade",
+  to_class_grade: "class_grade",
+  to_class: "class_grade",
   grade: "class_grade",
   class: "class_grade",
   institution: "institution",
+  current_institution: "institution",
   school: "institution",
-  district: "district",
-  division: "division",
-  zone: "zone",
-  address: "address",
   parent_name: "parent_name",
   guardian_name: "parent_name",
-  guardian: "parent_name",
   parent_phone: "parent_phone",
-  guardian_phone: "parent_phone",
   parent_mobile: "parent_phone",
-  phone: "parent_phone",
+  guardian_phone: "parent_phone",
+  mobile: "parent_phone",
   emergency_phone: "emergency_phone",
   emergency_contact: "emergency_phone",
-  team_code: "team_code",
-  team: "team_code",
-  team_id: "team_id",
-  status: "status",
 };
 
-const VALID_STATUSES = new Set([
-  "pending",
-  "verified",
-  "approved",
-  "waitlisted",
-  "cancelled",
-]);
+function normalizeGender(val: string): string {
+  const v = val.trim().toUpperCase();
+  if (v === "M" || v === "MALE") return "MALE";
+  if (v === "F" || v === "FEMALE") return "FEMALE";
+  return v;
+}
+
+function normalizeGrade(val: string): string {
+  const v = val.trim().toUpperCase();
+  if (v === "7" || v === "7TH") return "7TH";
+  if (v === "8" || v === "8TH") return "8TH";
+  return v;
+}
 
 function toLocalDatePart(iso: string | null | undefined): string {
   if (!iso) return "";
@@ -124,38 +135,24 @@ function toLocalTimePart(iso: string | null | undefined): string {
 
 function downloadTemplateCsv() {
   const headers = [
-    "registration_no",
     "full_name",
     "dob",
     "gender",
     "class_grade",
     "institution",
-    "district",
-    "division",
-    "zone",
-    "address",
     "parent_name",
     "parent_phone",
     "emergency_phone",
-    "team_code",
-    "status",
   ];
   const sample = [
-    "",
     "Muhammad Ali",
-    "2012-05-14",
-    "Male",
-    "9",
+    "2013-05-14",
+    "MALE",
+    "7TH",
     "Thaiba Garden School",
-    "Malappuram",
-    "Katihar Division",
-    "Zone A",
-    '"Main Street, Malappuram"',
     "Abdul Rahman",
     "9876543210",
     "9876543211",
-    "T01",
-    "pending",
   ];
   const csv = [headers.join(","), sample.join(",")].join("\n");
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -169,6 +166,11 @@ function downloadTemplateCsv() {
 export default function Students() {
   const { profile, campWindow, isStudentWindowOpen, refresh } = useAuth();
   const isSuperAdmin = profile?.role === "super_admin";
+  const isCentralAdmin = [
+    "super_admin",
+    "camp_director",
+    "camp_coordinator",
+  ].includes(profile?.role);
   const isDivHead = profile?.role === "divisional_head";
   const isSubUser = profile?.role === "sub_user";
 
@@ -269,16 +271,6 @@ export default function Students() {
     [teams]
   );
 
-  const teamLookup = useMemo(() => {
-    const map = new Map<string, string>();
-    teams.forEach((t) => {
-      map.set(t.code.toLowerCase(), t.id);
-      map.set(t.name.toLowerCase(), t.id);
-      map.set(t.id.toLowerCase(), t.id);
-    });
-    return map;
-  }, [teams]);
-
   const handleFileChange = async (file: File | null) => {
     if (!file) return;
     setFileName(file.name);
@@ -301,11 +293,22 @@ export default function Students() {
     );
     const mappedHeaders = rawHeaders.map((h) => HEADER_ALIASES[h] || h);
 
-    if (!mappedHeaders.includes("full_name")) {
+    const requiredKeys = [
+      "full_name",
+      "dob",
+      "gender",
+      "class_grade",
+      "institution",
+      "parent_name",
+      "parent_phone",
+      "emergency_phone",
+    ];
+    const missingCols = requiredKeys.filter((k) => !mappedHeaders.includes(k));
+    if (missingCols.length > 0) {
       setParsedRows([]);
       setImportMsg({
         type: "err",
-        text: 'CSV header must include a "full_name" (or "Student Name") column. Download the template CSV for reference.',
+        text: `Missing required CSV columns: ${missingCols.join(", ")}. Download the template CSV for the exact format.`,
       });
       return;
     }
@@ -317,41 +320,26 @@ export default function Students() {
       const cells = matrix[i];
       const obj: Record<string, any> = {};
       mappedHeaders.forEach((key, idx) => {
+        if (!requiredKeys.includes(key)) return;
         const val = (cells[idx] ?? "").trim();
         if (val !== "") obj[key] = val;
       });
 
-      if (!obj.full_name) {
+      if (obj.gender) obj.gender = normalizeGender(obj.gender);
+      if (obj.class_grade) obj.class_grade = normalizeGrade(obj.class_grade);
+
+      const hasAllRequired = requiredKeys.every((k) => Boolean(obj[k]));
+      const validGender = obj.gender === "MALE" || obj.gender === "FEMALE";
+      const validGrade = obj.class_grade === "7TH" || obj.class_grade === "8TH";
+
+      if (!hasAllRequired || !validGender || !validGrade) {
         skipped++;
         continue;
       }
 
-      if (obj.team_code) {
-        const resolved = teamLookup.get(String(obj.team_code).toLowerCase());
-        if (resolved) obj.team_id = resolved;
-        delete obj.team_code;
-      } else if (obj.team_id) {
-        const resolved = teamLookup.get(String(obj.team_id).toLowerCase());
-        if (resolved) obj.team_id = resolved;
-        else delete obj.team_id;
-      }
-
-      if ((isDivHead || isSubUser) && profile?.division) {
-        obj.division = profile.division;
-      }
-      if (isSubUser && profile?.zone) {
-        obj.zone = profile.zone;
-      }
-      if (profile?.id) {
-        obj.registered_by = profile.id;
-      }
-
-      if (obj.status) {
-        const st = String(obj.status).toLowerCase();
-        obj.status = VALID_STATUSES.has(st) ? st : "pending";
-      } else {
-        obj.status = "pending";
-      }
+      if (profile?.division) obj.division = profile.division;
+      if (profile?.zone) obj.zone = profile.zone;
+      if (profile?.id) obj.registered_by = profile.id;
 
       ready.push(obj);
     }
@@ -394,7 +382,6 @@ export default function Students() {
     setImporting(false);
   };
 
-  // If outside the Admin-configured Student Access Time Window, block all student views & actions
   if (!isStudentWindowOpen) {
     return (
       <div className="mx-auto max-w-2xl py-8">
@@ -436,21 +423,24 @@ export default function Students() {
 
   const columns: ModuleColumn[] = [
     { key: "registration_no", label: "Registration ID" },
-    { key: "full_name", label: "Student Name" },
-    { key: "division", label: "Division" },
-    { key: "zone", label: "Zone" },
-    { key: "dob", label: "Date of Birth", defaultVisible: false },
-    { key: "gender", label: "Gender", defaultVisible: false },
-    { key: "class_grade", label: "Grade" },
-    { key: "institution", label: "Institution", defaultVisible: false },
-    { key: "district", label: "District", defaultVisible: false },
-    { key: "address", label: "Address", defaultVisible: false },
-    { key: "parent_name", label: "Guardian Name", defaultVisible: false },
-    { key: "parent_phone", label: "Guardian Phone" },
-    { key: "emergency_phone", label: "Emergency Contact", defaultVisible: false },
+    { key: "full_name", label: "Student Full Name" },
+    { key: "dob", label: "Date of Birth" },
+    {
+      key: "age_calc",
+      label: "Age",
+      format: (_v, row) => calcAge(row?.dob),
+    },
+    { key: "gender", label: "Gender" },
+    { key: "class_grade", label: "To Class / Grade" },
+    { key: "institution", label: "Current Institution" },
+    { key: "parent_name", label: "Parent Name" },
+    { key: "parent_phone", label: "Parent Mobile" },
+    { key: "emergency_phone", label: "Emergency Contact" },
+    { key: "division", label: "Division", defaultVisible: false },
+    { key: "zone", label: "Zone", defaultVisible: false },
     {
       key: "team_id",
-      label: "Team",
+      label: "Assigned Team",
       defaultVisible: false,
       format: (v) => (v ? teamMap.get(v) || v : ""),
     },
@@ -460,69 +450,80 @@ export default function Students() {
       defaultVisible: false,
       format: (v) => (v ? registrarNames.get(v) || v : ""),
     },
-    { key: "status", label: "Status" },
   ];
 
   const fields: ModuleField[] = [
     {
       key: "registration_no",
-      label: "Registration ID (leave blank to auto-generate)",
-      placeholder: "e.g. IND26-00001",
+      label: "Registration ID (auto-generated)",
+      readOnly: true,
+      omitFromPayload: true,
+      placeholder: "Auto-generated (IND26-xxxxx)",
     },
     { key: "full_name", label: "Student full name", required: true },
+    { key: "dob", label: "Date of birth", type: "date", required: true },
     {
-      key: "division",
-      label: "Division",
-      disabled: (isDivHead || isSubUser) && Boolean(profile?.division),
-      placeholder: "e.g. Katihar Division",
+      key: "age_calc",
+      label: "Age (auto-calculated)",
+      readOnly: true,
+      omitFromPayload: true,
+      placeholder: "Calculated from Date of birth",
     },
-    {
-      key: "zone",
-      label: "Zone",
-      disabled: isSubUser && Boolean(profile?.zone),
-      placeholder: "e.g. Zone A",
-    },
-    { key: "dob", label: "Date of birth", type: "date" },
     {
       key: "gender",
       label: "Gender",
       type: "select",
+      required: true,
       options: [
-        { value: "Male", label: "Male" },
-        { value: "Female", label: "Female" },
-        { value: "Other", label: "Other" },
+        { value: "MALE", label: "MALE" },
+        { value: "FEMALE", label: "FEMALE" },
       ],
     },
-    { key: "class_grade", label: "Class / grade" },
-    { key: "institution", label: "Current institution" },
-    { key: "district", label: "District" },
-    { key: "parent_name", label: "Parent / guardian name" },
+    {
+      key: "class_grade",
+      label: "To Class / Grade",
+      type: "select",
+      required: true,
+      options: [
+        { value: "7TH", label: "7TH" },
+        { value: "8TH", label: "8TH" },
+      ],
+    },
+    { key: "institution", label: "Current institution", required: true },
+    { key: "parent_name", label: "Parent name", required: true },
     { key: "parent_phone", label: "Parent mobile", required: true },
-    { key: "emergency_phone", label: "Emergency contact" },
-    {
-      key: "team_id",
-      label: "Assigned team",
-      type: "select",
-      options: teams.map((t) => ({ value: t.id, label: `${t.code} — ${t.name}` })),
-    },
-    {
-      key: "status",
-      label: "Registration status",
-      type: "select",
-      options: [
-        { value: "pending", label: "Pending" },
-        { value: "verified", label: "Verified" },
-        { value: "approved", label: "Approved" },
-        { value: "waitlisted", label: "Waitlisted" },
-        { value: "cancelled", label: "Cancelled" },
-      ],
-    },
-    { key: "address", label: "Full address", type: "textarea" },
+    { key: "emergency_phone", label: "Emergency contact", required: true },
+    ...(isCentralAdmin
+      ? [
+          {
+            key: "team_id",
+            label: "Assigned team (camp allocation)",
+            type: "select" as const,
+            editOnly: true,
+            options: teams.map((t) => ({
+              value: t.id,
+              label: `${t.code} — ${t.name}`,
+            })),
+          },
+        ]
+      : []),
   ];
 
-  const defaultFormValues = {
-    division: profile?.division || "",
-    zone: profile?.zone || "",
+  const handleFieldChange = (
+    key: string,
+    _value: any,
+    nextForm: Record<string, any>
+  ) => {
+    if (key === "dob" || key === "__init__") {
+      return { ...nextForm, age_calc: calcAge(nextForm.dob) };
+    }
+    return nextForm;
+  };
+
+  const hiddenCreatePayload = {
+    division: profile?.division || null,
+    zone: profile?.zone || null,
+    registered_by: profile?.id || null,
   };
 
   const bannerExtra = campWindow?.registration_window_enabled ? (
@@ -558,22 +559,33 @@ export default function Students() {
         title="Student Management"
         description={
           isDivHead
-            ? `Register and manage students in ${profile?.division || "your division"}.`
+            ? `Register students in ${profile?.division || "your division"}. Teams are assigned by Admin at camp.`
             : isSubUser
-            ? `Register and manage students in ${profile?.zone || "your zone"} (${
+            ? `Register students in ${profile?.zone || "your zone"} (${
                 profile?.division || "assigned division"
-              }).`
-            : "Customize full registration records, bulk import CSV, manage division/zone intake, and export CSV or PDF."
+              }). Teams are assigned by Admin at camp.`
+            : "Student registration records with auto-generated IDs and auto-calculated age. Teams can be assigned at camp."
         }
         table="students"
         moduleKey="students"
         columns={columns}
         fields={fields}
         refreshKey={refreshKey}
-        defaultFormValues={defaultFormValues}
+        hiddenCreatePayload={hiddenCreatePayload}
+        onFieldChange={handleFieldChange}
         bannerExtra={bannerExtra}
-        statusFilterKey="status"
-        statusFilterOptions={["pending", "verified", "approved", "waitlisted", "cancelled"]}
+        bulkAssignField={
+          isCentralAdmin && teams.length
+            ? {
+                key: "team_id",
+                label: "Assign team",
+                options: teams.map((t) => ({
+                  value: t.id,
+                  label: `${t.code} · ${t.name}`,
+                })),
+              }
+            : undefined
+        }
         headerExtras={
           <>
             {isSuperAdmin && (
@@ -757,7 +769,8 @@ export default function Students() {
                     Bulk Import Students (CSV)
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Upload a CSV file to create multiple student records at once
+                    Upload a CSV file with all required student fields (IDs & Age
+                    auto-generated)
                   </p>
                 </div>
               </div>
@@ -776,10 +789,14 @@ export default function Students() {
                     Step 1: Download the CSV template
                   </div>
                   <div className="text-xs text-slate-500 mt-0.5">
-                    Leave <code className="font-mono">registration_no</code> empty to
-                    auto-generate <code className="font-mono">IND26-xxxxx</code> IDs.
-                    Includes <code className="font-mono">division</code> and{" "}
-                    <code className="font-mono">zone</code> columns.
+                    Required columns: <code className="font-mono">full_name</code>,{" "}
+                    <code className="font-mono">dob</code> (YYYY-MM-DD),{" "}
+                    <code className="font-mono">gender</code> (MALE/FEMALE),{" "}
+                    <code className="font-mono">class_grade</code> (7TH/8TH),{" "}
+                    <code className="font-mono">institution</code>,{" "}
+                    <code className="font-mono">parent_name</code>,{" "}
+                    <code className="font-mono">parent_phone</code>,{" "}
+                    <code className="font-mono">emergency_phone</code>.
                   </div>
                 </div>
                 <button
@@ -843,10 +860,11 @@ export default function Students() {
                         <tr>
                           <th>#</th>
                           <th>Full Name</th>
-                          <th>Division</th>
-                          <th>Zone</th>
-                          <th>Guardian Phone</th>
-                          <th>Status</th>
+                          <th>DOB (Age)</th>
+                          <th>Gender</th>
+                          <th>Grade</th>
+                          <th>Institution</th>
+                          <th>Parent</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -854,10 +872,15 @@ export default function Students() {
                           <tr key={idx}>
                             <td className="text-xs text-slate-400">{idx + 1}</td>
                             <td className="font-semibold text-slate-900">{r.full_name}</td>
-                            <td>{r.division || "—"}</td>
-                            <td>{r.zone || "—"}</td>
-                            <td>{r.parent_phone || "—"}</td>
-                            <td className="capitalize">{r.status}</td>
+                            <td>
+                              {r.dob} ({calcAge(r.dob)})
+                            </td>
+                            <td>{r.gender}</td>
+                            <td>{r.class_grade}</td>
+                            <td>{r.institution}</td>
+                            <td>
+                              {r.parent_name} · {r.parent_phone}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
