@@ -87,6 +87,7 @@ export default function ModulePage({
   renderBulkActions,
   renderRowActions,
   onFieldChange,
+  onExportSinglePdf,
 }: {
   title: string;
   description: string;
@@ -128,6 +129,7 @@ export default function ModulePage({
     value: any,
     nextForm: Record<string, any>
   ) => Record<string, any>;
+  onExportSinglePdf?: (row: any) => Promise<void> | void;
 }) {
   const { can } = useAuth();
   const canCreate = moduleKey ? can(moduleKey, "create") : true;
@@ -424,8 +426,12 @@ export default function ModulePage({
     );
   };
 
-  const handleExportPdf = () => {
+  const handleExportPdf = async () => {
     const targetRows = getExportRows();
+    if (targetRows.length === 1 && onExportSinglePdf) {
+      await onExportSinglePdf(targetRows[0]);
+      return;
+    }
     exportRowsToPdf(targetRows, visibleColumns, {
       title,
       subtitle: description,
@@ -985,7 +991,9 @@ export default function ModulePage({
                 {visibleColumns.map((c) => (
                   <th key={c.key}>{c.label}</th>
                 ))}
-                <th className="text-right">Actions</th>
+                <th className="sticky right-0 z-10 bg-[#f6f9f7] text-right whitespace-nowrap shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
+                  Actions
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -1000,7 +1008,7 @@ export default function ModulePage({
                         <div className="h-4 w-24 animate-pulse rounded bg-slate-100" />
                       </td>
                     ))}
-                    <td />
+                    <td className="sticky right-0 z-10 bg-white" />
                   </tr>
                 ))
               ) : filtered.length ? (
@@ -1029,7 +1037,11 @@ export default function ModulePage({
                           {renderCell(c, r)}
                         </td>
                       ))}
-                      <td>
+                      <td
+                        className={`sticky right-0 z-10 whitespace-nowrap shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)] ${
+                          selected ? "bg-mint-soft" : "bg-white"
+                        }`}
+                      >
                         <div className="flex items-center justify-end gap-1">
                           {renderRowActions?.(r, load)}
                           <button
@@ -1251,12 +1263,16 @@ export default function ModulePage({
                 })}
                 {canExport && (
                   <button
-                    onClick={() =>
-                      exportRowsToPdf([viewingRow], columns, {
-                        title: `${title} Record`,
-                        filename: `induccion-${table}-record.pdf`,
-                      })
-                    }
+                    onClick={async () => {
+                      if (onExportSinglePdf) {
+                        await onExportSinglePdf(viewingRow);
+                      } else {
+                        exportRowsToPdf([viewingRow], columns, {
+                          title: `${title} Record`,
+                          filename: `induccion-${table}-record.pdf`,
+                        });
+                      }
+                    }}
                     className="btn-secondary text-xs"
                   >
                     <FileText size={14} /> Export PDF

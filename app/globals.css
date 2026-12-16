@@ -45,11 +45,11 @@ body {
   }
 
   .table th {
-    @apply bg-[#f6f9f7] px-4 py-3.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-[#e8eeea];
+    @apply bg-[#f6f9f7] px-3 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-[#e8eeea];
   }
 
   .table td {
-    @apply px-4 py-3.5 text-sm text-slate-700 border-t border-[#eef2ef] transition-colors;
+    @apply px-3 py-3 text-sm text-slate-700 border-t border-[#eef2ef] transition-colors;
   }
 
   .table tbody tr:hover td {
@@ -150,8 +150,10 @@ html.dark-hall-mode .btn-secondary:hover:not(:disabled) {
 }
 
 body.dark-hall-mode .table th,
-html.dark-hall-mode .table th {
-  background: #101215;
+html.dark-hall-mode .table th,
+body.dark-hall-mode .table th.sticky,
+html.dark-hall-mode .table th.sticky {
+  background-color: #101215 !important;
   color: #94a3b8;
   border-color: #26292e;
 }

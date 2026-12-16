@@ -6,13 +6,14 @@ import ModulePage, {
   type ModuleField,
   type ModuleFilter,
 } from "@/components/ModulePage";
-import { IdCardsModal } from "@/components/StudentIdCard";
+import { IdCardsModal, exportStudentFormsPdf } from "@/components/StudentIdCard";
 import { ExamMarksModal } from "@/components/ExamMarksModal";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import {
   Upload,
   Download,
+  FileText,
   X,
   CheckCircle2,
   AlertCircle,
@@ -294,6 +295,19 @@ export default function Students() {
     [teams]
   );
 
+  const dormMap = useMemo(
+    () => new Map(dorms.map((d) => [d.id, d.room_name])),
+    [dorms]
+  );
+
+  const exportStudentForms = async (rowsToExport: any[]) => {
+    await exportStudentFormsPdf(rowsToExport, {
+      teamMap,
+      dormMap,
+      registrarMap: registrarNames,
+    });
+  };
+
   const handleFileChange = async (file: File | null) => {
     if (!file) return;
     setFileName(file.name);
@@ -447,18 +461,19 @@ export default function Students() {
   const columns: ModuleColumn[] = [
     { key: "registration_no", label: "Registration ID" },
     { key: "full_name", label: "Student Full Name" },
-    { key: "dob", label: "Date of Birth" },
+    { key: "dob", label: "Date of Birth", defaultVisible: false },
     {
       key: "age_calc",
       label: "Age",
+      defaultVisible: false,
       format: (_v, row) => calcAge(row?.dob),
     },
     { key: "gender", label: "Gender" },
-    { key: "class_grade", label: "To Class / Grade" },
-    { key: "institution", label: "Current Institution" },
-    { key: "parent_name", label: "Parent Name" },
+    { key: "class_grade", label: "Class / Grade" },
+    { key: "institution", label: "Current Institution", defaultVisible: false },
+    { key: "parent_name", label: "Parent Name", defaultVisible: false },
     { key: "parent_phone", label: "Parent Mobile" },
-    { key: "emergency_phone", label: "Emergency Contact" },
+    { key: "emergency_phone", label: "Emergency Contact", defaultVisible: false },
     ...(isCentralAdmin
       ? [
           { key: "arrived", label: "Camp Arrival" },
@@ -779,6 +794,7 @@ export default function Students() {
         refreshKey={refreshKey}
         hiddenCreatePayload={hiddenCreatePayload}
         onFieldChange={handleFieldChange}
+        onExportSinglePdf={(row) => exportStudentForms([row])}
         bannerExtra={bannerExtra}
         renderHeaderWithRows={(filteredRows, selectedRows) => (
           <>
@@ -883,6 +899,13 @@ export default function Students() {
             )}
             <button
               type="button"
+              onClick={() => exportStudentForms(selectedRows)}
+              className="btn-secondary py-1.5 text-xs"
+            >
+              <FileText size={13} /> Forms PDF ({selectedRows.length})
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 setIdCardTitle(`Selected ID Cards (${selectedRows.length})`);
                 setIdCardStudents(selectedRows);
@@ -897,7 +920,15 @@ export default function Students() {
           <>
             <button
               type="button"
-              title="View QR & ID Card"
+              title="Export Prefilled Form PDF (with QR)"
+              onClick={() => exportStudentForms([row])}
+              className="rounded-lg p-1.5 text-slate-500 hover:bg-mint-soft hover:text-forest"
+            >
+              <FileText size={15} />
+            </button>
+            <button
+              type="button"
+              title="View Portrait QR & ID Card"
               onClick={() => {
                 setIdCardTitle(`ID Card · ${row.full_name}`);
                 setIdCardStudents([row]);
