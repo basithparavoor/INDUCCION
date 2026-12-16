@@ -46,7 +46,9 @@ export default function Dashboard() {
   const isDivHead = profile?.role === "divisional_head";
   const isSubUser = profile?.role === "sub_user";
   const isExecAnalytics =
-    profile?.role === "hr_assistant" || profile?.role === "joint_director";
+    profile?.role === "hr_assistant" ||
+    profile?.role === "joint_director" ||
+    profile?.role === "hod_tma";
 
   const [stats, setStats] = useState({
     students: 0,

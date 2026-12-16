@@ -1823,15 +1823,29 @@ export default function UsersPage() {
                 </label>
               </div>
 
-              <label className="inline-flex items-center gap-2.5 text-sm font-medium text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={formActive}
-                  onChange={(e) => setFormActive(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 accent-forest"
-                />
-                Account active (uncheck to suspend access)
-              </label>
+              <div className="flex flex-wrap gap-4">
+                <label className="inline-flex items-center gap-2.5 text-sm font-medium text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formActive}
+                    onChange={(e) => setFormActive(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 accent-forest"
+                  />
+                  Account active (uncheck to suspend access)
+                </label>
+
+                {formRole !== "super_admin" && (
+                  <label className="inline-flex items-center gap-2.5 text-sm font-medium text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(formPerms.schedule?.view)}
+                      onChange={() => toggleUserPerm("schedule", "view")}
+                      className="h-4 w-4 rounded border-slate-300 accent-forest"
+                    />
+                    Can see all Programme Schedules
+                  </label>
+                )}
+              </div>
 
               {/* Linked Staff Duties Section */}
               <div className="rounded-xl border border-[#e3eae6] bg-[#f9fbfa] p-4 space-y-3">

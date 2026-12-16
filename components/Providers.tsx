@@ -48,7 +48,14 @@ export function checkWindowOpen(
   role?: string | null
 ): boolean {
   if (!win || !win.registration_window_enabled) return true;
-  if (role === "super_admin") return true;
+  if (
+    role === "super_admin" ||
+    role === "camp_director" ||
+    role === "camp_coordinator" ||
+    role === "registration"
+  ) {
+    return true;
+  }
   if (
     win.registration_window_scope === "division_subusers" &&
     role !== "divisional_head" &&

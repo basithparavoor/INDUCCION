@@ -186,6 +186,7 @@ export default function Students() {
   const isSubUser = profile?.role === "sub_user";
 
   const [teams, setTeams] = useState<{ id: string; name: string; code: string }[]>([]);
+  const [dorms, setDorms] = useState<{ id: string; room_name: string }[]>([]);
   const [registrarNames, setRegistrarNames] = useState<Map<string, string>>(new Map());
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -222,6 +223,12 @@ export default function Students() {
       .select("id,name,code")
       .order("code")
       .then(({ data }) => setTeams(data || []));
+
+    supabase
+      .from("dormitories")
+      .select("id,room_name")
+      .order("display_order")
+      .then(({ data }) => setDorms(data || []));
 
     supabase
       .from("profiles")
@@ -455,6 +462,14 @@ export default function Students() {
     ...(isCentralAdmin
       ? [
           { key: "arrived", label: "Camp Arrival" },
+          { key: "dorm_seat_no", label: "Dorm Seat", defaultVisible: true },
+          {
+            key: "dormitory_id",
+            label: "Dormitory Room",
+            defaultVisible: false,
+            format: (v: any) =>
+              dorms.find((d) => d.id === v)?.room_name || (v ? String(v) : ""),
+          },
           { key: "exam_status", label: "Entrance Exam", defaultVisible: true },
           { key: "archived", label: "Archive State", defaultVisible: false },
           { key: "division", label: "Division", defaultVisible: false },

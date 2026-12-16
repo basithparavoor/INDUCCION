@@ -25,6 +25,8 @@ import {
   Sun,
   Receipt,
   GraduationCap,
+  BedDouble,
+  Clock3,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -44,12 +46,19 @@ import ShortcutsModal from "./ShortcutsModal";
 
 const navGroups: {
   title: string;
-  items: { label: string; href: string; mod: ModuleKey; roles?: string[]; icon: any }[];
+  items: { label: string; href: string; mod: ModuleKey; roles?: string[]; excludeRoles?: string[]; icon: any }[];
 }[] = [
   {
     title: "Operations",
     items: [
       { label: "Dashboard", href: "/dashboard", mod: "dashboard", icon: LayoutDashboard },
+      {
+        label: "My Duties & Classes",
+        href: "/my-schedule",
+        mod: "dashboard",
+        excludeRoles: ["divisional_head", "sub_user"],
+        icon: Clock3,
+      },
       { label: "Students", href: "/students", mod: "students", icon: Users },
       {
         label: "Arrival & Fee Counter",
@@ -68,6 +77,7 @@ const navGroups: {
     title: "Logistics & Insights",
     items: [
       { label: "Programme", href: "/schedule", mod: "schedule", icon: CalendarDays },
+      { label: "Dormitories & Seats", href: "/dormitories", mod: "dormitories", icon: BedDouble },
       { label: "Staff & Duties", href: "/staff", mod: "staff", icon: BriefcaseBusiness },
       { label: "Reports", href: "/reports", mod: "reports", icon: ChartNoAxesCombined },
     ],
@@ -82,6 +92,7 @@ const navGroups: {
 
 const pageTitles: Record<string, { title: string; subtitle: string }> = {
   "/dashboard": { title: "Executive Dashboard", subtitle: "Live operational overview" },
+  "/my-schedule": { title: "My Duties & Classes", subtitle: "Assigned periods, duties, teams & attendance" },
   "/students": { title: "Student Registry", subtitle: "Registrations, edits & exports" },
   "/counter": { title: "Arrival & Fee Counter", subtitle: "Camp check-in, required arrival details, fee & receipts" },
   "/divisions": { title: "Divisions & Zones", subtitle: "Division, zone & sub-user registration counts" },
@@ -89,6 +100,7 @@ const pageTitles: Record<string, { title: string; subtitle: string }> = {
   "/exams": { title: "Final Exams & Viva", subtitle: "Exam halls, hall tickets, viva desks & final marks" },
   "/teams": { title: "Teams & Houses", subtitle: "Team structure & mentorship" },
   "/schedule": { title: "Programme Schedule", subtitle: "Sessions, venues & leads" },
+  "/dormitories": { title: "Dormitories & Seats", subtitle: "Rooms, seat numbering & arrival auto-allocation" },
   "/staff": { title: "Staff & Duties", subtitle: "Departments & shift assignments" },
   "/reports": { title: "Reports & Analytics", subtitle: "PDF & CSV data exports" },
   "/users": { title: "Users, Staff & Permissions", subtitle: "Access governance & roles" },
@@ -281,7 +293,8 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             const visibleItems = group.items.filter(
               (it) =>
                 can(it.mod, "view") &&
-                (!it.roles || (profile?.role && it.roles.includes(profile.role)))
+                (!it.roles || (profile?.role && it.roles.includes(profile.role))) &&
+                (!it.excludeRoles || !profile?.role || !it.excludeRoles.includes(profile.role))
             );
             if (!visibleItems.length) return null;
             return (

@@ -4,9 +4,11 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { exportRowsToCsv, exportRowsToPdf } from "@/lib/export";
+import { QrCameraScannerModal } from "@/components/QrCameraScanner";
 import {
   ClipboardCheck,
   QrCode,
+  Camera,
   Search,
   CheckCircle2,
   AlertCircle,
@@ -101,6 +103,8 @@ export default function Attendance() {
     profile?.role === "camp_director" ||
     profile?.role === "camp_coordinator";
 
+  const isFullAttendanceAdmin = isCentralAdmin || profile?.role === "academic";
+
   const canManagePeriods =
     isCentralAdmin || profile?.role === "academic";
 
@@ -121,6 +125,12 @@ export default function Attendance() {
     null
   );
   const [qr, setQr] = useState("");
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [camScanFeedback, setCamScanFeedback] = useState<{
+    type: "ok" | "err";
+    text: string;
+  } | null>(null);
+  const [bulkMarking, setBulkMarking] = useState(false);
   const [search, setSearch] = useState("");
   const [attStatusFilter, setAttStatusFilter] = useState("all");
   const [divisionFilter, setDivisionFilter] = useState("all");
@@ -191,31 +201,35 @@ export default function Attendance() {
     [teachers]
   );
 
+  const mentoredTeamIds = useMemo(() => {
+    if (!profile?.id) return new Set<string>();
+    return new Set(teams.filter((t) => t.mentor_id === profile.id).map((t) => t.id));
+  }, [teams, profile?.id]);
+
   // Periods relevant to current user
   const visiblePeriods = useMemo(() => {
-    if (isCentralAdmin || profile?.role === "academic") return periods;
+    if (isFullAttendanceAdmin) return periods;
     if (!profile?.id) return [];
     return periods.filter((p) => {
       if (p.teacher_id === profile.id) return true;
       if (p.allow_team_mentor && p.team_id) {
-        const tm = teamMap.get(p.team_id);
-        if (tm?.mentor_id === profile.id) return true;
+        return mentoredTeamIds.has(p.team_id);
       }
       if (p.allow_team_mentor && !p.team_id) {
-        return teams.some((t) => t.mentor_id === profile.id);
+        return mentoredTeamIds.size > 0;
       }
       return false;
     });
-  }, [periods, isCentralAdmin, profile?.id, profile?.role, teamMap, teams]);
+  }, [periods, isFullAttendanceAdmin, profile?.id, mentoredTeamIds]);
 
   // Auto-select open or first assigned period for non-admin teachers / mentors
   useEffect(() => {
-    if (isCentralAdmin) return;
+    if (isFullAttendanceAdmin) return;
     if (selectedPeriodId !== "custom") return;
     if (!visiblePeriods.length) return;
     const activeOpen = visiblePeriods.find((p) => isWithinPeriodWindow(p, nowIst));
     setSelectedPeriodId((activeOpen || visiblePeriods[0]).id);
-  }, [isCentralAdmin, visiblePeriods, selectedPeriodId, nowIst]);
+  }, [isFullAttendanceAdmin, visiblePeriods, selectedPeriodId, nowIst]);
 
   const selectedPeriod = useMemo(
     () =>
@@ -237,17 +251,20 @@ export default function Attendance() {
     if (!selectedPeriod || !profile?.id) return false;
     if (selectedPeriod.teacher_id === profile.id) return true;
     if (selectedPeriod.allow_team_mentor) {
-      if (selectedPeriodTeam?.mentor_id === profile.id) return true;
-      if (!selectedPeriod.team_id && teams.some((t) => t.mentor_id === profile.id)) {
+      if (selectedPeriod.team_id && mentoredTeamIds.has(selectedPeriod.team_id)) return true;
+      if (!selectedPeriod.team_id && mentoredTeamIds.size > 0) {
         return true;
       }
     }
     return false;
-  }, [selectedPeriod, selectedPeriodTeam, profile?.id, teams]);
+  }, [selectedPeriod, profile?.id, mentoredTeamIds]);
+
+  const canUseCustomSession =
+    isFullAttendanceAdmin || (canEdit && mentoredTeamIds.size > 0);
 
   const canMarkSelectedPeriod = selectedPeriod
-    ? isCentralAdmin || (isAssignedToSelectedPeriod && isPeriodOpenNow)
-    : canEdit;
+    ? isCentralAdmin || (isAssignedToSelectedPeriod && isPeriodOpenNow && canEdit)
+    : canUseCustomSession;
 
   const effectiveSessionLabel = selectedPeriod
     ? `${selectedPeriod.period_name}${selectedPeriodTeam ? ` · ${selectedPeriodTeam.code}` : ""}`
@@ -415,42 +432,125 @@ export default function Attendance() {
     }
   };
 
-  const scan = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const code = qr.trim();
-    if (!code) return;
+  const processQrCode = async (rawCode: string): Promise<boolean> => {
+    const code = rawCode.trim();
+    if (!code) return false;
+
+    if (mode === "arrival" && !canManageArrival) {
+      const msg = "Only Admin or Registration Counter staff can mark camp arrival.";
+      setFeedback({ type: "err", text: msg });
+      setCamScanFeedback({ type: "err", text: msg });
+      return false;
+    }
+
+    if (mode === "session" && !canMarkSelectedPeriod) {
+      const msg = !isAssignedToSelectedPeriod && selectedPeriod
+        ? "Only the assigned teacher or team mentor can mark attendance for this period."
+        : selectedPeriod
+        ? `Attendance window is locked (${fmtTimeShort(selectedPeriod.start_time)}–${fmtTimeShort(selectedPeriod.end_time)}).`
+        : "You do not have an assigned team/period for general attendance.";
+      setFeedback({ type: "err", text: msg });
+      setCamScanFeedback({ type: "err", text: msg });
+      return false;
+    }
+
     const s = students.find(
       (x) =>
         x.registration_no?.toLowerCase() === code.toLowerCase() || x.id === code
     );
     if (!s) {
-      setFeedback({
-        type: "err",
-        text: `No student found for registration ID "${code}".`,
-      });
-      return;
+      const msg = `No student found for ID "${code}".`;
+      setFeedback({ type: "err", text: msg });
+      setCamScanFeedback({ type: "err", text: msg });
+      return false;
     }
     if (mode === "arrival") {
       await toggleArrival(s.id, true, s.full_name);
-      setQr("");
-      return;
+      setCamScanFeedback({
+        type: "ok",
+        text: `${s.full_name} (${s.registration_no || code}) marked Arrived.`,
+      });
+      return true;
     }
     if (!s.arrived) {
-      setFeedback({
-        type: "err",
-        text: `${s.full_name} (${s.registration_no || code}) has not been marked Arrived at camp yet. Mark arrival first in Camp Arrival Check-In.`,
-      });
-      return;
+      const msg = `${s.full_name} (${s.registration_no || code}) has not been marked Arrived at camp yet.`;
+      setFeedback({ type: "err", text: msg });
+      setCamScanFeedback({ type: "err", text: msg });
+      return false;
     }
-    if (selectedPeriod?.team_id && s.team_id !== selectedPeriod.team_id) {
-      setFeedback({
-        type: "err",
-        text: `${s.full_name} does not belong to ${selectedPeriodTeam?.name || "this period's team"}.`,
-      });
-      return;
+    if (!sessionRoster.some((r) => r.id === s.id)) {
+      const msg = `${s.full_name} (${s.registration_no || code}) is NOT in your assigned student roster (${
+        selectedPeriodTeam ? selectedPeriodTeam.name : "your assigned team/period"
+      }).`;
+      setFeedback({ type: "err", text: msg });
+      setCamScanFeedback({ type: "err", text: msg });
+      return false;
     }
     await mark(s.id, "present", s.full_name);
-    setQr("");
+    setCamScanFeedback({
+      type: "ok",
+      text: `${s.full_name} (${s.registration_no || code}) → Present`,
+    });
+    return true;
+  };
+
+  const scan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ok = await processQrCode(qr);
+    if (ok) setQr("");
+  };
+
+  const markUnmarkedPresent = async () => {
+    if (!canMarkSelectedPeriod || mode !== "session") return;
+    const targets = filtered.filter((s) => !status[s.id]);
+    if (!targets.length) {
+      setFeedback({ type: "ok", text: "No unmarked students in the current view." });
+      return;
+    }
+    setBulkMarking(true);
+    try {
+      const { data: user } = await supabase.auth.getUser();
+      const userId = user.user?.id || null;
+      if (selectedPeriod) {
+        for (const st of targets) {
+          await supabase.from("attendance_records").insert({
+            student_id: st.id,
+            period_id: selectedPeriod.id,
+            session_label: effectiveSessionLabel,
+            attendance_date: effectiveDate,
+            status: "present",
+            marked_by: userId,
+          });
+        }
+      } else {
+        const rows = targets.map((st) => ({
+          student_id: st.id,
+          session_label: effectiveSessionLabel,
+          attendance_date: effectiveDate,
+          status: "present",
+          marked_by: userId,
+        }));
+        await supabase
+          .from("attendance_records")
+          .upsert(rows, { onConflict: "student_id,session_label,attendance_date" });
+      }
+      setStatus((prev) => {
+        const next = { ...prev };
+        targets.forEach((st) => {
+          next[st.id] = "present";
+        });
+        return next;
+      });
+      setFeedback({
+        type: "ok",
+        text: `Marked ${targets.length} unmarked student${targets.length > 1 ? "s" : ""} as Present.`,
+      });
+    } catch (err: any) {
+      setFeedback({ type: "err", text: err?.message || "Failed to mark remaining students." });
+      loadSessionStatus();
+    } finally {
+      setBulkMarking(false);
+    }
   };
 
   // Period CRUD (Admin / Academic)
@@ -541,26 +641,44 @@ export default function Attendance() {
     [students]
   );
 
-  // Scope session attendance by selectedPeriod team (and arrived status!)
+  // Scope session attendance strictly to the assigned teacher / mentor students (and arrived status!)
   const sessionRoster = useMemo(() => {
-    if (!selectedPeriod) return arrivedStudents;
+    if (!selectedPeriod) {
+      if (isFullAttendanceAdmin) return arrivedStudents;
+      if (mentoredTeamIds.size > 0) {
+        return arrivedStudents.filter(
+          (s) => Boolean(s.team_id) && mentoredTeamIds.has(s.team_id)
+        );
+      }
+      return [];
+    }
+
+    if (!isFullAttendanceAdmin && !isAssignedToSelectedPeriod) {
+      return [];
+    }
+
     return arrivedStudents.filter((s) => {
-      if (selectedPeriod.team_id && s.team_id !== selectedPeriod.team_id) {
-        return false;
+      if (selectedPeriod.team_id) {
+        return s.team_id === selectedPeriod.team_id;
       }
-      // If period applies to All Teams and current user is a Team Mentor (not teacher & not central admin), scope to their mentored team(s)
-      if (
-        !selectedPeriod.team_id &&
-        !isCentralAdmin &&
-        selectedPeriod.teacher_id !== profile?.id &&
-        selectedPeriod.allow_team_mentor
-      ) {
-        const tm = s.team_id ? teamMap.get(s.team_id) : null;
-        return tm?.mentor_id === profile?.id;
+      // All-teams period: full admins and the assigned teacher see all arrived students;
+      // team mentors see ONLY their mentored team(s).
+      if (isFullAttendanceAdmin || selectedPeriod.teacher_id === profile?.id) {
+        return true;
       }
-      return true;
+      if (selectedPeriod.allow_team_mentor && mentoredTeamIds.size > 0) {
+        return Boolean(s.team_id) && mentoredTeamIds.has(s.team_id);
+      }
+      return false;
     });
-  }, [arrivedStudents, selectedPeriod, isCentralAdmin, profile?.id, teamMap]);
+  }, [
+    arrivedStudents,
+    selectedPeriod,
+    isFullAttendanceAdmin,
+    isAssignedToSelectedPeriod,
+    profile?.id,
+    mentoredTeamIds,
+  ]);
 
   const counts = sessionRoster.reduce(
     (acc, s) => {
@@ -1069,9 +1187,9 @@ export default function Attendance() {
                   </p>
                 </div>
               </div>
-              <form onSubmit={scan} className="mt-4 flex gap-2.5">
+              <form onSubmit={scan} className="mt-4 flex flex-wrap sm:flex-nowrap gap-2.5">
                 <input
-                  className="input font-mono"
+                  className="input font-mono min-w-0 flex-1"
                   value={qr}
                   onChange={(e) => setQr(e.target.value)}
                   placeholder="IND26-00001"
@@ -1080,12 +1198,27 @@ export default function Attendance() {
                   }
                 />
                 <button
+                  type="submit"
                   disabled={
                     mode === "arrival" ? !canManageArrival : !canMarkSelectedPeriod
                   }
                   className="btn whitespace-nowrap"
                 >
                   {mode === "arrival" ? "Mark Arrived" : "Mark Present"}
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    mode === "arrival" ? !canManageArrival : !canMarkSelectedPeriod
+                  }
+                  onClick={() => {
+                    setCamScanFeedback(null);
+                    setCameraOpen(true);
+                  }}
+                  className="btn-secondary whitespace-nowrap"
+                  title="Scan student ID QR code using device camera"
+                >
+                  <Camera size={16} /> Scan Phone QR
                 </button>
               </form>
             </div>
@@ -1123,8 +1256,12 @@ export default function Attendance() {
                     </option>
                   );
                 })}
-                {(isCentralAdmin || canEdit) && (
-                  <option value="custom">Custom / General Session</option>
+                {canUseCustomSession && (
+                  <option value="custom">
+                    {isFullAttendanceAdmin
+                      ? "Custom / General Session"
+                      : "My Team General Session"}
+                  </option>
                 )}
               </select>
 
@@ -1214,15 +1351,33 @@ export default function Attendance() {
           {/* Register Table */}
           <div className="card overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8eeea] px-5 py-3.5">
-              <div className="font-bold text-sm text-slate-900">
-                {mode === "arrival"
-                  ? "Camp arrival check-in list"
-                  : selectedPeriod
-                  ? `${selectedPeriod.period_name} (${selectedPeriodTeam ? selectedPeriodTeam.code : "All Teams"}) register`
-                  : "Student attendance register"}{" "}
-                <span className="ml-1 font-normal text-slate-400">
-                  ({filtered.length} students)
-                </span>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="font-bold text-sm text-slate-900">
+                  {mode === "arrival"
+                    ? "Camp arrival check-in list"
+                    : selectedPeriod
+                    ? `${selectedPeriod.period_name} (${selectedPeriodTeam ? selectedPeriodTeam.code : isFullAttendanceAdmin || selectedPeriod.teacher_id === profile?.id ? "All Teams" : "My Team"}) register`
+                    : !isFullAttendanceAdmin && mentoredTeamIds.size > 0
+                    ? "My Mentored Team register"
+                    : "Student attendance register"}{" "}
+                  <span className="ml-1 font-normal text-slate-400">
+                    ({filtered.length} students)
+                  </span>
+                </div>
+                {mode === "session" &&
+                  canMarkSelectedPeriod &&
+                  filtered.some((s) => !status[s.id]) && (
+                    <button
+                      type="button"
+                      disabled={bulkMarking}
+                      onClick={markUnmarkedPresent}
+                      className="rounded-xl bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 transition disabled:opacity-50"
+                    >
+                      {bulkMarking
+                        ? "Marking..."
+                        : `Mark ${filtered.filter((s) => !status[s.id]).length} Unmarked Present`}
+                    </button>
+                  )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <div className="flex items-center gap-2 rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-1.5">
@@ -1259,21 +1414,30 @@ export default function Attendance() {
                   )}
                 </select>
 
-                {teams.length > 0 && !selectedPeriod?.team_id && (
-                  <select
-                    value={teamFilter}
-                    onChange={(e) => setTeamFilter(e.target.value)}
-                    className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
-                  >
-                    <option value="all">All Teams</option>
-                    {teams.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.code} · {t.name}
+                {teams.length > 0 &&
+                  !selectedPeriod?.team_id &&
+                  (isFullAttendanceAdmin || mentoredTeamIds.size > 1) && (
+                    <select
+                      value={teamFilter}
+                      onChange={(e) => setTeamFilter(e.target.value)}
+                      className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+                    >
+                      <option value="all">
+                        {isFullAttendanceAdmin ? "All Teams" : "All My Teams"}
                       </option>
-                    ))}
-                    <option value="__missing__">Unassigned Team</option>
-                  </select>
-                )}
+                      {(isFullAttendanceAdmin
+                        ? teams
+                        : teams.filter((t) => mentoredTeamIds.has(t.id))
+                      ).map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.code} · {t.name}
+                        </option>
+                      ))}
+                      {isFullAttendanceAdmin && (
+                        <option value="__missing__">Unassigned Team</option>
+                      )}
+                    </select>
+                  )}
 
                 {divisionOptions.length > 1 && (
                   <select
@@ -1321,6 +1485,42 @@ export default function Attendance() {
                 )}
               </div>
             </div>
+
+            {/* Quick Filter Pills */}
+            {mode === "session" && (
+              <div className="flex flex-wrap items-center gap-1.5 border-b border-[#eef2ef] bg-[#fafcfb] px-5 py-2.5">
+                {[
+                  { key: "all", label: `All (${sessionRoster.length})` },
+                  {
+                    key: "unmarked",
+                    label: `Unmarked (${
+                      sessionRoster.length -
+                      counts.present -
+                      counts.absent -
+                      counts.late -
+                      counts.excused
+                    })`,
+                  },
+                  { key: "present", label: `Present (${counts.present})` },
+                  { key: "absent", label: `Absent (${counts.absent})` },
+                  { key: "late", label: `Late (${counts.late})` },
+                  { key: "excused", label: `Excused (${counts.excused})` },
+                ].map((pill) => (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    onClick={() => setAttStatusFilter(pill.key)}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                      attStatusFilter === pill.key
+                        ? "bg-forest text-white shadow-sm"
+                        : "bg-white text-slate-600 border border-[#dce4df] hover:bg-mint-soft hover:text-forest"
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Mobile Card View */}
             <div className="md:hidden divide-y divide-[#eef2ef]">
@@ -1754,6 +1954,29 @@ export default function Attendance() {
             </div>
           </form>
         </div>
+      )}
+      {cameraOpen && (
+        <QrCameraScannerModal
+          title={
+            mode === "arrival"
+              ? "Scan Camp Arrival QR"
+              : selectedPeriod
+              ? `Scan QR · ${selectedPeriod.period_name}`
+              : "Scan Student QR"
+          }
+          subtitle={
+            mode === "arrival"
+              ? "Point camera at student ID card QR code to mark Arrived."
+              : selectedPeriodTeam
+              ? `Only arrived students in ${selectedPeriodTeam.code} · ${selectedPeriodTeam.name} will be marked Present.`
+              : "Only arrived students assigned to you will be marked Present."
+          }
+          statusMessage={camScanFeedback}
+          onScan={async (code) => {
+            await processQrCode(code);
+          }}
+          onClose={() => setCameraOpen(false)}
+        />
       )}
     </div>
   );

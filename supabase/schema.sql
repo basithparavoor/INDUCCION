@@ -321,7 +321,7 @@ as $$
     where p.id = auth.uid() and p.active = true
       and (
         target_id = auth.uid()
-        or p.role in ('super_admin','camp_director','camp_coordinator','volunteer_coordinator','joint_director','hr_assistant')
+        or p.role in ('super_admin','camp_director','camp_coordinator','volunteer_coordinator','joint_director','hr_assistant','hod_tma')
         or (
           p.role = 'divisional_head' and (
             target_parent = auth.uid()
@@ -426,7 +426,7 @@ as $$
   from public.students s
   join public.profiles p on p.id = auth.uid() and p.active = true
   where
-    p.role in ('super_admin','camp_director','camp_coordinator','joint_director','hr_assistant')
+    p.role in ('super_admin','camp_director','camp_coordinator','joint_director','hr_assistant','hod_tma')
     or (
       p.role = 'divisional_head' and (
         s.registered_by = auth.uid()
@@ -1134,3 +1134,216 @@ create policy "staff update attendance" on public.attendance_records
       )
     )
   );
+
+-- Dormitories, custom seat numbering, auto-assign on arrival & admin seat transfers
+create table if not exists public.dormitories (
+  id uuid primary key default gen_random_uuid(),
+  camp_id uuid references public.camps(id) on delete cascade default public.default_camp_id(),
+  room_name text not null,
+  gender_scope text not null default 'ALL' check (gender_scope in ('ALL','MALE','FEMALE')),
+  max_seats integer not null check (max_seats > 0),
+  seat_prefix text not null default 'S-',
+  seat_start_number integer not null default 1,
+  seat_numbers jsonb not null default '[]'::jsonb,
+  display_order integer not null default 1,
+  notes text,
+  created_at timestamptz not null default now()
+);
+
+alter table public.dormitories enable row level security;
+
+drop policy if exists "staff read dormitories" on public.dormitories;
+create policy "staff read dormitories" on public.dormitories
+  for select to authenticated using (public.can_read_camp());
+
+drop policy if exists "admin manage dormitories" on public.dormitories;
+create policy "admin manage dormitories" on public.dormitories
+  for all to authenticated
+  using (public.has_role(array['super_admin','camp_director','camp_coordinator','accommodation']::public.app_role[]))
+  with check (public.has_role(array['super_admin','camp_director','camp_coordinator','accommodation']::public.app_role[]));
+
+grant select, insert, update, delete on public.dormitories to authenticated;
+grant all on public.dormitories to service_role;
+
+alter table public.students add column if not exists dormitory_id uuid references public.dormitories(id) on delete set null;
+alter table public.students add column if not exists dorm_seat_index integer;
+alter table public.students add column if not exists dorm_seat_no text;
+
+create unique index if not exists students_dorm_seat_uidx
+  on public.students(dormitory_id, dorm_seat_index)
+  where dormitory_id is not null and dorm_seat_index is not null and archived = false;
+
+create or replace function public.resolve_dorm_seat_label(d public.dormitories, idx integer)
+returns text
+language sql
+immutable
+as $$
+  select coalesce(
+    nullif(trim(d.seat_numbers ->> (idx - 1)), ''),
+    coalesce(d.seat_prefix, '') || lpad((coalesce(d.seat_start_number, 1) + idx - 1)::text, 2, '0')
+  );
+$$;
+
+create or replace function public.auto_assign_dorm_seat(p_student_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_student public.students;
+  v_dorm public.dormitories;
+  v_idx integer;
+  v_label text;
+  v_gender text;
+begin
+  perform pg_advisory_xact_lock(hashtext('dorm_seat_assign'));
+
+  select * into v_student from public.students where id = p_student_id;
+  if not found or v_student.dormitory_id is not null then
+    return;
+  end if;
+
+  v_gender := upper(coalesce(trim(v_student.gender), ''));
+
+  for v_dorm in
+    select *
+    from public.dormitories d
+    where (
+      (v_gender in ('MALE','FEMALE') and d.gender_scope = v_gender)
+      or d.gender_scope = 'ALL'
+    )
+    order by
+      case when v_gender in ('MALE','FEMALE') and d.gender_scope = v_gender then 0 else 1 end,
+      d.display_order asc,
+      d.created_at asc
+  loop
+    select gs into v_idx
+    from generate_series(1, v_dorm.max_seats) as gs
+    where not exists (
+      select 1 from public.students s
+      where s.dormitory_id = v_dorm.id
+        and s.dorm_seat_index = gs
+        and s.archived = false
+    )
+    order by gs asc
+    limit 1;
+
+    if v_idx is not null then
+      v_label := public.resolve_dorm_seat_label(v_dorm, v_idx);
+      update public.students
+      set
+        dormitory_id = v_dorm.id,
+        dorm_seat_index = v_idx,
+        dorm_seat_no = v_label
+      where id = p_student_id;
+      return;
+    end if;
+  end loop;
+end;
+$$;
+
+create or replace function public.admin_assign_dorm_seat(
+  p_student_id uuid,
+  p_dormitory_id uuid,
+  p_seat_index integer default null
+)
+returns public.students
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_dorm public.dormitories;
+  v_idx integer;
+  v_label text;
+  v_row public.students;
+begin
+  if not public.has_role(array['super_admin','camp_director','camp_coordinator','accommodation']::public.app_role[]) then
+    raise exception 'Permission denied to edit or transfer dormitory seats';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtext('dorm_seat_assign'));
+
+  if p_dormitory_id is null then
+    update public.students
+    set dormitory_id = null, dorm_seat_index = null, dorm_seat_no = null
+    where id = p_student_id
+    returning * into v_row;
+    return v_row;
+  end if;
+
+  select * into v_dorm from public.dormitories where id = p_dormitory_id;
+  if not found then
+    raise exception 'Dormitory not found';
+  end if;
+
+  if p_seat_index is not null then
+    if p_seat_index < 1 or p_seat_index > v_dorm.max_seats then
+      raise exception 'Seat index out of range (1..%)', v_dorm.max_seats;
+    end if;
+    if exists (
+      select 1 from public.students
+      where dormitory_id = p_dormitory_id and dorm_seat_index = p_seat_index and id <> p_student_id and archived = false
+    ) then
+      raise exception 'That seat is already occupied by another student';
+    end if;
+    v_idx := p_seat_index;
+  else
+    select gs into v_idx
+    from generate_series(1, v_dorm.max_seats) as gs
+    where not exists (
+      select 1 from public.students s
+      where s.dormitory_id = p_dormitory_id and s.dorm_seat_index = gs and s.id <> p_student_id and s.archived = false
+    )
+    order by gs asc
+    limit 1;
+    if v_idx is null then
+      raise exception 'Dormitory "%" is full', v_dorm.room_name;
+    end if;
+  end if;
+
+  v_label := public.resolve_dorm_seat_label(v_dorm, v_idx);
+  update public.students
+  set
+    dormitory_id = v_dorm.id,
+    dorm_seat_index = v_idx,
+    dorm_seat_no = v_label
+  where id = p_student_id
+  returning * into v_row;
+
+  return v_row;
+end;
+$$;
+
+create or replace function public.admin_auto_assign_pending_dorms()
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_st record;
+  v_assigned int := 0;
+begin
+  if not public.has_role(array['super_admin','camp_director','camp_coordinator','accommodation']::public.app_role[]) then
+    raise exception 'Permission denied';
+  end if;
+
+  for v_st in
+    select id from public.students
+    where arrived = true and archived = false and dormitory_id is null
+    order by arrived_at asc nulls last, created_at asc
+  loop
+    perform public.auto_assign_dorm_seat(v_st.id);
+    if exists (select 1 from public.students where id = v_st.id and dormitory_id is not null) then
+      v_assigned := v_assigned + 1;
+    end if;
+  end loop;
+
+  return v_assigned;
+end;
+$$;
+
+grant execute on function public.admin_assign_dorm_seat(uuid, uuid, integer) to authenticated;
+grant execute on function public.admin_auto_assign_pending_dorms() to authenticated;

@@ -67,6 +67,7 @@ export default function ArrivalFeeCounterPage() {
 
   const [students, setStudents] = useState<any[]>([]);
   const [teams, setTeams] = useState<{ id: string; code: string; name: string }[]>([]);
+  const [dorms, setDorms] = useState<{ id: string; room_name: string }[]>([]);
   const [campFeeAmount, setCampFeeAmount] = useState<number>(0);
   const [campFeeRequired, setCampFeeRequired] = useState<boolean>(false);
   const [extraFields, setExtraFields] = useState<ExtraFieldDef[]>([]);
@@ -125,13 +126,14 @@ export default function ArrivalFeeCounterPage() {
 
   const loadData = async () => {
     setLoading(true);
-    const [{ data: st }, { data: tm }, { data: camp }] = await Promise.all([
+    const [{ data: st }, { data: tm }, { data: dm }, { data: camp }] = await Promise.all([
       supabase
         .from("students")
         .select("*")
         .eq("archived", false)
         .order("full_name"),
       supabase.from("teams").select("id,code,name").order("code"),
+      supabase.from("dormitories").select("id,room_name").order("display_order"),
       supabase
         .from("camps")
         .select("camp_fee_amount,camp_fee_required,arrival_extra_fields")
@@ -141,6 +143,7 @@ export default function ArrivalFeeCounterPage() {
 
     setStudents(st || []);
     setTeams(tm || []);
+    setDorms(dm || []);
     if (camp) {
       setCampFeeAmount(Number(camp.camp_fee_amount || 0));
       setCampFeeRequired(Boolean(camp.camp_fee_required));
@@ -156,6 +159,11 @@ export default function ArrivalFeeCounterPage() {
   const teamMap = useMemo(
     () => new Map(teams.map((t) => [t.id, `${t.code} — ${t.name}`])),
     [teams]
+  );
+
+  const dormMap = useMemo(
+    () => new Map(dorms.map((d) => [d.id, d.room_name])),
+    [dorms]
   );
 
   const divisionOptions = useMemo(() => {
@@ -354,14 +362,18 @@ export default function ArrivalFeeCounterPage() {
       fee_payment_mode: fPaymentMode,
     };
 
+    const dormSuffix = updated.dorm_seat_no
+      ? ` · Dorm: ${dormMap.get(updated.dormitory_id) || "Assigned"} (${updated.dorm_seat_no})`
+      : "";
+
     setFeedback({
       type: "ok",
       text:
         modalMode === "register"
           ? `Registered ${updated.full_name} (${updated.registration_no || "ID generated"})${
               fExamRequired ? " · Entrance Exam Pending" : ""
-            }.`
-          : `${updated.full_name} saved${updated.arrived ? " & marked Arrived" : ""}${
+            }${dormSuffix}.`
+          : `${updated.full_name} saved${updated.arrived ? " & marked Arrived" : ""}${dormSuffix}${
               updated.fee_paid ? ` · Fee Receipt ${updated.fee_receipt_no || ""}` : ""
             }.`,
     });
@@ -755,6 +767,17 @@ export default function ArrivalFeeCounterPage() {
                     {st.parent_phone || st.emergency_phone || "—"}
                   </span>
                 </div>
+                {st.dorm_seat_no && (
+                  <div className="col-span-2">
+                    <span className="text-[10px] uppercase text-slate-400 block">
+                      Dormitory &amp; Seat (View Only)
+                    </span>
+                    <span className="font-semibold text-forest">
+                      {dormMap.get(st.dormitory_id) || "Assigned"} ·{" "}
+                      <span className="font-mono">{st.dorm_seat_no}</span>
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap gap-2">
@@ -851,6 +874,12 @@ export default function ArrivalFeeCounterPage() {
                         {st.exam_marks !== null && st.exam_marks !== undefined
                           ? ` (${st.exam_marks}/${st.exam_max_marks ?? "?"})`
                           : ""}
+                      </div>
+                    )}
+                    {st.dorm_seat_no && (
+                      <div className="mt-1 text-[11px] font-semibold text-forest">
+                        {dormMap.get(st.dormitory_id) || "Dorm"} ·{" "}
+                        <span className="font-mono">{st.dorm_seat_no}</span>
                       </div>
                     )}
                   </td>
@@ -1179,6 +1208,26 @@ export default function ArrivalFeeCounterPage() {
                     />
                     Mark Arrived at Camp
                   </label>
+                </div>
+
+                {/* Read-Only Dormitory & Seat Allocation Display */}
+                <div className="rounded-xl border border-[#d6e2dc] bg-white px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-bold text-slate-700">Dormitory &amp; Seat:</span>{" "}
+                    {activeStudent?.dorm_seat_no ? (
+                      <span className="font-semibold text-forest">
+                        {dormMap.get(activeStudent.dormitory_id) || "Assigned Dorm"} ·{" "}
+                        <span className="font-mono">{activeStudent.dorm_seat_no}</span>
+                      </span>
+                    ) : (
+                      <span className="text-slate-500">
+                        Auto-assigned sequentially when marked Arrived
+                      </span>
+                    )}
+                  </div>
+                  <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-500">
+                    Read-Only at Counter
+                  </span>
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-3 items-end">
