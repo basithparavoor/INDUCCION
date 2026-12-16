@@ -440,3 +440,39 @@ as $$
   group by 1, 2, 3, 4;
 $$;
 grant execute on function public.get_registration_analytics() to authenticated;
+
+-- Configured zones under Divisions & Divisional Heads.
+create table if not exists public.division_zones (
+  id uuid primary key default gen_random_uuid(),
+  division text not null,
+  head_id uuid references public.profiles(id) on delete set null,
+  zone_name text not null,
+  created_at timestamptz not null default now(),
+  unique(division, zone_name)
+);
+
+alter table public.division_zones enable row level security;
+
+drop policy if exists "staff read division_zones" on public.division_zones;
+create policy "staff read division_zones" on public.division_zones
+  for select to authenticated
+  using (
+    exists(
+      select 1 from public.profiles p
+      where p.id = auth.uid() and p.active = true
+        and (
+          p.role not in ('divisional_head', 'sub_user')
+          or head_id = auth.uid()
+          or (p.division is not null and lower(trim(division)) = lower(trim(p.division)))
+        )
+    )
+  );
+
+drop policy if exists "admin manages division_zones" on public.division_zones;
+create policy "admin manages division_zones" on public.division_zones
+  for all to authenticated
+  using (public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]))
+  with check (public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]));
+
+grant select, insert, update, delete on public.division_zones to authenticated;
+grant all on public.division_zones to service_role;

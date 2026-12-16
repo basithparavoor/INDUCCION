@@ -13,6 +13,8 @@ import {
   FileText,
   RefreshCw,
   Shield,
+  Plus,
+  X,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -44,27 +46,49 @@ type ProfileRow = {
   active: boolean;
 };
 
+type DivisionZoneRow = {
+  id: string;
+  division: string;
+  head_id: string | null;
+  zone_name: string;
+};
+
 export default function DivisionsPage() {
   const { can, profile } = useAuth();
   const isDivHead = profile?.role === "divisional_head";
   const myDivision = (profile?.division || "").trim();
   const canView = can("divisions", "view");
   const canExport = can("divisions", "export");
+  const canManageZones =
+    profile?.role === "super_admin" ||
+    profile?.role === "camp_director" ||
+    profile?.role === "camp_coordinator";
 
   const [analytics, setAnalytics] = useState<AnalyticsRow[]>([]);
   const [profiles, setProfiles] = useState<ProfileRow[]>([]);
+  const [divisionZones, setDivisionZones] = useState<DivisionZoneRow[]>([]);
   const [divisionFilter, setDivisionFilter] = useState("all");
   const [loading, setLoading] = useState(true);
+  const [addZoneOpen, setAddZoneOpen] = useState(false);
+  const [zoneHeadId, setZoneHeadId] = useState("");
+  const [zoneDivision, setZoneDivision] = useState("");
+  const [zoneNameInput, setZoneNameInput] = useState("");
+  const [savingZone, setSavingZone] = useState(false);
+  const [zoneFeedback, setZoneFeedback] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
-    const [{ data: agg }, { data: profs }] = await Promise.all([
+    const [{ data: agg }, { data: profs }, { data: dz }] = await Promise.all([
       supabase.rpc("get_registration_analytics"),
       supabase
         .from("profiles")
         .select("id,full_name,email,role,staff_code,division,zone,parent_user_id,active")
         .in("role", ["divisional_head", "sub_user", "joint_director", "super_admin"])
         .order("full_name"),
+      supabase
+        .from("division_zones")
+        .select("id,division,head_id,zone_name")
+        .order("zone_name", { ascending: true }),
     ]);
 
     setAnalytics(
@@ -77,6 +101,7 @@ export default function DivisionsPage() {
       }))
     );
     setProfiles(profs || []);
+    setDivisionZones((dz as DivisionZoneRow[]) || []);
     setLoading(false);
   };
 
@@ -130,6 +155,10 @@ export default function DivisionsPage() {
       }
     });
 
+    divisionZones.forEach((dz) => {
+      if (dz.division) ensure(dz.division);
+    });
+
     analytics.forEach((a) => {
       const entry = ensure(a.division);
       entry.total += a.total;
@@ -139,7 +168,7 @@ export default function DivisionsPage() {
     });
 
     return Array.from(map.values()).sort((a, b) => b.total - a.total || a.division.localeCompare(b.division));
-  }, [analytics, profiles]);
+  }, [analytics, profiles, divisionZones]);
 
   // Zone-level aggregation (handles multiple sub-users in same zone)
   const zoneSummary = useMemo(() => {
@@ -177,6 +206,19 @@ export default function DivisionsPage() {
       return map.get(k)!;
     };
 
+    divisionZones.forEach((dz) => {
+      const div = (dz.division || "Unassigned").trim();
+      if (
+        isDivHead &&
+        myDivision &&
+        div.toLowerCase() !== myDivision.toLowerCase() &&
+        dz.head_id !== profile?.id
+      ) {
+        return;
+      }
+      ensure(div, dz.zone_name);
+    });
+
     profiles.forEach((p) => {
       if (p.role === "sub_user" && (p.division || p.zone)) {
         const div = (p.division || "Unassigned").trim();
@@ -210,7 +252,42 @@ export default function DivisionsPage() {
     return Array.from(map.values())
       .filter((z) => divisionFilter === "all" || z.division === divisionFilter)
       .sort((a, b) => b.total - a.total || a.division.localeCompare(b.division));
-  }, [analytics, profiles, divisionFilter, isDivHead, myDivision]);
+  }, [analytics, profiles, divisionZones, divisionFilter, isDivHead, myDivision, profile?.id]);
+
+  const divisionalHeadsList = useMemo(
+    () => profiles.filter((p) => p.role === "divisional_head"),
+    [profiles]
+  );
+
+  const handleSaveQuickZone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const divTrim = zoneDivision.trim();
+    const zoneTrim = zoneNameInput.trim();
+    if (!divTrim || !zoneTrim) {
+      setZoneFeedback("Division and Zone name are required.");
+      return;
+    }
+    setSavingZone(true);
+    setZoneFeedback(null);
+    const { error } = await supabase.from("division_zones").upsert(
+      {
+        division: divTrim,
+        head_id: zoneHeadId || null,
+        zone_name: zoneTrim,
+      },
+      { onConflict: "division,zone_name" }
+    );
+    setSavingZone(false);
+    if (error) {
+      setZoneFeedback(error.message);
+      return;
+    }
+    setAddZoneOpen(false);
+    setZoneHeadId("");
+    setZoneDivision("");
+    setZoneNameInput("");
+    await load();
+  };
 
   // Per-user counts (Divisional Heads & Sub-Users)
   const userBreakdown = useMemo(() => {
@@ -394,6 +471,20 @@ export default function DivisionsPage() {
               </button>
             </>
           )}
+          {canManageZones && (
+            <button
+              onClick={() => {
+                setZoneFeedback(null);
+                setZoneHeadId("");
+                setZoneDivision(divisionFilter !== "all" ? divisionFilter : "");
+                setZoneNameInput("");
+                setAddZoneOpen(true);
+              }}
+              className="btn-secondary"
+            >
+              <Plus size={15} /> Add Zone
+            </button>
+          )}
           <button onClick={load} disabled={loading} className="btn">
             <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
             Refresh
@@ -496,7 +587,40 @@ export default function DivisionsPage() {
                 </button>
               )}
             </div>
-            <div className="overflow-x-auto">
+            {/* Mobile Division Cards */}
+            <div className="md:hidden divide-y divide-[#eef2ef]">
+              {divisionSummary.map((d) => (
+                <div
+                  key={d.division}
+                  onClick={() =>
+                    setDivisionFilter(divisionFilter === d.division ? "all" : d.division)
+                  }
+                  className={`p-4 space-y-2 cursor-pointer ${
+                    divisionFilter === d.division ? "bg-mint-soft/70" : ""
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-bold text-sm text-slate-900">{d.division}</div>
+                    <span className="rounded-full bg-mint-soft px-2.5 py-0.5 font-mono text-xs font-extrabold text-forest">
+                      {d.total} total
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    Head(s): {d.heads.length ? d.heads.join(", ") : "—"}
+                  </div>
+                  <div className="flex gap-4 text-xs text-slate-600">
+                    <span>Sub-Users: {d.subUsersCount}</span>
+                    <span>Approved: {d.approved}</span>
+                  </div>
+                </div>
+              ))}
+              {!divisionSummary.length && (
+                <div className="py-8 text-center text-sm text-slate-400">
+                  {loading ? "Loading division data..." : "No division records yet."}
+                </div>
+              )}
+            </div>
+            <div className="hidden md:block overflow-x-auto">
               <table className="table w-full">
                 <thead>
                   <tr>
@@ -574,7 +698,40 @@ export default function DivisionsPage() {
             zone), and registration counts
           </p>
         </div>
-        <div className="overflow-x-auto">
+        {/* Mobile Zone Cards */}
+        <div className="md:hidden divide-y divide-[#eef2ef]">
+          {zoneSummary.map((z) => (
+            <div key={`${z.division}-${z.zone}`} className="p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-xs font-semibold text-forest">
+                    {z.zone}
+                  </span>
+                  <div className="mt-1 text-xs font-medium text-slate-500">
+                    {z.division}
+                  </div>
+                </div>
+                <span className="font-mono text-lg font-extrabold text-slate-900">
+                  {z.total}
+                </span>
+              </div>
+              <div className="text-xs text-slate-600">
+                Sub-User(s): {z.subUsers.length ? z.subUsers.join(", ") : "—"}
+              </div>
+              <div className="flex gap-3 text-[11px] text-slate-500">
+                <span>Pending: {z.pending}</span>
+                <span>Verified: {z.verified}</span>
+                <span>Approved: {z.approved}</span>
+              </div>
+            </div>
+          ))}
+          {!zoneSummary.length && (
+            <div className="py-8 text-center text-sm text-slate-400">
+              No zone registrations yet.
+            </div>
+          )}
+        </div>
+        <div className="hidden md:block overflow-x-auto">
           <table className="table w-full">
             <thead>
               <tr>
@@ -627,7 +784,58 @@ export default function DivisionsPage() {
             Individual and team registration totals per Divisional Head and Zone Sub-User
           </p>
         </div>
-        <div className="overflow-x-auto">
+        {/* Mobile User Tracker Cards */}
+        <div className="md:hidden divide-y divide-[#eef2ef]">
+          {userBreakdown.map((u) => (
+            <div key={u.id} className="p-4 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="font-bold text-sm text-slate-900">{u.full_name}</div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                    {u.staff_code && (
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                        {u.staff_code}
+                      </span>
+                    )}
+                    <span className="rounded-full border border-[#d6e2dc] bg-mint-soft px-2 py-0.5 text-[11px] font-semibold text-forest">
+                      {u.role === "divisional_head" ? "Divisional Head" : "Zone Sub-User"}
+                    </span>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="font-mono text-lg font-extrabold text-forest">
+                    {u.teamTotal}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    Direct: {u.directCount}
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#f8faf9] p-2.5 text-xs">
+                <div>
+                  <span className="block text-[10px] uppercase text-slate-400">
+                    Division / Zone
+                  </span>
+                  <span className="font-medium text-slate-800">
+                    {[u.division, u.zone].filter(Boolean).join(" · ") || "—"}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[10px] uppercase text-slate-400">
+                    Reports To
+                  </span>
+                  <span className="font-medium text-slate-800">{u.parentName}</span>
+                </div>
+              </div>
+            </div>
+          ))}
+          {!userBreakdown.length && (
+            <div className="py-8 text-center text-sm text-slate-400">
+              No divisional heads or sub-users found for this filter.
+            </div>
+          )}
+        </div>
+        <div className="hidden md:block overflow-x-auto">
           <table className="table w-full">
             <thead>
               <tr>
@@ -673,6 +881,97 @@ export default function DivisionsPage() {
           </table>
         </div>
       </div>
+
+      {/* Quick Add Zone Modal */}
+      {addZoneOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={handleSaveQuickZone}
+            className="card w-full max-w-md overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">Add Zone</h2>
+                <p className="text-xs text-slate-500">
+                  Register a zone under a Divisional Head & Division
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddZoneOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              {zoneFeedback && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  {zoneFeedback}
+                </div>
+              )}
+
+              <label className="block text-xs font-semibold text-slate-700">
+                Divisional Head (optional)
+                <select
+                  className="input mt-1.5"
+                  value={zoneHeadId}
+                  onChange={(e) => {
+                    const hid = e.target.value;
+                    setZoneHeadId(hid);
+                    const head = divisionalHeadsList.find((h) => h.id === hid);
+                    if (head?.division) setZoneDivision(head.division);
+                  }}
+                >
+                  <option value="">Select Divisional Head…</option>
+                  {divisionalHeadsList.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {h.full_name}
+                      {h.division ? ` — ${h.division}` : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block text-xs font-semibold text-slate-700">
+                Division <span className="text-red-500">*</span>
+                <input
+                  required
+                  className="input mt-1.5"
+                  value={zoneDivision}
+                  onChange={(e) => setZoneDivision(e.target.value)}
+                  placeholder="e.g. Malappuram West"
+                />
+              </label>
+
+              <label className="block text-xs font-semibold text-slate-700">
+                Zone Name <span className="text-red-500">*</span>
+                <input
+                  required
+                  className="input mt-1.5"
+                  value={zoneNameInput}
+                  onChange={(e) => setZoneNameInput(e.target.value)}
+                  placeholder="e.g. Tirur Zone"
+                />
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setAddZoneOpen(false)}
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={savingZone} className="btn">
+                {savingZone ? "Saving..." : "Save Zone"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

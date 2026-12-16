@@ -618,8 +618,142 @@ export default function ModulePage({
           </div>
         </div>
 
-        {/* Data Table */}
-        <div className="overflow-x-auto">
+        {/* Mobile Card View (no horizontal scroll) */}
+        <div className="md:hidden">
+          {filtered.length > 0 && (
+            <div className="flex items-center justify-between border-b border-[#edf2ef] bg-[#f8faf9] px-4 py-2.5 text-xs">
+              <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  onChange={toggleSelectAll}
+                  className="h-4 w-4 rounded border-slate-300 accent-forest"
+                />
+                Select all ({filtered.length})
+              </label>
+              <span className="text-[11px] text-slate-400">Tap card to view</span>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="space-y-3 p-4">
+              {Array.from({ length: 4 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="h-24 animate-pulse rounded-2xl border border-[#e8eeea] bg-slate-50"
+                />
+              ))}
+            </div>
+          ) : filtered.length ? (
+            <div className="divide-y divide-[#eef2ef]">
+              {filtered.map((r, i) => {
+                const selected = r.id && selectedIds.has(r.id);
+                const primaryCol =
+                  visibleColumns.find((c) =>
+                    ["full_name", "title", "staff_name", "name", "item_name"].includes(
+                      c.key
+                    )
+                  ) || visibleColumns[0];
+                const badgeCol = visibleColumns.find(
+                  (c) =>
+                    c.key !== primaryCol?.key &&
+                    ["registration_no", "code", "status"].includes(c.key)
+                );
+                const detailCols = visibleColumns.filter(
+                  (c) => c.key !== primaryCol?.key && c.key !== badgeCol?.key
+                );
+
+                return (
+                  <div
+                    key={r.id || i}
+                    className={`p-4 space-y-3 ${
+                      selected ? "bg-mint-soft/50" : "bg-white"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          aria-label="Select row"
+                          checked={Boolean(selected)}
+                          onChange={() => r.id && toggleSelectRow(r.id)}
+                          className="mt-1 h-4 w-4 shrink-0 rounded border-slate-300 accent-forest"
+                        />
+                        <div
+                          onClick={() => setViewingRow(r)}
+                          className="min-w-0 cursor-pointer"
+                        >
+                          <div className="font-bold text-slate-900 text-sm break-words">
+                            {primaryCol ? renderCell(primaryCol, r) : "Record"}
+                          </div>
+                          {badgeCol && (
+                            <div className="mt-1">{renderCell(badgeCol, r)}</div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          title="View"
+                          onClick={() => setViewingRow(r)}
+                          className="rounded-lg p-1.5 text-slate-500 hover:bg-mint-soft hover:text-forest"
+                        >
+                          <Eye size={15} />
+                        </button>
+                        {fields.length > 0 && canEdit && (
+                          <button
+                            type="button"
+                            title="Edit"
+                            onClick={() => openEdit(r)}
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
+                          >
+                            <Pencil size={15} />
+                          </button>
+                        )}
+                        {canDelete && r.id && (
+                          <button
+                            type="button"
+                            title="Delete"
+                            onClick={() => setDeleteTargets([r.id])}
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {detailCols.length > 0 && (
+                      <div
+                        onClick={() => setViewingRow(r)}
+                        className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-xl border border-[#edf2ef] bg-[#f8faf9] p-3 cursor-pointer"
+                      >
+                        {detailCols.map((c) => (
+                          <div key={c.key} className="min-w-0">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate">
+                              {c.label}
+                            </div>
+                            <div className="text-xs font-medium text-slate-800 break-words mt-0.5">
+                              {renderCell(c, r)}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="py-12 text-center text-sm text-slate-400">
+              No matching records found.
+            </div>
+          )}
+        </div>
+
+        {/* Desktop Data Table */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="table w-full">
             <thead>
               <tr>

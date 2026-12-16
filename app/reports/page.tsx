@@ -330,7 +330,43 @@ export default function Reports() {
             Showing up to the first 10 records from your export dataset
           </p>
         </div>
-        <div className="overflow-x-auto">
+        {/* Mobile Card Preview */}
+        <div className="md:hidden divide-y divide-[#eef2ef]">
+          {students.slice(0, 10).map((s, idx) => (
+            <div key={s.registration_no || idx} className="p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-semibold text-sm text-slate-900">{s.full_name}</div>
+                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
+                  {s.registration_no || "—"}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#f8faf9] p-2.5 text-xs">
+                <div>
+                  <span className="text-slate-400 block text-[10px] uppercase">Age / Gender</span>
+                  <span className="font-medium text-slate-800">
+                    {s.age_calc || "—"} · {s.gender || "—"}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px] uppercase">To Class</span>
+                  <span className="font-medium text-slate-800">{s.class_grade || "—"}</span>
+                </div>
+                <div className="col-span-2">
+                  <span className="text-slate-400 block text-[10px] uppercase">Parent Mobile</span>
+                  <span className="font-medium text-slate-800">{s.parent_phone || "—"}</span>
+                </div>
+              </div>
+            </div>
+          ))}
+          {!students.length && (
+            <div className="py-10 text-center text-sm text-slate-400">
+              {loading ? "Loading report data..." : "No student records yet."}
+            </div>
+          )}
+        </div>
+
+        {/* Desktop Preview */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="table w-full">
             <thead>
               <tr>

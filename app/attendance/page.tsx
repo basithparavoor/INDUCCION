@@ -341,7 +341,81 @@ export default function Attendance() {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Card View */}
+        <div className="md:hidden divide-y divide-[#eef2ef]">
+          {filtered.map((s) => (
+            <div key={s.id} className="p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-semibold text-sm text-slate-900 truncate">
+                    {s.full_name}
+                  </div>
+                  <span className="mt-1 inline-block rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
+                    {s.registration_no || "—"}
+                  </span>
+                </div>
+                {status[s.id] && canDelete && (
+                  <button
+                    title="Clear mark"
+                    onClick={() => clearMark(s.id, s.full_name)}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  {
+                    key: "present",
+                    label: "Present",
+                    active: "bg-emerald-700 text-white shadow-sm",
+                    idle: "bg-emerald-50 text-emerald-800",
+                  },
+                  {
+                    key: "absent",
+                    label: "Absent",
+                    active: "bg-red-700 text-white shadow-sm",
+                    idle: "bg-red-50 text-red-700",
+                  },
+                  {
+                    key: "late",
+                    label: "Late",
+                    active: "bg-amber-600 text-white shadow-sm",
+                    idle: "bg-amber-50 text-amber-800",
+                  },
+                  {
+                    key: "excused",
+                    label: "Excused",
+                    active: "bg-sky-700 text-white shadow-sm",
+                    idle: "bg-sky-50 text-sky-800",
+                  },
+                ].map((opt) => (
+                  <button
+                    key={opt.key}
+                    disabled={!canEdit}
+                    onClick={() => mark(s.id, opt.key, s.full_name)}
+                    className={`rounded-xl py-2 text-xs font-semibold transition disabled:opacity-50 ${
+                      status[s.id] === opt.key ? opt.active : opt.idle
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+          {!filtered.length && (
+            <p className="p-10 text-center text-sm text-slate-400">
+              {students.length
+                ? "No students match your filter."
+                : "Add students first to begin attendance."}
+            </p>
+          )}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="table w-full">
             <thead>
               <tr>

@@ -36,6 +36,7 @@ import {
   Copy,
   Check,
   MessageSquareShare,
+  MapPin,
 } from "lucide-react";
 
 type UserRow = {
@@ -63,6 +64,13 @@ type StaffAssignment = {
   shift: string | null;
 };
 
+type DivisionZoneRow = {
+  id: string;
+  division: string;
+  head_id: string | null;
+  zone_name: string;
+};
+
 export default function UsersPage() {
   const { session, profile, roleTemplates, rolesList, can, refresh } = useAuth();
   const isSuperAdmin = profile?.role === "super_admin";
@@ -71,7 +79,11 @@ export default function UsersPage() {
   const [tab, setTab] = useState<"users" | "roles">("users");
   const [users, setUsers] = useState<UserRow[]>([]);
   const [duties, setDuties] = useState<StaffAssignment[]>([]);
+  const [divisionZones, setDivisionZones] = useState<DivisionZoneRow[]>([]);
   const [regCounts, setRegCounts] = useState<Map<string, number>>(new Map());
+  const [manageHead, setManageHead] = useState<UserRow | null>(null);
+  const [newZoneInput, setNewZoneInput] = useState("");
+  const [savingZone, setSavingZone] = useState(false);
   const [roleFilter, setRoleFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -152,14 +164,19 @@ export default function UsersPage() {
   }, [selectedRole, roleTemplates, roleMap]);
 
   const loadDutiesAndCounts = async () => {
-    const [{ data: d }, { data: agg }] = await Promise.all([
+    const [{ data: d }, { data: agg }, { data: z }] = await Promise.all([
       supabase
         .from("staff_assignments")
         .select("id,profile_id,staff_name,department,duty,venue,shift")
         .order("created_at", { ascending: false }),
       supabase.rpc("get_registration_analytics"),
+      supabase
+        .from("division_zones")
+        .select("id,division,head_id,zone_name")
+        .order("zone_name", { ascending: true }),
     ]);
     setDuties(d || []);
+    setDivisionZones((z as DivisionZoneRow[]) || []);
     const counts = new Map<string, number>();
     (agg || []).forEach((row: any) => {
       if (!row.registered_by) return;
@@ -238,8 +255,110 @@ export default function UsersPage() {
     users.forEach((u) => {
       if (u.division) s.add(u.division);
     });
+    divisionZones.forEach((z) => {
+      if (z.division) s.add(z.division);
+    });
     return Array.from(s).sort();
-  }, [users]);
+  }, [users, divisionZones]);
+
+  const zonesForHead = (head: UserRow) => {
+    const div = head.division?.trim();
+    return divisionZones.filter(
+      (z) => z.head_id === head.id || (div ? z.division === div : false)
+    );
+  };
+
+  const subUsersForHead = (head: UserRow) => {
+    const div = head.division?.trim();
+    return users.filter(
+      (u) =>
+        u.role === "sub_user" &&
+        (u.parent_user_id === head.id ||
+          (!u.parent_user_id && div ? u.division === div : false))
+    );
+  };
+
+  const matchingZonesForForm = useMemo(() => {
+    const s = new Set<string>();
+    const div = formDivision.trim();
+    divisionZones.forEach((z) => {
+      if (
+        (formParentId && z.head_id === formParentId) ||
+        (div && z.division === div)
+      ) {
+        s.add(z.zone_name);
+      }
+    });
+    users.forEach((u) => {
+      if (
+        u.zone &&
+        ((formParentId && u.parent_user_id === formParentId) ||
+          (div && u.division === div))
+      ) {
+        s.add(u.zone);
+      }
+    });
+    return Array.from(s).sort((a, b) => a.localeCompare(b));
+  }, [divisionZones, users, formParentId, formDivision]);
+
+  const syncZoneToRegistry = async (
+    division: string,
+    zone: string,
+    headId?: string | null
+  ) => {
+    const divTrim = division.trim();
+    const zoneTrim = zone.trim();
+    if (!divTrim || !zoneTrim) return;
+    await supabase.from("division_zones").upsert(
+      {
+        division: divTrim,
+        zone_name: zoneTrim,
+        head_id: headId || null,
+      },
+      { onConflict: "division,zone_name", ignoreDuplicates: true }
+    );
+  };
+
+  const addZoneForHead = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manageHead) return;
+    const zoneName = newZoneInput.trim();
+    if (!zoneName) return;
+    const divisionName = manageHead.division?.trim() || manageHead.full_name.trim();
+    setSavingZone(true);
+    const { error } = await supabase.from("division_zones").upsert(
+      {
+        division: divisionName,
+        head_id: manageHead.id,
+        zone_name: zoneName,
+      },
+      { onConflict: "division,zone_name" }
+    );
+    setSavingZone(false);
+    if (error) {
+      setFeedback({ type: "err", text: error.message });
+    } else {
+      setNewZoneInput("");
+      setFeedback({
+        type: "ok",
+        text: `Zone "${zoneName}" added under ${manageHead.full_name}.`,
+      });
+      await loadDutiesAndCounts();
+    }
+  };
+
+  const deleteZone = async (zoneId: string, zoneName: string) => {
+    const { error } = await supabase
+      .from("division_zones")
+      .delete()
+      .eq("id", zoneId);
+    if (error) {
+      setFeedback({ type: "err", text: error.message });
+    } else {
+      setFeedback({ type: "ok", text: `Removed zone "${zoneName}".` });
+      await loadDutiesAndCounts();
+    }
+  };
 
   const dutiesByUser = useMemo(() => {
     const map = new Map<string, StaffAssignment[]>();
@@ -263,16 +382,19 @@ export default function UsersPage() {
     [users, roleFilter]
   );
 
-  const openCreate = (presetRole: Role = "sub_user") => {
+  const openCreate = (
+    presetRole: Role = "sub_user",
+    opts?: { parentId?: string; division?: string; zone?: string }
+  ) => {
     setEditingId(null);
     setFormName("");
     setFormEmail("");
     setFormPassword("");
     setFormRole(presetRole);
     setFormStaffCode("");
-    setFormDivision("");
-    setFormZone("");
-    setFormParentId("");
+    setFormDivision(opts?.division || "");
+    setFormZone(opts?.zone || "");
+    setFormParentId(opts?.parentId || "");
     setFormActive(true);
     setFormPerms(resolvePermissions(presetRole, roleTemplates));
     setDutyDept("");
@@ -461,6 +583,11 @@ export default function UsersPage() {
         if (dutyDept.trim() && dutyTitle.trim() && json.id) {
           await addLinkedDuty(json.id, formName.trim());
         }
+        await syncZoneToRegistry(
+          formDivision,
+          formZone,
+          formParentId || (formRole === "divisional_head" ? json.id : null)
+        );
         if (json.id && formPassword) {
           setSessionPasswords((prev) => ({ ...prev, [json.id]: formPassword }));
         }
@@ -504,6 +631,11 @@ export default function UsersPage() {
             .from("staff_assignments")
             .update({ staff_name: formName.trim() })
             .eq("profile_id", editingId);
+          await syncZoneToRegistry(
+            formDivision,
+            formZone,
+            formParentId || (formRole === "divisional_head" ? editingId : null)
+          );
           if (formPassword) {
             setSessionPasswords((prev) => ({ ...prev, [editingId]: formPassword }));
             openCredModal({
@@ -541,6 +673,11 @@ export default function UsersPage() {
             .from("staff_assignments")
             .update({ staff_name: formName.trim() })
             .eq("profile_id", editingId);
+          await syncZoneToRegistry(
+            formDivision,
+            formZone,
+            formParentId || (formRole === "divisional_head" ? editingId : null)
+          );
           setFeedback({ type: "ok", text: `Updated ${formName} profile.` });
           setModalMode(null);
           await Promise.all([loadUsers(), refresh()]);
@@ -853,7 +990,140 @@ export default function UsersPage() {
 
       {tab === "users" ? (
         <div className="card overflow-hidden">
-          <div className="overflow-x-auto">
+          {/* Mobile Card View */}
+          <div className="md:hidden divide-y divide-[#eef2ef]">
+            {filteredUsers.map((u) => {
+              const rDef = roleMap.get(u.role);
+              const parentUser = u.parent_user_id ? userById.get(u.parent_user_id) : null;
+              const count = regCounts.get(u.id) || 0;
+              return (
+                <div key={u.id} className="p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm text-slate-900 break-words">
+                        {u.full_name}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px] text-slate-500 break-all">
+                        {u.staff_code ? `${u.staff_code} · ` : ""}
+                        {u.email || "—"}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isSuperAdmin && u.role === "divisional_head" && (
+                        <button
+                          title="Manage Zones & Sub-Users"
+                          onClick={() => {
+                            setManageHead(u);
+                            setNewZoneInput("");
+                          }}
+                          className="rounded-lg bg-mint-soft p-1.5 text-forest hover:bg-forest hover:text-white transition"
+                        >
+                          <MapPin size={15} />
+                        </button>
+                      )}
+                      <button
+                        title="Copy login credentials as message"
+                        onClick={() =>
+                          openCredModal({
+                            full_name: u.full_name,
+                            email: u.email,
+                            password: sessionPasswords[u.id],
+                            role: u.role,
+                            staff_code: u.staff_code,
+                            division: u.division,
+                            zone: u.zone,
+                          })
+                        }
+                        className="rounded-lg p-1.5 text-slate-500 hover:bg-mint-soft hover:text-forest"
+                      >
+                        <Copy size={15} />
+                      </button>
+                      {isSuperAdmin && (
+                        <>
+                          <button
+                            title="Edit user"
+                            onClick={() => openEdit(u)}
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
+                          >
+                            <Pencil size={15} />
+                          </button>
+                          {u.id !== profile?.id && serverApiReady && (
+                            <button
+                              title="Delete user"
+                              onClick={() => setDeleteTarget(u)}
+                              className="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#d6e2dc] bg-mint-soft px-2.5 py-0.5 text-xs font-semibold text-forest">
+                      {rDef?.label || u.role.replaceAll("_", " ")}
+                    </span>
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                        u.active
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                          : "border-red-200 bg-red-50 text-red-700"
+                      }`}
+                    >
+                      {u.active ? "Active" : "Disabled"}
+                    </span>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-mono text-xs font-bold text-slate-700">
+                      {count} reg.
+                    </span>
+                  </div>
+
+                  {(u.division || u.zone || parentUser || u.role === "divisional_head") && (
+                    <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#edf2ef] bg-[#f8faf9] p-3 text-xs">
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                          Division / Zone
+                        </span>
+                        <span className="font-medium text-slate-800">
+                          {[u.division, u.zone].filter(Boolean).join(" · ") || "—"}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                          {u.role === "divisional_head" ? "Zones & Team" : "Reports To"}
+                        </span>
+                        {u.role === "divisional_head" && isSuperAdmin ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setManageHead(u);
+                              setNewZoneInput("");
+                            }}
+                            className="font-semibold text-forest hover:underline text-left"
+                          >
+                            {zonesForHead(u).length} zones · {subUsersForHead(u).length} users →
+                          </button>
+                        ) : (
+                          <span className="font-medium text-slate-800">
+                            {parentUser ? parentUser.full_name : "—"}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {!filteredUsers.length && (
+              <div className="py-10 text-center text-sm text-slate-400">
+                {loading ? "Loading users..." : "No users found."}
+              </div>
+            )}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="table w-full">
               <thead>
                 <tr>
@@ -930,6 +1200,21 @@ export default function UsersPage() {
                       </td>
                       <td>
                         <div className="flex items-center justify-end gap-1">
+                          {isSuperAdmin && u.role === "divisional_head" && (
+                            <button
+                              title="Manage Zones & Sub-Users"
+                              onClick={() => {
+                                setManageHead(u);
+                                setNewZoneInput("");
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-mint-soft px-2 py-1 text-[11px] font-semibold text-forest hover:bg-forest hover:text-white transition"
+                            >
+                              <MapPin size={13} />
+                              <span>
+                                Zones ({zonesForHead(u).length}) & Users ({subUsersForHead(u).length})
+                              </span>
+                            </button>
+                          )}
                           <button
                             title="Copy login credentials as message"
                             onClick={() =>
@@ -1271,7 +1556,7 @@ export default function UsersPage() {
 
       {/* Create / Edit User Modal */}
       {modalMode && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
           <form
             onSubmit={saveUser}
             className="card w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl"
@@ -1414,11 +1699,35 @@ export default function UsersPage() {
                 <label className="block text-xs font-semibold text-slate-700">
                   Zone (for Zone Sub-Users; multiple can share a zone)
                   <input
+                    list="zone-suggestions"
                     className="input mt-1.5"
                     value={formZone}
                     onChange={(e) => setFormZone(e.target.value)}
-                    placeholder="e.g. Zone A / North Zone"
+                    placeholder="Select or type a zone name"
                   />
+                  <datalist id="zone-suggestions">
+                    {matchingZonesForForm.map((z) => (
+                      <option key={z} value={z} />
+                    ))}
+                  </datalist>
+                  {matchingZonesForForm.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {matchingZonesForForm.map((z) => (
+                        <button
+                          key={z}
+                          type="button"
+                          onClick={() => setFormZone(z)}
+                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                            formZone === z
+                              ? "border-forest bg-forest text-white"
+                              : "border-[#d6e2dc] bg-mint-soft text-forest hover:border-forest"
+                          }`}
+                        >
+                          {z}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </label>
               </div>
 
@@ -1607,21 +1916,41 @@ export default function UsersPage() {
               </div>
             </div>
 
-            <div className="flex justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => setModalMode(null)}
-              >
-                Cancel
-              </button>
-              <button disabled={saving} className="btn">
-                {saving
-                  ? "Saving..."
-                  : modalMode === "create"
-                  ? "Create user"
-                  : "Save user"}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              <div>
+                {modalMode === "edit" && editingId && formRole === "divisional_head" && (
+                  <button
+                    type="button"
+                    className="btn-secondary text-xs"
+                    onClick={() => {
+                      const target = userById.get(editingId);
+                      if (target) {
+                        setModalMode(null);
+                        setManageHead(target);
+                        setNewZoneInput("");
+                      }
+                    }}
+                  >
+                    <MapPin size={14} /> Manage Zones & Sub-Users
+                  </button>
+                )}
+              </div>
+              <div className="flex gap-2.5">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setModalMode(null)}
+                >
+                  Cancel
+                </button>
+                <button disabled={saving} className="btn">
+                  {saving
+                    ? "Saving..."
+                    : modalMode === "create"
+                    ? "Create user"
+                    : "Save user"}
+                </button>
+              </div>
             </div>
           </form>
         </div>
@@ -1629,7 +1958,7 @@ export default function UsersPage() {
 
       {/* Credentials Share / Copy Message Modal */}
       {credModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
           <div className="card w-full max-w-lg overflow-hidden shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
               <div>
@@ -1688,6 +2017,220 @@ export default function UsersPage() {
                   {copiedCred ? "Copied!" : "Copy Message"}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Manage Zones & Sub-Users inside Divisional Head Modal */}
+      {manageHead && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="card w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-gold">
+                  Divisional Head Manager
+                </div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {manageHead.full_name}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Division:{" "}
+                  <span className="font-semibold text-slate-700">
+                    {manageHead.division || "Unassigned (edit profile to set division)"}
+                  </span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setManageHead(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              {/* Zones Section */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Zones ({zonesForHead(manageHead).length})
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Add zones under this division so sub-users can be assigned directly.
+                    </p>
+                  </div>
+                </div>
+
+                <form onSubmit={addZoneForHead} className="flex gap-2">
+                  <input
+                    className="input flex-1 text-sm"
+                    placeholder="Enter zone name (e.g. North Zone)"
+                    value={newZoneInput}
+                    onChange={(e) => setNewZoneInput(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingZone || !newZoneInput.trim()}
+                    className="btn text-xs shrink-0"
+                  >
+                    <Plus size={14} /> {savingZone ? "Adding..." : "Add Zone"}
+                  </button>
+                </form>
+
+                {zonesForHead(manageHead).length > 0 ? (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {zonesForHead(manageHead).map((z) => {
+                      const zoneUsers = subUsersForHead(manageHead).filter(
+                        (u) => u.zone === z.zone_name
+                      );
+                      return (
+                        <div
+                          key={z.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-[#e3eae6] bg-[#f8faf9] px-3 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold text-sm text-slate-900 truncate">
+                              {z.zone_name}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {zoneUsers.length} sub-user{zoneUsers.length === 1 ? "" : "s"}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              title={`Add sub-user in ${z.zone_name}`}
+                              disabled={!serverApiReady}
+                              onClick={() =>
+                                openCreate("sub_user", {
+                                  parentId: manageHead.id,
+                                  division: manageHead.division || z.division,
+                                  zone: z.zone_name,
+                                })
+                              }
+                              className="rounded-lg bg-white border border-[#d6e2dc] px-2 py-1 text-[11px] font-semibold text-forest hover:bg-mint-soft disabled:opacity-50"
+                            >
+                              + User
+                            </button>
+                            <button
+                              type="button"
+                              title="Remove zone"
+                              onClick={() => deleteZone(z.id, z.zone_name)}
+                              className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-400">
+                    No zones added yet for this Divisional Head.
+                  </div>
+                )}
+              </div>
+
+              {/* Sub-Users Section */}
+              <div className="space-y-3 border-t border-slate-100 pt-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Sub-Users ({subUsersForHead(manageHead).length})
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Zone coordinators reporting to {manageHead.full_name}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!serverApiReady}
+                    onClick={() =>
+                      openCreate("sub_user", {
+                        parentId: manageHead.id,
+                        division: manageHead.division || "",
+                      })
+                    }
+                    className="btn text-xs"
+                  >
+                    <UserPlus size={14} /> Add Sub-User
+                  </button>
+                </div>
+
+                {subUsersForHead(manageHead).length > 0 ? (
+                  <div className="divide-y divide-[#eef2ef] rounded-xl border border-[#e3eae6]">
+                    {subUsersForHead(manageHead).map((su) => (
+                      <div
+                        key={su.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-sm text-slate-900">
+                            {su.full_name}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            <span className="font-mono">{su.email}</span>
+                            {su.zone && (
+                              <span className="ml-2 rounded-full bg-mint-soft px-2 py-0.5 text-[11px] font-semibold text-forest">
+                                {su.zone}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-700">
+                            {regCounts.get(su.id) || 0} reg.
+                          </span>
+                          <button
+                            type="button"
+                            title="Copy login credentials"
+                            onClick={() =>
+                              openCredModal({
+                                full_name: su.full_name,
+                                email: su.email,
+                                password: sessionPasswords[su.id],
+                                role: su.role,
+                                staff_code: su.staff_code,
+                                division: su.division,
+                                zone: su.zone,
+                              })
+                            }
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-mint-soft hover:text-forest"
+                          >
+                            <Copy size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            title="Edit sub-user"
+                            onClick={() => openEdit(su)}
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
+                          >
+                            <Pencil size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-400">
+                    No sub-users assigned under {manageHead.full_name} yet.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex justify-end border-t border-slate-100 bg-[#f9fbfa] px-6 py-3.5">
+              <button
+                type="button"
+                className="btn-secondary text-xs"
+                onClick={() => setManageHead(null)}
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>

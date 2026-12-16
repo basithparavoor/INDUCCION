@@ -538,7 +538,36 @@ export default function Dashboard() {
               Manage students <ArrowUpRight size={14} />
             </Link>
           </div>
-          <div className="overflow-x-auto">
+          {/* Mobile Cards */}
+          <div className="md:hidden divide-y divide-[#eef2ef]">
+            {recent.length ? (
+              recent.map((x) => (
+                <div key={x.id} className="p-4 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-semibold text-sm text-slate-900">
+                      {x.full_name}
+                    </div>
+                    <div className="mt-1 flex items-center gap-2 text-xs text-slate-500">
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
+                        {x.registration_no || "—"}
+                      </span>
+                      <span>{x.zone || "Division Direct"}</span>
+                    </div>
+                  </div>
+                  <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-xs font-semibold text-forest">
+                    {x.class_grade || "—"}
+                  </span>
+                </div>
+              ))
+            ) : (
+              <div className="py-8 text-center text-sm text-slate-400">
+                {isStudentWindowOpen
+                  ? "No registrations in your division yet."
+                  : "Student records are hidden outside the registration time window."}
+              </div>
+            )}
+          </div>
+          <div className="hidden md:block overflow-x-auto">
             <table className="table w-full">
               <thead>
                 <tr>
@@ -668,7 +697,33 @@ export default function Dashboard() {
               Open Student Management →
             </Link>
           </div>
-          <div className="overflow-x-auto">
+          {/* Mobile Cards */}
+          <div className="md:hidden divide-y divide-[#eef2ef]">
+            {recent.length ? (
+              recent.map((x) => (
+                <div key={x.id} className="p-4 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-sm text-slate-900">
+                      {x.full_name}
+                    </span>
+                    <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                      {x.registration_no || "—"}
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    {[x.gender, x.class_grade, x.institution].filter(Boolean).join(" · ")}
+                  </div>
+                </div>
+              ))
+            ) : (
+              <div className="py-8 text-center text-sm text-slate-400">
+                {isStudentWindowOpen
+                  ? "No students registered in your zone yet."
+                  : "Student records are hidden outside the registration time window."}
+              </div>
+            )}
+          </div>
+          <div className="hidden md:block overflow-x-auto">
             <table className="table w-full">
               <thead>
                 <tr>
@@ -973,7 +1028,31 @@ export default function Dashboard() {
                 Direct registration counts per user
               </p>
             </div>
-            <div className="overflow-x-auto">
+            {/* Mobile Cards */}
+            <div className="md:hidden divide-y divide-[#eef2ef]">
+              {execMetrics.topRegistrars.length ? (
+                execMetrics.topRegistrars.map((u) => (
+                  <div key={u.id} className="p-4 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-slate-900 truncate">
+                        {u.full_name}
+                      </div>
+                      <div className="text-xs text-slate-500 truncate">
+                        {[u.division, u.zone].filter(Boolean).join(" · ") || "—"}
+                      </div>
+                    </div>
+                    <span className="rounded-full bg-mint-soft px-2.5 py-0.5 font-mono text-xs font-extrabold text-forest shrink-0">
+                      {u.count}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div className="py-8 text-center text-sm text-slate-400">
+                  No divisional heads or sub-users yet.
+                </div>
+              )}
+            </div>
+            <div className="hidden md:block overflow-x-auto">
               <table className="table w-full">
                 <thead>
                   <tr>
@@ -1021,7 +1100,33 @@ export default function Dashboard() {
                 View all →
               </Link>
             </div>
-            <div className="overflow-x-auto">
+            {/* Mobile Cards */}
+            <div className="md:hidden divide-y divide-[#eef2ef]">
+              {recent.length ? (
+                recent.map((x) => (
+                  <div key={x.id} className="p-4 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-slate-900 truncate">
+                        {x.full_name}
+                      </div>
+                      <div className="text-xs text-slate-500 truncate">
+                        {[x.division, x.zone].filter(Boolean).join(" · ") || "—"}
+                      </div>
+                    </div>
+                    <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700 shrink-0">
+                      {x.registration_no || "—"}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div className="py-8 text-center text-sm text-slate-400">
+                  {isStudentWindowOpen
+                    ? "No student registrations yet."
+                    : "Student list is closed outside the registration time window."}
+                </div>
+              )}
+            </div>
+            <div className="hidden md:block overflow-x-auto">
               <table className="table w-full">
                 <thead>
                   <tr>
@@ -1204,7 +1309,42 @@ export default function Dashboard() {
               </Link>
             </div>
 
-            <div className="overflow-x-auto">
+            {/* Mobile Cards */}
+            <div className="md:hidden divide-y divide-[#eef2ef]">
+              {recent.length ? (
+                recent.map((x) => {
+                  const badge =
+                    statusStyle[(x.status || "pending").toLowerCase()] ||
+                    statusStyle.pending;
+                  return (
+                    <div key={x.id} className="p-4 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-sm text-slate-900 truncate">
+                          {x.full_name}
+                        </div>
+                        <div className="mt-1 flex items-center gap-2 text-xs text-slate-500">
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
+                            {x.registration_no || "—"}
+                          </span>
+                          <span>{x.division || "—"}</span>
+                        </div>
+                      </div>
+                      <span
+                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold capitalize shrink-0 ${badge}`}
+                      >
+                        {x.status}
+                      </span>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="py-8 text-center text-sm text-slate-400">
+                  {loading ? "Loading registrations..." : "No registrations yet."}
+                </div>
+              )}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="table w-full">
                 <thead>
                   <tr>
