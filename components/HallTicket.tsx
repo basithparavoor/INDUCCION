@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import jsPDF from "jspdf";
 import { Download, Printer, Ticket, X } from "lucide-react";
 import { getStudentQrCodeValue, makeQrDataUrl } from "./StudentIdCard";
+import { getCampBrand, loadCampLogoDataUrl } from "@/lib/pdfBranding";
 
 async function loadLogoUrl(): Promise<string | null> {
   try {
@@ -29,13 +30,14 @@ export async function exportHallTicketsPdf(
   opts?: { writtenTitle?: string; vivaTitle?: string }
 ) {
   if (!students.length) return;
+  const brand = getCampBrand();
+  const logoUrl = await loadCampLogoDataUrl();
   const doc = new jsPDF({
     orientation: "portrait",
     unit: "mm",
     format: "a4",
   });
 
-  const logoUrl = await loadLogoUrl();
   const cardW = 186;
   const cardH = 85;
   const marginX = 12;
@@ -55,66 +57,83 @@ export async function exportHallTicketsPdf(
     const desk = st.viva_desk_id ? deskMap.get(st.viva_desk_id) : null;
     const regNo = getStudentQrCodeValue(st) || "PENDING";
 
-    // Card frame
+    // Card double frame
     doc.setFillColor(255, 255, 255);
-    doc.setDrawColor(180, 196, 188);
-    doc.setLineWidth(0.4);
+    doc.setDrawColor(18, 61, 53);
+    doc.setLineWidth(0.5);
     doc.roundedRect(x, y, cardW, cardH, 3, 3, "FD");
+    doc.setDrawColor(184, 146, 74);
+    doc.setLineWidth(0.2);
+    doc.roundedRect(x + 1, y + 1, cardW - 2, cardH - 2, 2.5, 2.5, "S");
 
     // Top Header Banner
     doc.setFillColor(18, 61, 53);
-    doc.roundedRect(x, y, cardW, 17, 3, 3, "F");
-    doc.rect(x, y + 10, cardW, 7, "F");
+    doc.roundedRect(x, y, cardW, 18, 3, 3, "F");
+    doc.rect(x, y + 10, cardW, 8, "F");
     doc.setFillColor(184, 146, 74);
-    doc.rect(x, y + 17, cardW, 1, "F");
+    doc.rect(x, y + 18, cardW, 1.1, "F");
 
     if (logoUrl) {
       try {
         doc.setFillColor(255, 255, 255);
-        doc.roundedRect(x + 4, y + 2.5, 12, 12, 1.5, 1.5, "F");
-        doc.addImage(logoUrl, "JPEG", x + 4.5, y + 3, 11, 11);
+        doc.setDrawColor(184, 146, 74);
+        doc.setLineWidth(0.35);
+        doc.roundedRect(x + 4, y + 2.8, 12.4, 12.4, 1.5, 1.5, "FD");
+        doc.addImage(logoUrl, "JPEG", x + 4.5, y + 3.3, 11.4, 11.4);
       } catch {
         // Ignore
       }
     }
 
+    const headX = logoUrl ? x + 20 : x + 5;
+    doc.setTextColor(235, 206, 142);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(6.2);
+    doc.text(`${brand.institution.toUpperCase()} · ${brand.dateRange.toUpperCase()}`, headX, y + 5.6);
+
     doc.setTextColor(255, 255, 255);
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(10.5);
-    doc.text("INDUCCION 5.0 — FINAL EXAM & VIVA HALL TICKET", logoUrl ? x + 20 : x + 5, y + 7.8);
+    doc.setFontSize(10.2);
+    doc.text(`${brand.name} — EXAM & VIVA HALL TICKET`, headX, y + 10.6);
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(7.5);
+    doc.setFontSize(7.2);
     doc.setTextColor(214, 232, 224);
     doc.text(
-      `${opts?.writtenTitle || "Final Written Examination"} & ${opts?.vivaTitle || "Final Viva Voce"} · Thaiba Garden`,
-      logoUrl ? x + 20 : x + 5,
-      y + 13.2
+      `${opts?.writtenTitle || brand.writtenTitle} & ${opts?.vivaTitle || brand.vivaTitle} · ${brand.code}`,
+      headX,
+      y + 15.2
     );
 
     // Candidate info left side
     doc.setTextColor(15, 23, 42);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(11);
-    doc.text(String(st.full_name || "Student"), x + 5, y + 25.5);
+    doc.text(String(st.full_name || "Student"), x + 5, y + 26.2);
 
     doc.setFillColor(236, 253, 245);
     doc.setDrawColor(167, 243, 208);
-    doc.roundedRect(x + 5, y + 28, 36, 6, 1.2, 1.2, "FD");
+    doc.roundedRect(x + 5, y + 28.5, 36, 6, 1.2, 1.2, "FD");
     doc.setFont("courier", "bold");
     doc.setFontSize(8.5);
     doc.setTextColor(18, 61, 53);
-    doc.text(regNo, x + 7, y + 32.2);
+    doc.text(regNo, x + 7, y + 32.7);
 
     if (st.hall_seat_no) {
       doc.setFillColor(254, 243, 199);
       doc.setDrawColor(252, 211, 77);
-      doc.roundedRect(x + 44, y + 28, 30, 6, 1.2, 1.2, "FD");
+      doc.roundedRect(x + 44, y + 28.5, 30, 6, 1.2, 1.2, "FD");
       doc.setTextColor(146, 64, 14);
-      doc.text(`SEAT: ${st.hall_seat_no}`, x + 46, y + 32.2);
+      doc.text(`SEAT: ${st.hall_seat_no}`, x + 46, y + 32.7);
     }
 
+    // Structured Allocation Box
+    doc.setFillColor(248, 250, 249);
+    doc.setDrawColor(220, 228, 223);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(x + 5, y + 36.5, 134, 34, 1.5, 1.5, "FD");
+
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(8);
+    doc.setFontSize(7.6);
     doc.setTextColor(51, 65, 85);
     const teamLabel = st.team_id ? teamMap.get(st.team_id) || "Assigned" : "Unassigned";
     const infoLeft = [
@@ -133,31 +152,32 @@ export async function exportHallTicketsPdf(
       }`,
     ];
 
-    let rowY = y + 40;
+    let rowY = y + 42;
     infoLeft.forEach((line) => {
-      const clipped = doc.splitTextToSize(line, 134)[0];
-      doc.text(clipped, x + 5, rowY);
-      rowY += 6;
+      const clipped = doc.splitTextToSize(line, 128)[0];
+      doc.text(clipped, x + 8, rowY);
+      rowY += 6.2;
     });
 
     // Signatures footer
-    doc.setDrawColor(203, 213, 225);
-    doc.line(x + 5, y + 77, x + 55, y + 77);
-    doc.line(x + 75, y + 77, x + 125, y + 77);
+    doc.setDrawColor(148, 163, 184);
+    doc.line(x + 5, y + 77.5, x + 55, y + 77.5);
+    doc.line(x + 75, y + 77.5, x + 125, y + 77.5);
     doc.setFontSize(6.5);
     doc.setTextColor(100, 116, 139);
-    doc.text("Invigilator Signature", x + 5, y + 81);
-    doc.text("Controller of Examinations", x + 75, y + 81);
+    doc.text("Invigilator Signature", x + 5, y + 81.2);
+    doc.text("Controller of Examinations", x + 75, y + 81.2);
 
     // Unique QR Code right side
     const qrUrl = await makeQrDataUrl(regNo);
     if (qrUrl) {
       doc.setFillColor(255, 255, 255);
-      doc.setDrawColor(226, 232, 240);
+      doc.setDrawColor(214, 226, 220);
       doc.roundedRect(x + 144, y + 23, 36, 36, 2, 2, "FD");
       doc.addImage(qrUrl, "PNG", x + 146, y + 25, 32, 32);
       doc.setFont("courier", "bold");
       doc.setFontSize(6.5);
+      doc.setTextColor(18, 61, 53);
       doc.text("SCAN FOR HALL", x + 162, y + 64, { align: "center" });
     }
   }

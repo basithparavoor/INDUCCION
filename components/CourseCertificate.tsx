@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { getStudentQrCodeValue } from "./StudentIdCard";
+import { getCampBrand, loadCampLogoDataUrl } from "@/lib/pdfBranding";
 
 async function fetchLogoDataUrl(): Promise<string | null> {
   try {
@@ -78,16 +79,17 @@ export async function exportCourseCertificatesPdf(
   const pageH = doc.internal.pageSize.getHeight(); // 210mm
   const centerX = pageW / 2; // 148.5mm
 
-  const logoUrl = await fetchLogoDataUrl();
+  const brand = getCampBrand();
+  const logoUrl = await loadCampLogoDataUrl();
   const teamMap = opts?.teamMap || new Map<string, string>();
   const courseTitle =
-    opts?.courseTitle?.trim() || "INDUCCION 5.0 Academic & Leadership Course";
-  const campDates = opts?.campDates?.trim() || "21st – 24th December 2026";
+    opts?.courseTitle?.trim() || `${brand.name} Academic & Leadership Course`;
+  const campDates = opts?.campDates?.trim() || brand.fullDateRange;
   const sigLeftTitle = opts?.signatoryLeftTitle?.trim() || "Camp Director";
-  const sigLeftSub = opts?.signatoryLeftSub?.trim() || "INDUCCION 5.0";
+  const sigLeftSub = opts?.signatoryLeftSub?.trim() || brand.name;
   const sigRightTitle = opts?.signatoryRightTitle?.trim() || "Academic Coordinator";
   const sigRightSub =
-    opts?.signatoryRightSub?.trim() || "Thaiba Garden College";
+    opts?.signatoryRightSub?.trim() || brand.institution;
   const issueDate = opts?.issueDateText?.trim() || "December 2026";
 
   for (let i = 0; i < students.length; i++) {
@@ -183,7 +185,7 @@ export async function exportCourseCertificatesPdf(
     doc.setFont("helvetica", "bold");
     doc.setFontSize(10);
     doc.text(
-      "THAIBA GARDEN COLLEGE OF INTEGRATED STUDIES",
+      brand.institution.toUpperCase(),
       centerX,
       46.5,
       { align: "center" }
@@ -192,7 +194,7 @@ export async function exportCourseCertificatesPdf(
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8.2);
     doc.text(
-      `INDUCCION 5.0  ·  RESIDENTIAL ACADEMIC & LEADERSHIP CAMP  ·  ${campDates.toUpperCase()}`,
+      `${brand.name}  ·  ${brand.tagline.toUpperCase()}  ·  ${campDates.toUpperCase()}`,
       centerX,
       52,
       { align: "center" }

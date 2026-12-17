@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { warmCampPdfBranding } from "@/lib/pdfBranding";
 import type { Session } from "@supabase/supabase-js";
 import type { CampWindow } from "@/lib/types";
 import {
@@ -102,7 +103,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         supabase
           .from("camps")
           .select(
-            "registration_window_enabled,registration_start_at,registration_end_at,registration_window_scope,registration_window_note"
+            "name,code,institution,start_date,end_date,written_exam_title,viva_exam_title,registration_window_enabled,registration_start_at,registration_end_at,registration_window_scope,registration_window_note"
           )
           .eq("code", "INDUCCION-2026")
           .maybeSingle(),
@@ -115,6 +116,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       setRoleTemplates(tplMap);
       setRolesList(mergeRolesList(rps || []));
       setCampWindow(camp || null);
+      warmCampPdfBranding(camp);
     } else {
       setProfile(null);
       setRoleTemplates({});

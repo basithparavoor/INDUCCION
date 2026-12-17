@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import jsPDF from "jspdf";
 import { Download, Printer, QrCode, X, IdCard, CheckCircle2 } from "lucide-react";
+import { formatIstTimestamp, getCampBrand, loadCampLogoDataUrl } from "@/lib/pdfBranding";
 
 export function getStudentQrCodeValue(student: any): string {
   return (
@@ -75,7 +76,8 @@ export async function exportStudentFormsPdf(
     format: "a4",
   });
 
-  const logoUrl = await fetchLogoDataUrl();
+  const brand = getCampBrand();
+  const logoUrl = await loadCampLogoDataUrl();
   const pageW = doc.internal.pageSize.getWidth(); // 210mm
   const pageH = doc.internal.pageSize.getHeight(); // 297mm
   const marginX = 14;
@@ -85,24 +87,29 @@ export async function exportStudentFormsPdf(
     const st = students[i];
     if (i > 0) doc.addPage();
 
-    // Outer page border
-    doc.setDrawColor(214, 226, 220);
-    doc.setLineWidth(0.35);
-    doc.rect(8, 8, pageW - 16, pageH - 16);
+    // Outer double page border
+    doc.setDrawColor(18, 61, 53);
+    doc.setLineWidth(0.5);
+    doc.rect(7, 7, pageW - 14, pageH - 14);
+    doc.setDrawColor(184, 146, 74);
+    doc.setLineWidth(0.25);
+    doc.rect(8.5, 8.5, pageW - 17, pageH - 17);
 
     // Emerald Header Banner
     doc.setFillColor(18, 61, 53);
-    doc.rect(8, 8, pageW - 16, 28, "F");
+    doc.rect(7, 7, pageW - 14, 29, "F");
 
     // Gold accent stripe
     doc.setFillColor(184, 146, 74);
-    doc.rect(8, 36, pageW - 16, 1.5, "F");
+    doc.rect(7, 36, pageW - 14, 1.5, "F");
 
     if (logoUrl) {
       try {
         doc.setFillColor(255, 255, 255);
-        doc.roundedRect(14, 12.5, 19, 19, 2.5, 2.5, "F");
-        doc.addImage(logoUrl, "JPEG", 15, 13.5, 17, 17);
+        doc.setDrawColor(184, 146, 74);
+        doc.setLineWidth(0.4);
+        doc.roundedRect(14, 12, 19, 19, 2.5, 2.5, "FD");
+        doc.addImage(logoUrl, "JPEG", 15, 13, 17, 17);
       } catch {
         // Ignore logo draw error
       }
@@ -112,15 +119,15 @@ export async function exportStudentFormsPdf(
     doc.setTextColor(255, 255, 255);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(14);
-    doc.text("INDUCCION 5.0", titleX, 18.5);
+    doc.text(brand.name, titleX, 17.8);
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(9.5);
+    doc.setFontSize(9);
     doc.setTextColor(227, 200, 138);
-    doc.text("STUDENT REGISTRATION FORM (PREFILLED RECORD)", titleX, 24.5);
+    doc.text("OFFICIAL STUDENT REGISTRATION RECORD (PREFILLED FORM)", titleX, 23.8);
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(8);
+    doc.setFontSize(7.8);
     doc.setTextColor(220, 235, 229);
-    doc.text("Thaiba Garden College of Integrated Studies · 21–24 Dec 2026", titleX, 30.5);
+    doc.text(`${brand.institution} · ${brand.dateRange} · ${brand.code}`, titleX, 30);
 
     // Top Summary Card + QR Box
     const topY = 43;
@@ -317,13 +324,15 @@ export async function exportStudentFormsPdf(
     // Footer metadata
     doc.setFont("helvetica", "normal");
     doc.setFontSize(7);
-    doc.setTextColor(148, 163, 184);
+    doc.setTextColor(100, 116, 139);
     doc.text(
-      `Generated ${new Date().toLocaleString()} · Record ID: ${st.id || regNo}`,
+      `Generated ${formatIstTimestamp()} · ${brand.portalUrl} · Record ID: ${st.id || regNo}`,
       marginX,
-      pageH - 11
+      pageH - 10.5
     );
-    doc.text(`Page ${i + 1} of ${students.length}`, pageW - marginX, pageH - 11, {
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(18, 61, 53);
+    doc.text(`Page ${i + 1} of ${students.length}`, pageW - marginX, pageH - 10.5, {
       align: "right",
     });
   }
@@ -354,7 +363,8 @@ export async function exportIdCardsPdf(
     format: "a4",
   });
 
-  const logoUrl = await fetchLogoDataUrl();
+  const idBrand = getCampBrand();
+  const logoUrl = await loadCampLogoDataUrl();
   // Portrait lanyard badge: 58mm × 86mm (3 columns × 3 rows = 9 cards per A4 sheet)
   const cardW = 58;
   const cardH = 86;
@@ -375,11 +385,14 @@ export async function exportIdCardsPdf(
     const x = marginX + col * (cardW + gapX);
     const y = marginY + row * (cardH + gapY);
 
-    // Card surface & border
+    // Card surface & double border
     doc.setFillColor(255, 255, 255);
-    doc.setDrawColor(203, 213, 225);
-    doc.setLineWidth(0.35);
+    doc.setDrawColor(18, 61, 53);
+    doc.setLineWidth(0.4);
     doc.roundedRect(x, y, cardW, cardH, 3, 3, "FD");
+    doc.setDrawColor(184, 146, 74);
+    doc.setLineWidth(0.18);
+    doc.roundedRect(x + 0.8, y + 0.8, cardW - 1.6, cardH - 1.6, 2.5, 2.5, "S");
 
     // Emerald Portrait Header Banner
     doc.setFillColor(18, 61, 53);
@@ -409,11 +422,11 @@ export async function exportIdCardsPdf(
     doc.setTextColor(255, 255, 255);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8);
-    doc.text("INDUCCION 5.0", hdrX, y + 8.3);
+    doc.text(idBrand.name, hdrX, y + 8.3);
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(5.5);
+    doc.setFontSize(5.3);
     doc.setTextColor(227, 200, 138);
-    doc.text("DELEGATE PASS · 21–24 DEC", hdrX, y + 12.1);
+    doc.text(`DELEGATE PASS · ${idBrand.dateRange.toUpperCase()}`, hdrX, y + 12.1);
 
     // Centered Unique QR Code at upper-center
     const qrPayload = getStudentQrCodeValue(st);

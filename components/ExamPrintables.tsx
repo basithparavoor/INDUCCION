@@ -2,6 +2,7 @@
 
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
+import { formatIstTimestamp, getCampBrand, loadCampLogoDataUrl } from "@/lib/pdfBranding";
 
 async function loadLogoDataUrl(): Promise<string | null> {
   try {
@@ -23,9 +24,11 @@ export async function exportHallDoorChartsPdf(
   halls: any[],
   students: any[],
   teamMap: Map<string, string>,
-  writtenTitle = "Final Written Examination"
+  writtenTitle?: string
 ) {
   if (!halls.length) return;
+  const brand = getCampBrand();
+  const effectiveWrittenTitle = writtenTitle || brand.writtenTitle;
   const doc = new jsPDF({
     orientation: "portrait",
     unit: "pt",
@@ -33,7 +36,7 @@ export async function exportHallDoorChartsPdf(
   });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const logoUrl = await loadLogoDataUrl();
+  const logoUrl = await loadCampLogoDataUrl();
 
   for (let hIdx = 0; hIdx < halls.length; hIdx++) {
     const hall = halls[hIdx];
@@ -49,51 +52,63 @@ export async function exportHallDoorChartsPdf(
         )
       );
 
+    // Outer page border
+    doc.setDrawColor(210, 222, 216);
+    doc.setLineWidth(0.75);
+    doc.rect(14, 14, pageWidth - 28, pageHeight - 28);
+
     // Header banner
     doc.setFillColor(18, 61, 53);
-    doc.rect(0, 0, pageWidth, 72, "F");
+    doc.rect(14, 14, pageWidth - 28, 72, "F");
     doc.setFillColor(184, 146, 74);
-    doc.rect(0, 72, pageWidth, 3, "F");
+    doc.rect(14, 86, pageWidth - 28, 2.5, "F");
 
     if (logoUrl) {
       try {
         doc.setFillColor(255, 255, 255);
-        doc.roundedRect(28, 14, 44, 44, 6, 6, "F");
-        doc.addImage(logoUrl, "JPEG", 31, 17, 38, 38);
+        doc.setDrawColor(184, 146, 74);
+        doc.setLineWidth(0.8);
+        doc.roundedRect(28, 27, 46, 46, 6, 6, "FD");
+        doc.addImage(logoUrl, "JPEG", 31, 30, 40, 40);
       } catch {
         // Ignore logo draw error
       }
     }
 
-    const titleX = logoUrl ? 84 : 28;
+    const titleX = logoUrl ? 86 : 28;
+    doc.setTextColor(235, 206, 142);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.text(`${brand.institution.toUpperCase()} · ${brand.dateRange.toUpperCase()}`, titleX, 37);
+
     doc.setTextColor(255, 255, 255);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(15);
-    doc.text("INDUCCION 5.0 — EXAM HALL DOOR CHART", titleX, 34);
+    doc.text(`${brand.name} — EXAM HALL DOOR CHART`, titleX, 55);
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(9.5);
+    doc.setFontSize(9);
     doc.setTextColor(214, 232, 224);
-    doc.text(`${writtenTitle} · Seating Plan & Door Notice`, titleX, 52);
+    doc.text(`${effectiveWrittenTitle} · Seating Plan & Door Notice (${brand.code})`, titleX, 70);
 
     // Hall info summary card
     doc.setFillColor(246, 249, 247);
     doc.setDrawColor(203, 219, 211);
     doc.setLineWidth(0.8);
-    doc.roundedRect(28, 88, pageWidth - 56, 74, 8, 8, "FD");
+    doc.roundedRect(28, 98, pageWidth - 56, 72, 8, 8, "FD");
 
     doc.setFillColor(18, 61, 53);
-    doc.roundedRect(40, 100, 105, 24, 5, 5, "F");
+    doc.roundedRect(40, 108, 105, 24, 5, 5, "F");
     doc.setTextColor(255, 255, 255);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(12);
-    doc.text(String(hall.hall_code || "HALL").toUpperCase(), 92.5, 116, {
+    doc.text(String(hall.hall_code || "HALL").toUpperCase(), 92.5, 124, {
       align: "center",
     });
 
     doc.setTextColor(15, 23, 42);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(17);
-    doc.text(String(hall.hall_name || "Examination Hall"), 158, 118);
+    doc.text(String(hall.hall_name || "Examination Hall"), 158, 126);
 
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9.5);
@@ -107,18 +122,18 @@ export async function exportHallDoorChartsPdf(
       .filter(Boolean)
       .join("  ·  ");
 
-    doc.text(`Schedule: ${scheduleStr}`, 40, 144);
+    doc.text(`Schedule: ${scheduleStr}`, 40, 152);
     doc.text(
       `Invigilator: ${hall.invigilator_name || "Unassigned"}`,
       235,
-      144
+      152
     );
     doc.setFont("helvetica", "bold");
     doc.setTextColor(18, 61, 53);
     doc.text(
       `Seated: ${hallStudents.length}${hall.capacity ? ` / ${hall.capacity}` : ""}`,
       pageWidth - 40,
-      144,
+      152,
       { align: "right" }
     );
 
@@ -128,17 +143,17 @@ export async function exportHallDoorChartsPdf(
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8.5);
     doc.setTextColor(100, 116, 139);
-    doc.text(`Seat Range: ${seatRange}`, pageWidth - 40, 116, { align: "right" });
+    doc.text(`Seat Range: ${seatRange}`, pageWidth - 40, 124, { align: "right" });
 
     if (!hallStudents.length) {
       doc.setFontSize(11);
       doc.setTextColor(100, 116, 139);
-      doc.text("No students currently assigned to this exam hall.", pageWidth / 2, 220, {
+      doc.text("No students currently assigned to this exam hall.", pageWidth / 2, 230, {
         align: "center",
       });
     } else {
       autoTable(doc, {
-        startY: 176,
+        startY: 184,
         head: [["#", "Seat No", "Reg ID", "Student Name", "Class", "Team", "Division", "Sign / Check"]],
         body: hallStudents.map((s, idx) => [
           String(idx + 1),
@@ -173,15 +188,21 @@ export async function exportHallDoorChartsPdf(
         alternateRowStyles: {
           fillColor: [247, 250, 248],
         },
-        margin: { left: 28, right: 28, bottom: 34 },
+        margin: { left: 28, right: 28, bottom: 38 },
         didDrawPage: () => {
-          doc.setFontSize(8);
+          doc.setDrawColor(214, 226, 220);
+          doc.setLineWidth(0.5);
+          doc.line(28, pageHeight - 30, pageWidth - 28, pageHeight - 30);
+          doc.setFontSize(7.5);
           doc.setTextColor(100, 116, 139);
           doc.text(
-            `${hall.hall_code} — ${hall.hall_name} · Generated ${new Date().toLocaleString()}`,
+            `${brand.name} (${brand.code}) · ${brand.institution} · ${hall.hall_code} — ${hall.hall_name}`,
             28,
-            pageHeight - 16
+            pageHeight - 18
           );
+          doc.text(formatIstTimestamp(), pageWidth - 28, pageHeight - 18, {
+            align: "right",
+          });
         },
       });
     }
@@ -199,10 +220,12 @@ export async function exportVivaDeskLabelsPdf(
   students: any[],
   profileMap: Map<string, any>,
   teamMap: Map<string, string>,
-  vivaTitle = "Final Viva Voce",
+  vivaTitle?: string,
   includeRosters = true
 ) {
   if (!desks.length) return;
+  const brand = getCampBrand();
+  const effectiveVivaTitle = vivaTitle || brand.vivaTitle;
   const doc = new jsPDF({
     orientation: "portrait",
     unit: "pt",
@@ -210,7 +233,7 @@ export async function exportVivaDeskLabelsPdf(
   });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const logoUrl = await loadLogoDataUrl();
+  const logoUrl = await loadCampLogoDataUrl();
 
   // Part 1: Printable Large Desk Labels / Table Signboards (2 cards per A4 page)
   const cardMarginX = 28;
@@ -270,17 +293,22 @@ export async function exportVivaDeskLabelsPdf(
     }
 
     const headX = logoUrl ? cardMarginX + 74 : cardMarginX + 18;
+    doc.setTextColor(235, 206, 142);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.text(`${brand.institution.toUpperCase()} · ${brand.dateRange.toUpperCase()}`, headX, y + 23);
+
     doc.setTextColor(255, 255, 255);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(14);
-    doc.text(`INDUCCION 5.0 — ${vivaTitle.toUpperCase()}`, headX, y + 34);
+    doc.text(`${brand.name} — ${effectiveVivaTitle.toUpperCase()}`, headX, y + 40);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9.5);
     doc.setTextColor(220, 236, 229);
     doc.text(
       `Viva Desk Signboard & Judging Panel Label${desk.room_location ? ` · ${desk.room_location}` : ""}`,
       headX,
-      y + 54
+      y + 57
     );
 
     // Big Desk Code & Title
@@ -386,10 +414,19 @@ export async function exportVivaDeskLabelsPdf(
           )
         );
 
+      doc.setDrawColor(210, 222, 216);
+      doc.setLineWidth(0.75);
+      doc.rect(14, 14, pageWidth - 28, pageHeight - 28);
+
       doc.setFillColor(18, 61, 53);
-      doc.rect(0, 0, pageWidth, 66, "F");
+      doc.rect(14, 14, pageWidth - 28, 66, "F");
       doc.setFillColor(184, 146, 74);
-      doc.rect(0, 66, pageWidth, 3, "F");
+      doc.rect(14, 80, pageWidth - 28, 2.5, "F");
+
+      doc.setTextColor(235, 206, 142);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      doc.text(`${brand.name} (${brand.code}) · ${brand.institution.toUpperCase()}`, 28, 30);
 
       doc.setTextColor(255, 255, 255);
       doc.setFont("helvetica", "bold");
@@ -397,7 +434,7 @@ export async function exportVivaDeskLabelsPdf(
       doc.text(
         `${desk.desk_code} — ${desk.desk_name} · VIVA CANDIDATE ROSTER`,
         28,
-        31
+        47
       );
       doc.setFont("helvetica", "normal");
       doc.setFontSize(9);
@@ -407,7 +444,7 @@ export async function exportVivaDeskLabelsPdf(
           desk.room_location || "—"
         }${deskUser ? `   |   Account: ${deskUser.full_name}` : ""}`,
         28,
-        50
+        64
       );
 
       if (!assigned.length) {
@@ -418,7 +455,7 @@ export async function exportVivaDeskLabelsPdf(
         });
       } else {
         autoTable(doc, {
-          startY: 84,
+          startY: 96,
           head: [["#", "Reg ID", "Student Name", "Class", "Team", "Judge 1 Score", "Judge 2 Score", "Done"]],
           body: assigned.map((s, idx) => [
             String(idx + 1),
@@ -454,15 +491,21 @@ export async function exportVivaDeskLabelsPdf(
           alternateRowStyles: {
             fillColor: [247, 250, 248],
           },
-          margin: { left: 28, right: 28, bottom: 32 },
+          margin: { left: 28, right: 28, bottom: 38 },
           didDrawPage: () => {
-            doc.setFontSize(8);
+            doc.setDrawColor(214, 226, 220);
+            doc.setLineWidth(0.5);
+            doc.line(28, pageHeight - 30, pageWidth - 28, pageHeight - 30);
+            doc.setFontSize(7.5);
             doc.setTextColor(100, 116, 139);
             doc.text(
-              `${desk.desk_code} · Generated ${new Date().toLocaleString()}`,
+              `${brand.name} (${brand.code}) · ${brand.institution} · ${desk.desk_code}`,
               28,
-              pageHeight - 16
+              pageHeight - 18
             );
+            doc.text(formatIstTimestamp(), pageWidth - 28, pageHeight - 18, {
+              align: "right",
+            });
           },
         });
       }

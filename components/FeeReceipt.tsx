@@ -4,6 +4,7 @@ import { useState } from "react";
 import jsPDF from "jspdf";
 import { Download, MessageSquareShare, Printer, Receipt, X, CheckCircle2 } from "lucide-react";
 import { getStudentQrCodeValue, makeQrDataUrl } from "./StudentIdCard";
+import { formatIstTimestamp, getCampBrand, loadCampLogoDataUrl } from "@/lib/pdfBranding";
 
 async function loadLogoUrl(): Promise<string | null> {
   try {
@@ -26,6 +27,8 @@ export async function exportFeeReceiptPdf(
   opts?: { receiverName?: string }
 ) {
   if (!student?.fee_paid) return;
+  const brand = getCampBrand();
+  const logoUrl = await loadCampLogoDataUrl();
   const doc = new jsPDF({
     orientation: "portrait",
     unit: "mm",
@@ -33,61 +36,77 @@ export async function exportFeeReceiptPdf(
   });
 
   const w = doc.internal.pageSize.getWidth();
-  const logoUrl = await loadLogoUrl();
+  const h = doc.internal.pageSize.getHeight();
+
+  // Outer institutional double frame
+  doc.setDrawColor(203, 219, 211);
+  doc.setLineWidth(0.5);
+  doc.rect(5, 5, w - 10, h - 10);
+  doc.setDrawColor(184, 146, 74);
+  doc.setLineWidth(0.25);
+  doc.rect(6.5, 6.5, w - 13, h - 13);
 
   // Header Banner
   doc.setFillColor(18, 61, 53);
-  doc.rect(0, 0, w, 28, "F");
+  doc.rect(5, 5, w - 10, 30, "F");
   doc.setFillColor(184, 146, 74);
-  doc.rect(0, 28, w, 1.5, "F");
+  doc.rect(5, 35, w - 10, 1.5, "F");
 
   if (logoUrl) {
     try {
       doc.setFillColor(255, 255, 255);
-      doc.roundedRect(10, 5, 18, 18, 2, 2, "F");
-      doc.addImage(logoUrl, "JPEG", 11, 6, 16, 16);
+      doc.setDrawColor(184, 146, 74);
+      doc.setLineWidth(0.4);
+      doc.roundedRect(10, 9.5, 20, 20, 2, 2, "FD");
+      doc.addImage(logoUrl, "JPEG", 11, 10.5, 18, 18);
     } catch {
       // Ignore if image fails
     }
   }
 
+  const hdrX = logoUrl ? 34 : 10;
+  doc.setTextColor(235, 206, 142);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(6.5);
+  doc.text(brand.institution.toUpperCase(), hdrX, 12);
+
   doc.setTextColor(255, 255, 255);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(13);
-  doc.text("INDUCCION 5.0", logoUrl ? 33 : 10, 13);
+  doc.setFontSize(13.5);
+  doc.text(brand.name, hdrX, 18.5);
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(8);
+  doc.setFontSize(7.5);
   doc.setTextColor(214, 232, 224);
-  doc.text("Thaiba Garden College of Integrated Studies · 21–24 Dec 2026", logoUrl ? 33 : 10, 18.5);
+  doc.text(`${brand.dateRange} · Camp Code: ${brand.code}`, hdrX, 24);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
+  doc.setFontSize(8.5);
   doc.setTextColor(246, 211, 138);
-  doc.text("OFFICIAL FEE RECEIPT", logoUrl ? 33 : 10, 24);
+  doc.text("OFFICIAL REGISTRATION FEE RECEIPT", hdrX, 30);
 
   // Receipt Meta Box
   const receiptNo = student.fee_receipt_no || "RCP26-PENDING";
   const paidDate = student.fee_paid_at
-    ? new Date(student.fee_paid_at).toLocaleString()
-    : new Date().toLocaleString();
+    ? formatIstTimestamp(new Date(student.fee_paid_at))
+    : formatIstTimestamp();
 
   doc.setFillColor(246, 249, 247);
   doc.setDrawColor(214, 226, 220);
-  doc.roundedRect(10, 35, w - 20, 18, 2, 2, "FD");
+  doc.roundedRect(10, 41, w - 20, 18, 2, 2, "FD");
 
   doc.setTextColor(100, 116, 139);
-  doc.setFontSize(7.5);
-  doc.text("RECEIPT NUMBER", 14, 41);
-  doc.text("PAYMENT DATE & TIME", w - 14, 41, { align: "right" });
+  doc.setFontSize(7);
+  doc.text("RECEIPT NUMBER", 14, 47);
+  doc.text("PAYMENT DATE & TIME", w - 14, 47, { align: "right" });
 
   doc.setTextColor(18, 61, 53);
   doc.setFont("courier", "bold");
   doc.setFontSize(11);
-  doc.text(receiptNo, 14, 48);
+  doc.text(receiptNo, 14, 54);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(8.5);
-  doc.text(paidDate, w - 14, 48, { align: "right" });
+  doc.setFontSize(8);
+  doc.text(paidDate, w - 14, 54, { align: "right" });
 
   // Student Details Table
   const regId = getStudentQrCodeValue(student) || "—";
@@ -101,30 +120,37 @@ export async function exportFeeReceiptPdf(
     ["Camp Arrival", student.arrived ? "Checked In (Arrived)" : "Pending"],
   ];
 
-  let y = 62;
+  let y = 66;
   rows.forEach(([label, val], idx) => {
     if (idx % 2 === 0) {
-      doc.setFillColor(250, 252, 251);
+      doc.setFillColor(248, 251, 249);
       doc.rect(10, y - 4.5, w - 20, 8.5, "F");
     }
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(8);
+    doc.setFontSize(7.8);
     doc.setTextColor(100, 116, 139);
     doc.text(label, 14, y);
     doc.setFont("helvetica", "normal");
     doc.setTextColor(15, 23, 42);
     doc.text(String(val), 60, y);
-    y += 9;
+    y += 8.5;
   });
 
   // Amount Paid Highlight
   doc.setFillColor(236, 253, 245);
   doc.setDrawColor(16, 185, 129);
+  doc.setLineWidth(0.5);
   doc.roundedRect(10, y + 3, w - 20, 18, 2.5, 2.5, "FD");
   doc.setTextColor(18, 61, 53);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(9);
   doc.text("TOTAL AMOUNT PAID", 15, y + 10);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7);
+  doc.setTextColor(5, 150, 105);
+  doc.text("Settled towards camp registration fee", 15, y + 15.5);
+  doc.setTextColor(18, 61, 53);
+  doc.setFont("helvetica", "bold");
   doc.setFontSize(14);
   doc.text(`INR ${Number(student.fee_amount ?? 0).toFixed(2)}`, w - 15, y + 14.5, {
     align: "right",
@@ -132,23 +158,32 @@ export async function exportFeeReceiptPdf(
 
   // QR Code Verification Stamp
   const qrUrl = await makeQrDataUrl(regId);
-  const footerY = y + 28;
+  const footerY = y + 26;
   if (qrUrl) {
-    doc.addImage(qrUrl, "PNG", 12, footerY, 22, 22);
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(214, 226, 220);
+    doc.roundedRect(11, footerY, 24, 24, 1.5, 1.5, "FD");
+    doc.addImage(qrUrl, "PNG", 12, footerY + 1, 22, 22);
   }
-  doc.setFont("helvetica", "normal");
+  doc.setFont("helvetica", "bold");
   doc.setFontSize(8);
-  doc.setTextColor(71, 85, 105);
+  doc.setTextColor(18, 61, 53);
   doc.text(
     `Received By: ${opts?.receiverName || "Camp Registration Counter"}`,
-    38,
-    footerY + 8
+    39,
+    footerY + 7
   );
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7.5);
+  doc.setTextColor(71, 85, 105);
   doc.text(
-    "This receipt confirms camp arrival check-in fee settlement.",
-    38,
-    footerY + 14
+    "This computer-generated receipt confirms camp arrival check-in fee settlement.",
+    39,
+    footerY + 13
   );
+  doc.setFontSize(7);
+  doc.setTextColor(100, 116, 139);
+  doc.text(`${brand.institution} · ${brand.portalUrl}`, 39, footerY + 19);
 
   doc.save(`induccion-receipt-${receiptNo}.pdf`);
 }
