@@ -23,6 +23,7 @@ import {
   Pencil,
   Lock,
   BookOpen,
+  Check,
 } from "lucide-react";
 
 const presets = [
@@ -48,17 +49,32 @@ type TeacherProfile = {
 
 type PeriodRow = {
   id: string;
+  session_id?: string | null;
   team_id: string | null;
   period_date: string;
   period_name: string;
+  subject?: string | null;
   start_time: string;
   end_time: string;
   teacher_id: string | null;
+  teacher_ids?: string[] | null;
   teacher_name: string | null;
+  is_joint?: boolean;
   allow_team_mentor: boolean;
   enforce_time_window: boolean;
   venue: string | null;
 };
+
+function getPeriodTeacherIds(p: PeriodRow): string[] {
+  const ids = new Set<string>();
+  if (p.teacher_id) ids.add(p.teacher_id);
+  if (Array.isArray(p.teacher_ids)) {
+    p.teacher_ids.forEach((id) => {
+      if (id) ids.add(id);
+    });
+  }
+  return Array.from(ids);
+}
 
 function getNowIst() {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -141,14 +157,20 @@ export default function Attendance() {
   // Admin Period Manager Modal & Filters
   const [periodTeamFilter, setPeriodTeamFilter] = useState("all");
   const [periodDateFilter, setPeriodDateFilter] = useState("all");
+  const [periodSessionFilter, setPeriodSessionFilter] = useState("all");
   const [periodModalOpen, setPeriodModalOpen] = useState(false);
   const [editingPeriodId, setEditingPeriodId] = useState<string | null>(null);
+  const [pSessionId, setPSessionId] = useState<string | null>(null);
+  const [pIsJoint, setPIsJoint] = useState(false);
   const [pTeamId, setPTeamId] = useState("");
   const [pName, setPName] = useState("");
+  const [pSubject, setPSubject] = useState("");
   const [pDate, setPDate] = useState(() => getNowIst().dateStr);
   const [pStart, setPStart] = useState("09:00");
   const [pEnd, setPEnd] = useState("10:00");
   const [pTeacherId, setPTeacherId] = useState("");
+  const [pTeacherIds, setPTeacherIds] = useState<string[]>([]);
+  const [pTeacherSearch, setPTeacherSearch] = useState("");
   const [pTeacherName, setPTeacherName] = useState("");
   const [pVenue, setPVenue] = useState("");
   const [pAllowMentor, setPAllowMentor] = useState(true);
@@ -193,13 +215,28 @@ export default function Attendance() {
 
   useEffect(() => {
     loadAllBaseData();
-  }, []);
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get("tab") === "periods" && canManagePeriods) {
+        setMode("periods");
+      }
+    }
+  }, [canManagePeriods]);
 
   const teamMap = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams]);
   const teacherMap = useMemo(
     () => new Map(teachers.map((t) => [t.id, t])),
     [teachers]
   );
+
+  const formatPeriodTeachers = (p: PeriodRow): string => {
+    const ids = getPeriodTeacherIds(p);
+    const names = ids
+      .map((id) => teacherMap.get(id)?.full_name)
+      .filter(Boolean) as string[];
+    if (names.length > 0) return names.join(", ");
+    return p.teacher_name || "Unassigned";
+  };
 
   const mentoredTeamIds = useMemo(() => {
     if (!profile?.id) return new Set<string>();
@@ -211,7 +248,7 @@ export default function Attendance() {
     if (isFullAttendanceAdmin) return periods;
     if (!profile?.id) return [];
     return periods.filter((p) => {
-      if (p.teacher_id === profile.id) return true;
+      if (getPeriodTeacherIds(p).includes(profile.id)) return true;
       if (p.allow_team_mentor && p.team_id) {
         return mentoredTeamIds.has(p.team_id);
       }
@@ -249,7 +286,7 @@ export default function Attendance() {
 
   const isAssignedToSelectedPeriod = useMemo(() => {
     if (!selectedPeriod || !profile?.id) return false;
-    if (selectedPeriod.teacher_id === profile.id) return true;
+    if (getPeriodTeacherIds(selectedPeriod).includes(profile.id)) return true;
     if (selectedPeriod.allow_team_mentor) {
       if (selectedPeriod.team_id && mentoredTeamIds.has(selectedPeriod.team_id)) return true;
       if (!selectedPeriod.team_id && mentoredTeamIds.size > 0) {
@@ -556,12 +593,17 @@ export default function Attendance() {
   // Period CRUD (Admin / Academic)
   const openCreatePeriod = () => {
     setEditingPeriodId(null);
+    setPSessionId(null);
+    setPIsJoint(false);
     setPTeamId(teams[0]?.id || "");
     setPName("");
+    setPSubject("");
     setPDate(getNowIst().dateStr);
     setPStart("09:00");
     setPEnd("10:00");
     setPTeacherId("");
+    setPTeacherIds([]);
+    setPTeacherSearch("");
     setPTeacherName("");
     setPVenue("");
     setPAllowMentor(true);
@@ -570,18 +612,37 @@ export default function Attendance() {
   };
 
   const openEditPeriod = (p: PeriodRow) => {
+    const existingIds = getPeriodTeacherIds(p);
     setEditingPeriodId(p.id);
+    setPSessionId(p.session_id || null);
+    setPIsJoint(Boolean(p.is_joint));
     setPTeamId(p.team_id || "");
     setPName(p.period_name);
+    setPSubject(p.subject || p.period_name);
     setPDate(p.period_date);
     setPStart(fmtTimeShort(p.start_time));
     setPEnd(fmtTimeShort(p.end_time));
-    setPTeacherId(p.teacher_id || "");
+    setPTeacherId(existingIds[0] || "");
+    setPTeacherIds(existingIds);
+    setPTeacherSearch("");
     setPTeacherName(p.teacher_name || "");
     setPVenue(p.venue || "");
     setPAllowMentor(p.allow_team_mentor);
     setPEnforceWindow(p.enforce_time_window);
     setPeriodModalOpen(true);
+  };
+
+  const togglePeriodTeacher = (uid: string) => {
+    setPTeacherIds((prev) => {
+      const next = prev.includes(uid) ? prev.filter((x) => x !== uid) : [...prev, uid];
+      setPTeacherId(next[0] || "");
+      const joinedNames = next
+        .map((id) => teacherMap.get(id)?.full_name)
+        .filter(Boolean)
+        .join(", ");
+      setPTeacherName(joinedNames);
+      return next;
+    });
   };
 
   const savePeriod = async (e: React.FormEvent) => {
@@ -592,15 +653,24 @@ export default function Attendance() {
       return;
     }
     setSavingPeriod(true);
-    const chosenTeacher = pTeacherId ? teacherMap.get(pTeacherId) : null;
+    const cleanedIds = Array.from(
+      new Set([...pTeacherIds, ...(pTeacherId ? [pTeacherId] : [])].filter(Boolean))
+    );
+    const joinedNames = cleanedIds
+      .map((id) => teacherMap.get(id)?.full_name)
+      .filter(Boolean)
+      .join(", ");
+
     const payload = {
       team_id: pTeamId || null,
       period_date: pDate,
       period_name: pName.trim(),
+      subject: pSubject.trim() || pName.trim(),
       start_time: pStart,
       end_time: pEnd,
-      teacher_id: pTeacherId || null,
-      teacher_name: chosenTeacher?.full_name || pTeacherName.trim() || null,
+      teacher_id: cleanedIds[0] || null,
+      teacher_ids: cleanedIds,
+      teacher_name: pTeacherName.trim() || joinedNames || null,
       allow_team_mentor: pAllowMentor,
       enforce_time_window: pEnforceWindow,
       venue: pVenue.trim() || null,
@@ -661,9 +731,12 @@ export default function Attendance() {
       if (selectedPeriod.team_id) {
         return s.team_id === selectedPeriod.team_id;
       }
-      // All-teams period: full admins and the assigned teacher see all arrived students;
+      // All-teams period: full admins and the assigned teacher(s) see all arrived students;
       // team mentors see ONLY their mentored team(s).
-      if (isFullAttendanceAdmin || selectedPeriod.teacher_id === profile?.id) {
+      if (
+        isFullAttendanceAdmin ||
+        (profile?.id && getPeriodTeacherIds(selectedPeriod).includes(profile.id))
+      ) {
         return true;
       }
       if (selectedPeriod.allow_team_mentor && mentoredTeamIds.size > 0) {
@@ -732,6 +805,14 @@ export default function Attendance() {
     return Array.from(s).sort();
   }, [periods]);
 
+  const periodSessions = useMemo(() => {
+    const map = new Map<string, string>();
+    periods.forEach((p) => {
+      if (p.period_name) map.set(p.session_id || p.period_name, p.period_name);
+    });
+    return Array.from(map.entries()).map(([key, label]) => ({ key, label }));
+  }, [periods]);
+
   const filteredPeriods = useMemo(() => {
     return periods.filter((p) => {
       if (periodTeamFilter !== "all" && (p.team_id || "__all__") !== periodTeamFilter) {
@@ -740,9 +821,15 @@ export default function Attendance() {
       if (periodDateFilter !== "all" && p.period_date !== periodDateFilter) {
         return false;
       }
+      if (
+        periodSessionFilter !== "all" &&
+        (p.session_id || p.period_name) !== periodSessionFilter
+      ) {
+        return false;
+      }
       return true;
     });
-  }, [periods, periodTeamFilter, periodDateFilter]);
+  }, [periods, periodTeamFilter, periodDateFilter, periodSessionFilter]);
 
   const exportRows = filtered.map((s) => {
     const tm = s.team_id ? teamMap.get(s.team_id) : null;
@@ -943,6 +1030,21 @@ export default function Attendance() {
                   </option>
                 ))}
               </select>
+
+              {periodSessions.length > 0 && (
+                <select
+                  value={periodSessionFilter}
+                  onChange={(e) => setPeriodSessionFilter(e.target.value)}
+                  className="input w-auto text-xs font-semibold"
+                >
+                  <option value="all">All Sessions</option>
+                  {periodSessions.map((s) => (
+                    <option key={s.key} value={s.key}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
             <button type="button" onClick={openCreatePeriod} className="btn text-xs">
               <Plus size={14} /> Add Period & Teacher
@@ -954,19 +1056,25 @@ export default function Attendance() {
             <div className="md:hidden divide-y divide-[#eef2ef]">
               {filteredPeriods.map((p) => {
                 const tm = p.team_id ? teamMap.get(p.team_id) : null;
-                const tchr = p.teacher_id ? teacherMap.get(p.teacher_id) : null;
                 const mentor = tm?.mentor_id ? teacherMap.get(tm.mentor_id) : null;
+                const teacherLabel = formatPeriodTeachers(p);
                 const openNow = isWithinPeriodWindow(p, nowIst);
                 return (
                   <div key={p.id} className="p-4 space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="font-bold text-sm text-slate-900">
-                          {p.period_name}
+                          {p.subject && p.subject !== p.period_name
+                            ? `${p.period_name} · ${p.subject}`
+                            : p.period_name}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-[11px] font-semibold text-forest">
-                            {tm ? `${tm.code} · ${tm.name}` : "All Teams"}
+                            {p.is_joint
+                              ? "Joint Session · All Teams"
+                              : tm
+                              ? `${tm.code} · ${tm.name}`
+                              : "All Teams"}
                           </span>
                           <span
                             className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -1007,15 +1115,16 @@ export default function Attendance() {
                       </div>
                       <div>
                         <span className="text-[10px] uppercase text-slate-400 block">
-                          Assigned Teacher
+                          Teacher(s)
                         </span>
                         <span className="font-medium text-slate-800">
-                          {tchr?.full_name || p.teacher_name || "—"}
+                          {teacherLabel}
                         </span>
                       </div>
                       <div className="col-span-2 flex items-center justify-between pt-1">
                         <span className="text-[11px] text-slate-500">
-                          Team Mentor: {p.allow_team_mentor ? mentor?.full_name || "Allowed" : "Disabled"}
+                          Venue: <strong>{p.venue || "Not set"}</strong> · Mentor:{" "}
+                          {p.allow_team_mentor ? mentor?.full_name || "Allowed" : "Disabled"}
                         </span>
                         <button
                           type="button"
@@ -1045,47 +1154,60 @@ export default function Attendance() {
                 <thead>
                   <tr>
                     <th>Team</th>
-                    <th>Period</th>
-                    <th>Date & Time</th>
-                    <th>Assigned Teacher</th>
-                    <th>Team Mentor Access</th>
+                    <th>Session / Subject</th>
+                    <th>Date &amp; Time</th>
+                    <th>Venue</th>
+                    <th>Assigned Teacher(s)</th>
                     <th>Window Status</th>
-                    <th className="text-right">Actions</th>
+                    <th className="sticky right-0 z-10 bg-[#f6f9f7] text-right whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredPeriods.map((p) => {
                     const tm = p.team_id ? teamMap.get(p.team_id) : null;
-                    const tchr = p.teacher_id ? teacherMap.get(p.teacher_id) : null;
+                    const teacherLabel = formatPeriodTeachers(p);
                     const mentor = tm?.mentor_id ? teacherMap.get(tm.mentor_id) : null;
                     const openNow = isWithinPeriodWindow(p, nowIst);
                     return (
                       <tr key={p.id}>
                         <td>
-                          <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-xs font-semibold text-forest">
-                            {tm ? `${tm.code} · ${tm.name}` : "All Teams"}
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                              p.is_joint
+                                ? "bg-amber-50 text-amber-800 border border-amber-200"
+                                : "bg-mint-soft text-forest"
+                            }`}
+                          >
+                            {p.is_joint
+                              ? "Joint · All Teams"
+                              : tm
+                              ? `${tm.code} · ${tm.name}`
+                              : "All Teams"}
                           </span>
                         </td>
                         <td>
                           <div className="font-semibold text-slate-900">
                             {p.period_name}
                           </div>
-                          {p.venue && (
-                            <div className="text-xs text-slate-400">{p.venue}</div>
+                          {p.subject && p.subject !== p.period_name && (
+                            <div className="text-xs font-medium text-forest">
+                              Subject: {p.subject}
+                            </div>
                           )}
                         </td>
-                        <td className="font-mono text-xs text-slate-700">
+                        <td className="font-mono text-xs text-slate-700 whitespace-nowrap">
                           {p.period_date} · {fmtTimeShort(p.start_time)}–{fmtTimeShort(p.end_time)}
                         </td>
-                        <td className="font-medium text-slate-800">
-                          {tchr?.full_name || p.teacher_name || "—"}
+                        <td className="text-xs text-slate-700 font-medium">
+                          {p.venue || <span className="text-slate-400">Not set</span>}
                         </td>
-                        <td className="text-xs text-slate-600">
-                          {p.allow_team_mentor
-                            ? mentor
-                              ? `Allowed (${mentor.full_name})`
-                              : "Allowed for Mentor"
-                            : "Teacher only"}
+                        <td className="font-medium text-slate-800 text-xs">
+                          <div>{teacherLabel}</div>
+                          {p.allow_team_mentor && mentor && (
+                            <div className="text-[11px] text-slate-400">
+                              Mentor: {mentor.full_name}
+                            </div>
+                          )}
                         </td>
                         <td>
                           {openNow ? (
@@ -1247,12 +1369,19 @@ export default function Attendance() {
               >
                 {visiblePeriods.map((p) => {
                   const tm = p.team_id ? teamMap.get(p.team_id) : null;
-                  const tchr = p.teacher_id ? teacherMap.get(p.teacher_id) : null;
+                  const teacherLabel = formatPeriodTeachers(p);
                   return (
                     <option key={p.id} value={p.id}>
-                      {p.period_date} · {fmtTimeShort(p.start_time)}–{fmtTimeShort(p.end_time)} · {p.period_name}
-                      {tm ? ` (${tm.code} ${tm.name})` : " (All Teams)"}
-                      {tchr ? ` — ${tchr.full_name}` : ""}
+                      {p.period_date} · {fmtTimeShort(p.start_time)}–{fmtTimeShort(p.end_time)} ·{" "}
+                      {p.subject && p.subject !== p.period_name
+                        ? `${p.period_name} (${p.subject})`
+                        : p.period_name}
+                      {p.is_joint
+                        ? " [Joint Session]"
+                        : tm
+                        ? ` (${tm.code} ${tm.name})`
+                        : " (All Teams)"}
+                      {teacherLabel !== "Unassigned" ? ` — ${teacherLabel}` : ""}
                     </option>
                   );
                 })}
@@ -1295,17 +1424,24 @@ export default function Attendance() {
                   <div className="text-[11px] opacity-90">
                     Team:{" "}
                     <strong>
-                      {selectedPeriodTeam
+                      {selectedPeriod.is_joint
+                        ? "Joint Session (All Teams)"
+                        : selectedPeriodTeam
                         ? `${selectedPeriodTeam.code} · ${selectedPeriodTeam.name}`
                         : "All Teams"}
                     </strong>{" "}
-                    · Teacher:{" "}
-                    <strong>
-                      {(selectedPeriod.teacher_id &&
-                        teacherMap.get(selectedPeriod.teacher_id)?.full_name) ||
-                        selectedPeriod.teacher_name ||
-                        "Unassigned"}
-                    </strong>
+                    {selectedPeriod.subject && (
+                      <>
+                        · Subject: <strong>{selectedPeriod.subject}</strong>{" "}
+                      </>
+                    )}
+                    {selectedPeriod.venue && (
+                      <>
+                        · Venue: <strong>{selectedPeriod.venue}</strong>{" "}
+                      </>
+                    )}
+                    · Teacher(s):{" "}
+                    <strong>{formatPeriodTeachers(selectedPeriod)}</strong>
                     {selectedPeriod.allow_team_mentor && (
                       <>
                         {" "}
@@ -1356,7 +1492,7 @@ export default function Attendance() {
                   {mode === "arrival"
                     ? "Camp arrival check-in list"
                     : selectedPeriod
-                    ? `${selectedPeriod.period_name} (${selectedPeriodTeam ? selectedPeriodTeam.code : isFullAttendanceAdmin || selectedPeriod.teacher_id === profile?.id ? "All Teams" : "My Team"}) register`
+                    ? `${selectedPeriod.period_name} (${selectedPeriodTeam ? selectedPeriodTeam.code : isFullAttendanceAdmin || (profile?.id && getPeriodTeacherIds(selectedPeriod).includes(profile.id)) ? "All Teams" : "My Team"}) register`
                     : !isFullAttendanceAdmin && mentoredTeamIds.size > 0
                     ? "My Mentored Team register"
                     : "Student attendance register"}{" "}
@@ -1790,10 +1926,22 @@ export default function Attendance() {
             <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
-                  {editingPeriodId ? "Edit Team Period & Teacher" : "Add Team Period & Teacher"}
+                  {editingPeriodId && pSessionId
+                    ? `Assign Period · ${
+                        pIsJoint
+                          ? "Joint Session"
+                          : pTeamId && teamMap.get(pTeamId)
+                          ? `${teamMap.get(pTeamId)?.code} ${teamMap.get(pTeamId)?.name}`
+                          : "Period"
+                      }`
+                    : editingPeriodId
+                    ? "Edit Team Period & Teacher"
+                    : "Add Team Period & Teacher"}
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Set separate periods for each team, assigned teacher, and attendance window
+                  {editingPeriodId && pSessionId
+                    ? "Synced from Programme Schedule — set Subject, Teacher(s), and Venue for this team"
+                    : "Set team periods, subject, assigned teacher(s), venue, and attendance window"}
                 </p>
               </div>
               <button
@@ -1806,112 +1954,171 @@ export default function Attendance() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className="block text-xs font-semibold text-slate-700">
-                  Team
-                  <select
-                    className="input mt-1.5"
-                    value={pTeamId}
-                    onChange={(e) => setPTeamId(e.target.value)}
-                  >
-                    <option value="">All Teams</option>
-                    {teams.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.code} · {t.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="block text-xs font-semibold text-slate-700">
-                  Date <span className="text-red-500">*</span>
-                  <input
-                    type="date"
-                    required
-                    className="input mt-1.5"
-                    value={pDate}
-                    onChange={(e) => setPDate(e.target.value)}
-                  />
-                </label>
-              </div>
-
-              <label className="block text-xs font-semibold text-slate-700">
-                Period Name / Subject <span className="text-red-500">*</span>
-                <input
-                  required
-                  className="input mt-1.5"
-                  value={pName}
-                  onChange={(e) => setPName(e.target.value)}
-                  placeholder="e.g. Period 1 · Quran & Tajwid"
-                />
-              </label>
+              {editingPeriodId && pSessionId && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 space-y-0.5">
+                  <div className="font-bold">
+                    {pName} ·{" "}
+                    {pIsJoint
+                      ? "Joint Session (All Teams)"
+                      : pTeamId && teamMap.get(pTeamId)
+                      ? `${teamMap.get(pTeamId)?.code} · ${teamMap.get(pTeamId)?.name}`
+                      : "All Teams"}
+                  </div>
+                  <div className="font-mono text-[11px] opacity-90">
+                    {pDate} · {pStart}–{pEnd} IST (from Programme Schedule)
+                  </div>
+                </div>
+              )}
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-xs font-semibold text-slate-700">
-                  Start Time (IST) <span className="text-red-500">*</span>
+                  Subject / Topic <span className="text-red-500">*</span>
                   <input
-                    type="time"
                     required
                     className="input mt-1.5"
-                    value={pStart}
-                    onChange={(e) => setPStart(e.target.value)}
+                    value={pSubject}
+                    onChange={(e) => setPSubject(e.target.value)}
+                    placeholder="e.g. Quran & Tajwid / Leadership"
                   />
                 </label>
 
                 <label className="block text-xs font-semibold text-slate-700">
-                  End Time (IST) <span className="text-red-500">*</span>
-                  <input
-                    type="time"
-                    required
-                    className="input mt-1.5"
-                    value={pEnd}
-                    onChange={(e) => setPEnd(e.target.value)}
-                  />
-                </label>
-              </div>
-
-              <label className="block text-xs font-semibold text-slate-700">
-                Assigned Teacher Account
-                <select
-                  className="input mt-1.5"
-                  value={pTeacherId}
-                  onChange={(e) => {
-                    const tid = e.target.value;
-                    setPTeacherId(tid);
-                    const tchr = teacherMap.get(tid);
-                    if (tchr) setPTeacherName(tchr.full_name);
-                  }}
-                >
-                  <option value="">Select Teacher User…</option>
-                  {teachers.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.full_name} ({t.role.replaceAll("_", " ")})
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className="block text-xs font-semibold text-slate-700">
-                  Teacher Display Name (optional)
-                  <input
-                    className="input mt-1.5"
-                    value={pTeacherName}
-                    onChange={(e) => setPTeacherName(e.target.value)}
-                    placeholder="Auto-filled or custom"
-                  />
-                </label>
-
-                <label className="block text-xs font-semibold text-slate-700">
-                  Venue / Classroom (optional)
+                  Venue / Classroom
                   <input
                     className="input mt-1.5"
                     value={pVenue}
                     onChange={(e) => setPVenue(e.target.value)}
-                    placeholder="e.g. Hall B"
+                    placeholder={pIsJoint ? "Joint venue" : "e.g. Hall B / Room 2"}
                   />
                 </label>
               </div>
+
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="text-xs font-semibold text-slate-700">
+                    Assigned Teacher(s) ({pTeacherIds.length} selected)
+                  </span>
+                  <input
+                    type="text"
+                    value={pTeacherSearch}
+                    onChange={(e) => setPTeacherSearch(e.target.value)}
+                    placeholder="Search teacher..."
+                    className="rounded-full border border-[#d6e0da] bg-white px-3 py-1 text-[11px] outline-none w-40"
+                  />
+                </div>
+                <div className="max-h-40 overflow-y-auto rounded-xl border border-[#dce4df] bg-white divide-y divide-[#eef2ef]">
+                  {teachers
+                    .filter((t) => {
+                      const q = pTeacherSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        t.full_name.toLowerCase().includes(q) ||
+                        t.role.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((t) => {
+                      const checked = pTeacherIds.includes(t.id);
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => togglePeriodTeacher(t.id)}
+                          className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition ${
+                            checked
+                              ? "bg-mint-soft text-forest font-semibold"
+                              : "hover:bg-slate-50 text-slate-700"
+                          }`}
+                        >
+                          <span>
+                            {t.full_name}{" "}
+                            <span className="text-[10px] opacity-70 capitalize">
+                              ({t.role.replaceAll("_", " ")})
+                            </span>
+                          </span>
+                          {checked && <Check size={14} className="text-forest shrink-0" />}
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+
+              <label className="block text-xs font-semibold text-slate-700">
+                Teacher Display Name (optional)
+                <input
+                  className="input mt-1.5"
+                  value={pTeacherName}
+                  onChange={(e) => setPTeacherName(e.target.value)}
+                  placeholder="Auto-filled from selected teacher(s)"
+                />
+              </label>
+
+              {(!editingPeriodId || !pSessionId) && (
+                <>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Team
+                      <select
+                        className="input mt-1.5"
+                        value={pTeamId}
+                        onChange={(e) => setPTeamId(e.target.value)}
+                      >
+                        <option value="">All Teams</option>
+                        {teams.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.code} · {t.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Date <span className="text-red-500">*</span>
+                      <input
+                        type="date"
+                        required
+                        className="input mt-1.5"
+                        value={pDate}
+                        onChange={(e) => setPDate(e.target.value)}
+                      />
+                    </label>
+                  </div>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Period / Session Name <span className="text-red-500">*</span>
+                    <input
+                      required
+                      className="input mt-1.5"
+                      value={pName}
+                      onChange={(e) => setPName(e.target.value)}
+                      placeholder="e.g. Period 1 · Morning Session"
+                    />
+                  </label>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Start Time (IST) <span className="text-red-500">*</span>
+                      <input
+                        type="time"
+                        required
+                        className="input mt-1.5"
+                        value={pStart}
+                        onChange={(e) => setPStart(e.target.value)}
+                      />
+                    </label>
+
+                    <label className="block text-xs font-semibold text-slate-700">
+                      End Time (IST) <span className="text-red-500">*</span>
+                      <input
+                        type="time"
+                        required
+                        className="input mt-1.5"
+                        value={pEnd}
+                        onChange={(e) => setPEnd(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                </>
+              )}
 
               <div className="space-y-2.5 rounded-xl border border-[#e3eae6] bg-[#f8faf9] p-4">
                 <label className="flex items-start gap-2.5 text-xs font-semibold text-slate-700 cursor-pointer">

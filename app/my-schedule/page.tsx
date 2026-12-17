@@ -76,6 +76,7 @@ export default function MyScheduleAndDutiesPage() {
     const assignedPeriods = (per || []).filter(
       (p: any) =>
         p.teacher_id === profile.id ||
+        (Array.isArray(p.teacher_ids) && p.teacher_ids.includes(profile.id)) ||
         (p.allow_team_mentor && p.team_id && mentoredTeamIds.has(p.team_id)) ||
         (p.allow_team_mentor && !p.team_id && myMentoredTeams.length > 0)
     );
@@ -178,8 +179,10 @@ export default function MyScheduleAndDutiesPage() {
         <div className="divide-y divide-[#eef2ef]">
           {periods.map((p) => {
             const tm = p.team_id ? teamMap.get(p.team_id) : null;
-            const roleLabel =
-              p.teacher_id === profile?.id ? "Assigned Teacher" : "Team Mentor";
+            const isAssignedTeacher =
+              p.teacher_id === profile?.id ||
+              (Array.isArray(p.teacher_ids) && p.teacher_ids.includes(profile?.id));
+            const roleLabel = isAssignedTeacher ? "Assigned Teacher" : "Team Mentor";
             return (
               <div
                 key={p.id}
@@ -188,10 +191,16 @@ export default function MyScheduleAndDutiesPage() {
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-sm text-slate-900">
-                      {p.period_name}
+                      {p.subject && p.subject !== p.period_name
+                        ? `${p.period_name} · ${p.subject}`
+                        : p.period_name}
                     </span>
                     <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-[11px] font-semibold text-forest">
-                      {tm ? `${tm.code} · ${tm.name}` : "All Mentored Teams"}
+                      {p.is_joint
+                        ? "Joint Session · All Teams"
+                        : tm
+                        ? `${tm.code} · ${tm.name}`
+                        : "All Mentored Teams"}
                     </span>
                     <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
                       {roleLabel}

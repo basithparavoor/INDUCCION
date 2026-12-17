@@ -1,11 +1,31 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import ModulePage from "@/components/ModulePage";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { resolvePermissions } from "@/lib/permissions";
-import { Eye, Search, ShieldCheck, X } from "lucide-react";
+import { exportRowsToCsv, exportRowsToPdf } from "@/lib/export";
+import {
+  Plus,
+  RefreshCw,
+  Search,
+  X,
+  CheckCircle2,
+  AlertCircle,
+  Eye,
+  Pencil,
+  Trash2,
+  Download,
+  FileText,
+  ShieldCheck,
+  Users,
+  Layers,
+  Calendar,
+  MapPin,
+  ArrowUpRight,
+  Check,
+} from "lucide-react";
 
 type StaffUser = {
   id: string;
@@ -15,34 +35,472 @@ type StaffUser = {
   permissions: Record<string, any> | null;
 };
 
+type TeamRow = {
+  id: string;
+  code: string;
+  name: string;
+};
+
+type SessionRow = {
+  id: string;
+  title: string;
+  session_date: string;
+  start_time: string | null;
+  end_time: string | null;
+  venue: string | null;
+  lead_name: string | null;
+  notes: string | null;
+  is_joint?: boolean;
+  joint_teacher_ids?: string[] | null;
+  created_at?: string;
+};
+
+type PeriodSummary = {
+  id: string;
+  session_id: string | null;
+  team_id: string | null;
+  teacher_id: string | null;
+  teacher_ids: string[] | null;
+  teacher_name: string | null;
+  venue: string | null;
+  subject: string | null;
+  is_joint: boolean;
+};
+
+function fmtTime(t: string | null | undefined) {
+  if (!t) return "—";
+  return t.slice(0, 5);
+}
+
 export default function Schedule() {
-  const { profile, roleTemplates } = useAuth();
+  const { profile, roleTemplates, can } = useAuth();
+  const canCreate = can("schedule", "create");
+  const canEdit = can("schedule", "edit");
+  const canDelete = can("schedule", "delete");
+  const canExport = can("schedule", "export");
+
   const isAdmin =
     profile?.role === "super_admin" ||
     profile?.role === "camp_director" ||
     profile?.role === "camp_coordinator";
 
-  const [accessOpen, setAccessOpen] = useState(false);
-  const [users, setUsers] = useState<StaffUser[]>([]);
-  const [search, setSearch] = useState("");
-  const [savingId, setSavingId] = useState<string | null>(null);
+  const canManagePeriods = isAdmin || profile?.role === "academic";
 
-  const loadStaffAccess = async () => {
-    const { data } = await supabase
-      .from("profiles")
-      .select("id,full_name,email,role,permissions")
-      .eq("active", true)
-      .not("role", "in", "(divisional_head,sub_user,super_admin)")
-      .order("full_name");
-    setUsers((data as StaffUser[]) || []);
+  const [sessions, setSessions] = useState<SessionRow[]>([]);
+  const [teams, setTeams] = useState<TeamRow[]>([]);
+  const [users, setUsers] = useState<StaffUser[]>([]);
+  const [periods, setPeriods] = useState<PeriodSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(
+    null
+  );
+
+  // Filters
+  const [search, setSearch] = useState("");
+  const [dateFilter, setDateFilter] = useState("all");
+  const [typeFilter, setTypeFilter] = useState("all");
+
+  // Add / Edit Modal
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingSession, setEditingSession] = useState<SessionRow | null>(null);
+  const [title, setTitle] = useState("");
+  const [sessionDate, setSessionDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [startTime, setStartTime] = useState("09:00");
+  const [endTime, setEndTime] = useState("10:00");
+  const [isJoint, setIsJoint] = useState(false);
+  const [venue, setVenue] = useState("");
+  const [jointTeacherIds, setJointTeacherIds] = useState<string[]>([]);
+  const [teacherSearch, setTeacherSearch] = useState("");
+  const [leadNameOverride, setLeadNameOverride] = useState("");
+  const [notes, setNotes] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  // View Drawer & Delete Confirm
+  const [viewingSession, setViewingSession] = useState<SessionRow | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<SessionRow | null>(null);
+  const [syncingAll, setSyncingAll] = useState(false);
+
+  // Schedule Access Modal
+  const [accessOpen, setAccessOpen] = useState(false);
+  const [accessSearch, setAccessSearch] = useState("");
+  const [savingAccessId, setSavingAccessId] = useState<string | null>(null);
+
+  const loadData = async () => {
+    setLoading(true);
+    const [{ data: sess, error }, { data: tms }, { data: profs }, { data: pers }] =
+      await Promise.all([
+        supabase
+          .from("sessions")
+          .select("*")
+          .order("session_date", { ascending: true })
+          .order("start_time", { ascending: true }),
+        supabase.from("teams").select("id,code,name").order("code"),
+        supabase
+          .from("profiles")
+          .select("id,full_name,email,role,permissions")
+          .eq("active", true)
+          .not("role", "in", "(divisional_head,sub_user)")
+          .order("full_name"),
+        supabase
+          .from("camp_periods")
+          .select("id,session_id,team_id,teacher_id,teacher_ids,teacher_name,venue,subject,is_joint"),
+      ]);
+
+    if (error) {
+      setFeedback({ type: "err", text: error.message });
+    } else {
+      setSessions((sess as SessionRow[]) || []);
+    }
+    setTeams((tms as TeamRow[]) || []);
+    setUsers((profs as StaffUser[]) || []);
+    setPeriods((pers as PeriodSummary[]) || []);
+    setLoading(false);
   };
 
   useEffect(() => {
-    if (accessOpen && isAdmin) loadStaffAccess();
-  }, [accessOpen, isAdmin]);
+    loadData();
+  }, []);
 
+  const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
+
+  const periodsBySession = useMemo(() => {
+    const map = new Map<string, PeriodSummary[]>();
+    periods.forEach((p) => {
+      if (!p.session_id) return;
+      const arr = map.get(p.session_id) || [];
+      arr.push(p);
+      map.set(p.session_id, arr);
+    });
+    return map;
+  }, [periods]);
+
+  const syncSessionToPeriods = async (
+    saved: SessionRow,
+    allTeams: TeamRow[],
+    allUsersMap: Map<string, StaffUser>
+  ) => {
+    const sStart = saved.start_time || "09:00";
+    const sEnd = saved.end_time || "10:00";
+
+    const { data: existingRows } = await supabase
+      .from("camp_periods")
+      .select("id,team_id,is_joint,subject")
+      .eq("session_id", saved.id);
+
+    const existing = existingRows || [];
+
+    if (saved.is_joint) {
+      const tIds = (saved.joint_teacher_ids || []).filter(Boolean);
+      const computedNames = tIds
+        .map((id) => allUsersMap.get(id)?.full_name)
+        .filter(Boolean)
+        .join(", ");
+      const finalLead = computedNames || saved.lead_name || null;
+
+      // Remove any non-joint team rows for this session
+      const nonJointIds = existing
+        .filter((r) => r.team_id !== null || !r.is_joint)
+        .map((r) => r.id);
+      if (nonJointIds.length > 0) {
+        await supabase.from("camp_periods").delete().in("id", nonJointIds);
+      }
+
+      const existingJoint = existing.find((r) => r.team_id === null && r.is_joint);
+      const jointPayload = {
+        session_id: saved.id,
+        team_id: null,
+        is_joint: true,
+        period_date: saved.session_date,
+        period_name: saved.title,
+        subject: saved.title,
+        start_time: sStart,
+        end_time: sEnd,
+        venue: saved.venue || null,
+        teacher_id: tIds[0] || null,
+        teacher_ids: tIds,
+        teacher_name: finalLead,
+        allow_team_mentor: true,
+        enforce_time_window: true,
+      };
+
+      if (existingJoint?.id) {
+        await supabase
+          .from("camp_periods")
+          .update(jointPayload)
+          .eq("id", existingJoint.id);
+      } else {
+        await supabase.from("camp_periods").insert(jointPayload);
+      }
+      return;
+    }
+
+    // Non-joint session: generate/sync 1 period per team (preserve existing team's teacher/subject/venue!)
+    const jointIdsToDelete = existing.filter((r) => r.team_id === null).map((r) => r.id);
+    if (jointIdsToDelete.length > 0) {
+      await supabase.from("camp_periods").delete().in("id", jointIdsToDelete);
+    }
+
+    const existingByTeam = new Map<string, any>();
+    existing.forEach((r) => {
+      if (r.team_id) existingByTeam.set(r.team_id, r);
+    });
+
+    const toInsert: any[] = [];
+    for (const tm of allTeams) {
+      const prev = existingByTeam.get(tm.id);
+      if (prev) {
+        await supabase
+          .from("camp_periods")
+          .update({
+            period_date: saved.session_date,
+            period_name: saved.title,
+            subject: prev.subject || saved.title,
+            start_time: sStart,
+            end_time: sEnd,
+            is_joint: false,
+          })
+          .eq("id", prev.id);
+      } else {
+        toInsert.push({
+          session_id: saved.id,
+          team_id: tm.id,
+          is_joint: false,
+          period_date: saved.session_date,
+          period_name: saved.title,
+          subject: saved.title,
+          start_time: sStart,
+          end_time: sEnd,
+          allow_team_mentor: true,
+          enforce_time_window: true,
+        });
+      }
+    }
+
+    if (toInsert.length > 0) {
+      await supabase.from("camp_periods").insert(toInsert);
+    }
+  };
+
+  const openCreateModal = () => {
+    setEditingSession(null);
+    setTitle("");
+    setSessionDate(new Date().toISOString().slice(0, 10));
+    setStartTime("09:00");
+    setEndTime("10:00");
+    setIsJoint(false);
+    setVenue("");
+    setJointTeacherIds([]);
+    setTeacherSearch("");
+    setLeadNameOverride("");
+    setNotes("");
+    setModalOpen(true);
+  };
+
+  const openEditModal = (s: SessionRow) => {
+    setEditingSession(s);
+    setTitle(s.title);
+    setSessionDate(s.session_date);
+    setStartTime(s.start_time ? s.start_time.slice(0, 5) : "09:00");
+    setEndTime(s.end_time ? s.end_time.slice(0, 5) : "10:00");
+    setIsJoint(Boolean(s.is_joint));
+    setVenue(s.venue || "");
+    setJointTeacherIds(Array.isArray(s.joint_teacher_ids) ? s.joint_teacher_ids : []);
+    setTeacherSearch("");
+    setLeadNameOverride(s.lead_name || "");
+    setNotes(s.notes || "");
+    setModalOpen(true);
+  };
+
+  const toggleJointTeacher = (uid: string) => {
+    setJointTeacherIds((prev) => {
+      const next = prev.includes(uid) ? prev.filter((x) => x !== uid) : [...prev, uid];
+      const names = next
+        .map((id) => userMap.get(id)?.full_name)
+        .filter(Boolean)
+        .join(", ");
+      setLeadNameOverride(names);
+      return next;
+    });
+  };
+
+  const saveSession = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || !sessionDate) return;
+    if (startTime && endTime && endTime <= startTime) {
+      setFeedback({ type: "err", text: "End time must be after start time." });
+      return;
+    }
+
+    setSaving(true);
+    const teacherNames = jointTeacherIds
+      .map((id) => userMap.get(id)?.full_name)
+      .filter(Boolean)
+      .join(", ");
+
+    const payload = isJoint
+      ? {
+          title: title.trim(),
+          session_date: sessionDate,
+          start_time: startTime || "09:00",
+          end_time: endTime || "10:00",
+          is_joint: true,
+          venue: venue.trim() || null,
+          joint_teacher_ids: jointTeacherIds,
+          lead_name: leadNameOverride.trim() || teacherNames || null,
+          notes: notes.trim() || null,
+        }
+      : {
+          title: title.trim(),
+          session_date: sessionDate,
+          start_time: startTime || "09:00",
+          end_time: endTime || "10:00",
+          is_joint: false,
+          venue: null,
+          joint_teacher_ids: [],
+          lead_name: null,
+          notes: notes.trim() || null,
+        };
+
+    const res = editingSession
+      ? await supabase
+          .from("sessions")
+          .update(payload)
+          .eq("id", editingSession.id)
+          .select("*")
+          .single()
+      : await supabase.from("sessions").insert(payload).select("*").single();
+
+    if (res.error || !res.data) {
+      setFeedback({
+        type: "err",
+        text: res.error?.message || "Failed to save session.",
+      });
+      setSaving(false);
+      return;
+    }
+
+    try {
+      await syncSessionToPeriods(res.data as SessionRow, teams, userMap);
+    } catch (err: any) {
+      setFeedback({
+        type: "err",
+        text: `Session saved, but period sync failed: ${err?.message || "error"}`,
+      });
+      setSaving(false);
+      await loadData();
+      setModalOpen(false);
+      return;
+    }
+
+    setSaving(false);
+    setModalOpen(false);
+    setFeedback({
+      type: "ok",
+      text: isJoint
+        ? `${editingSession ? "Updated" : "Created"} Joint Session "${title.trim()}" & synced 1 joint period for all teams.`
+        : `${editingSession ? "Updated" : "Created"} Session "${title.trim()}" & synced periods for all ${teams.length} team${teams.length === 1 ? "" : "s"}. Assign teachers, subjects & venues in Periods & Teachers.`,
+    });
+    await loadData();
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setSaving(true);
+    const { error } = await supabase
+      .from("sessions")
+      .delete()
+      .eq("id", deleteTarget.id);
+    setSaving(false);
+    if (error) {
+      setFeedback({ type: "err", text: error.message });
+    } else {
+      setFeedback({
+        type: "ok",
+        text: `Deleted session "${deleteTarget.title}" and its linked periods.`,
+      });
+      if (viewingSession?.id === deleteTarget.id) setViewingSession(null);
+      await loadData();
+    }
+    setDeleteTarget(null);
+  };
+
+  const unlinkedSessionsCount = useMemo(
+    () => sessions.filter((s) => (periodsBySession.get(s.id) || []).length === 0).length,
+    [sessions, periodsBySession]
+  );
+
+  const syncAllUnlinkedSessions = async () => {
+    const targets = sessions.filter(
+      (s) => (periodsBySession.get(s.id) || []).length === 0
+    );
+    if (!targets.length) return;
+    setSyncingAll(true);
+    try {
+      for (const s of targets) {
+        await syncSessionToPeriods(s, teams, userMap);
+      }
+      setFeedback({
+        type: "ok",
+        text: `Synced ${targets.length} session${targets.length > 1 ? "s" : ""} into Periods & Teachers.`,
+      });
+      await loadData();
+    } catch (err: any) {
+      setFeedback({ type: "err", text: err?.message || "Sync failed." });
+    } finally {
+      setSyncingAll(false);
+    }
+  };
+
+  const dateOptions = useMemo(
+    () => Array.from(new Set(sessions.map((s) => s.session_date))).sort(),
+    [sessions]
+  );
+
+  const filteredSessions = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return sessions.filter((s) => {
+      if (dateFilter !== "all" && s.session_date !== dateFilter) return false;
+      if (typeFilter === "joint" && !s.is_joint) return false;
+      if (typeFilter === "team" && s.is_joint) return false;
+      if (!q) return true;
+      return (
+        s.title.toLowerCase().includes(q) ||
+        (s.venue || "").toLowerCase().includes(q) ||
+        (s.lead_name || "").toLowerCase().includes(q) ||
+        (s.notes || "").toLowerCase().includes(q)
+      );
+    });
+  }, [sessions, dateFilter, typeFilter, search]);
+
+  const exportCols = [
+    { key: "session_date", label: "Date" },
+    { key: "start_time", label: "Start", format: (v: any) => fmtTime(v) },
+    { key: "end_time", label: "End", format: (v: any) => fmtTime(v) },
+    { key: "title", label: "Session" },
+    {
+      key: "is_joint",
+      label: "Mode",
+      format: (v: any) => (v ? "Joint Session (All Teams)" : "Team-wise Periods"),
+    },
+    {
+      key: "venue",
+      label: "Venue",
+      format: (v: any, r: SessionRow) =>
+        r.is_joint ? v || "—" : "Per-team venues in Periods",
+    },
+    {
+      key: "lead_name",
+      label: "Teachers / Facilitators",
+      format: (v: any, r: SessionRow) =>
+        r.is_joint ? v || "—" : "Per-team teachers in Periods",
+    },
+  ];
+
+  // Schedule Access helpers
   const toggleUserScheduleAccess = async (u: StaffUser, currentAllowed: boolean) => {
-    setSavingId(u.id);
+    setSavingAccessId(u.id);
     const nextPerms = {
       ...(u.permissions || {}),
       schedule: {
@@ -54,7 +512,7 @@ export default function Schedule() {
       .from("profiles")
       .update({ permissions: nextPerms })
       .eq("id", u.id);
-    setSavingId(null);
+    setSavingAccessId(null);
     if (!error) {
       setUsers((prev) =>
         prev.map((row) => (row.id === u.id ? { ...row, permissions: nextPerms } : row))
@@ -66,25 +524,88 @@ export default function Schedule() {
     return Boolean(resolvePermissions(u.role, roleTemplates, u.permissions).schedule?.view);
   };
 
-  const filteredUsers = users.filter((u) => {
-    const q = search.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      u.full_name?.toLowerCase().includes(q) ||
-      u.email?.toLowerCase().includes(q) ||
-      u.role?.toLowerCase().includes(q)
-    );
-  });
+  const filteredAccessUsers = useMemo(() => {
+    const q = accessSearch.trim().toLowerCase();
+    return users
+      .filter((u) => u.role !== "super_admin")
+      .filter((u) => {
+        if (!q) return true;
+        return (
+          u.full_name?.toLowerCase().includes(q) ||
+          u.email?.toLowerCase().includes(q) ||
+          u.role?.toLowerCase().includes(q)
+        );
+      });
+  }, [users, accessSearch]);
+
+  const filteredJointTeachers = useMemo(() => {
+    const q = teacherSearch.trim().toLowerCase();
+    return users.filter((u) => {
+      if (!q) return true;
+      return (
+        u.full_name?.toLowerCase().includes(q) ||
+        u.role?.toLowerCase().includes(q)
+      );
+    });
+  }, [users, teacherSearch]);
 
   return (
-    <>
-      <ModulePage
-        title="Programme Schedule"
-        description="Manage sessions, venues, facilitators, notes, and exports."
-        table="sessions"
-        moduleKey="schedule"
-        headerExtras={
-          isAdmin ? (
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-gold">
+            Camp Operations
+          </div>
+          <h1 className="mt-1 font-serif text-3xl sm:text-4xl tracking-tight text-slate-900">
+            Programme Schedule
+          </h1>
+          <p className="mt-1.5 text-sm text-slate-500">
+            Every added session applies to all teams automatically. Make it a{" "}
+            <strong>Joint Session</strong> for one shared venue &amp; teacher(s), or
+            assign per-team subject, teacher, and venue in Periods &amp; Teachers.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {canExport && (
+            <>
+              <button
+                type="button"
+                disabled={!filteredSessions.length}
+                onClick={() =>
+                  exportRowsToCsv(
+                    filteredSessions,
+                    exportCols,
+                    `induccion-schedule-${new Date().toISOString().slice(0, 10)}.csv`
+                  )
+                }
+                className="btn-secondary"
+              >
+                <Download size={15} /> CSV
+              </button>
+              <button
+                type="button"
+                disabled={!filteredSessions.length}
+                onClick={() =>
+                  exportRowsToPdf(filteredSessions, exportCols, {
+                    title: "Programme Schedule",
+                    subtitle: "Camp sessions (Joint & Team-wise Periods)",
+                    filename: `induccion-schedule-${new Date().toISOString().slice(0, 10)}.pdf`,
+                  })
+                }
+                className="btn-secondary"
+              >
+                <FileText size={15} /> PDF
+              </button>
+            </>
+          )}
+          {canManagePeriods && (
+            <Link href="/attendance?tab=periods" className="btn-secondary">
+              <Layers size={15} /> Periods &amp; Teachers <ArrowUpRight size={14} />
+            </Link>
+          )}
+          {isAdmin && (
             <button
               type="button"
               onClick={() => setAccessOpen(true)}
@@ -92,45 +613,667 @@ export default function Schedule() {
             >
               <ShieldCheck size={15} /> Schedule Access
             </button>
-          ) : undefined
-        }
-        filters={[
-          { key: "session_date", label: "Dates", autoFromRows: true },
-          {
-            key: "venue",
-            label: "Venues",
-            autoFromRows: true,
-            includeMissingOption: true,
-            missingLabel: "No Venue",
-          },
-          {
-            key: "lead_name",
-            label: "Session Leads",
-            autoFromRows: true,
-            includeMissingOption: true,
-            missingLabel: "Unassigned",
-          },
-        ]}
-        columns={[
-          { key: "session_date", label: "Date" },
-          { key: "start_time", label: "Start" },
-          { key: "end_time", label: "End" },
-          { key: "title", label: "Session" },
-          { key: "venue", label: "Venue" },
-          { key: "lead_name", label: "Session Lead" },
-          { key: "notes", label: "Notes", defaultVisible: false },
-        ]}
-        fields={[
-          { key: "title", label: "Session title", required: true },
-          { key: "session_date", label: "Date", type: "date", required: true },
-          { key: "start_time", label: "Start time", type: "time" },
-          { key: "end_time", label: "End time", type: "time" },
-          { key: "venue", label: "Venue" },
-          { key: "lead_name", label: "Responsible person" },
-          { key: "notes", label: "Session notes", type: "textarea" },
-        ]}
-      />
+          )}
+          <button
+            type="button"
+            onClick={loadData}
+            disabled={loading}
+            className="btn-secondary"
+          >
+            <RefreshCw size={15} className={loading ? "animate-spin" : ""} /> Refresh
+          </button>
+          {canCreate && (
+            <button type="button" onClick={openCreateModal} className="btn">
+              <Plus size={16} /> Add Session
+            </button>
+          )}
+        </div>
+      </div>
 
+      {canEdit && unlinkedSessionsCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
+          <span>
+            <strong>{unlinkedSessionsCount}</strong> existing session
+            {unlinkedSessionsCount > 1 ? "s do" : " does"} not have synced entries in{" "}
+            <strong>Periods &amp; Teachers</strong> yet.
+          </span>
+          <button
+            type="button"
+            disabled={syncingAll}
+            onClick={syncAllUnlinkedSessions}
+            className="rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
+          >
+            {syncingAll ? "Syncing..." : "Sync All Sessions to Periods"}
+          </button>
+        </div>
+      )}
+
+      {feedback && (
+        <div
+          className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm font-medium ${
+            feedback.type === "ok"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+              : "border-red-200 bg-red-50 text-red-800"
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {feedback.type === "ok" ? (
+              <CheckCircle2 size={16} className="text-emerald-600" />
+            ) : (
+              <AlertCircle size={16} className="text-red-600" />
+            )}
+            {feedback.text}
+          </span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="rounded-lg p-1 opacity-60 hover:opacity-100"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* Search & Filters */}
+      <div className="card overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8eeea] px-5 py-3.5">
+          <div className="flex flex-1 items-center gap-2.5 min-w-[200px]">
+            <Search size={16} className="text-slate-400 shrink-0" />
+            <input
+              className="w-full bg-transparent text-sm text-slate-800 placeholder:text-slate-400 outline-none"
+              placeholder="Search session title, venue, or teacher..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={dateFilter}
+              onChange={(e) => setDateFilter(e.target.value)}
+              className="rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+            >
+              <option value="all">All Dates</option>
+              {dateOptions.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+            <select
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+              className="rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+            >
+              <option value="all">All Session Types</option>
+              <option value="joint">Joint Sessions</option>
+              <option value="team">Team-wise Sessions</option>
+            </select>
+            <span className="rounded-full bg-mint-soft px-3 py-1 text-xs font-semibold text-forest">
+              {filteredSessions.length} session{filteredSessions.length === 1 ? "" : "s"}
+            </span>
+          </div>
+        </div>
+
+        {/* Mobile Card View */}
+        <div className="md:hidden divide-y divide-[#eef2ef]">
+          {filteredSessions.map((s) => {
+            const linked = periodsBySession.get(s.id) || [];
+            const assignedCount = linked.filter(
+              (p) => p.teacher_id || (p.teacher_ids && p.teacher_ids.length > 0) || p.venue
+            ).length;
+            return (
+              <div key={s.id} className="p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-bold text-sm text-slate-900">{s.title}</div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                        {s.session_date} · {fmtTime(s.start_time)}–{fmtTime(s.end_time)}
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                          s.is_joint
+                            ? "bg-amber-50 text-amber-800 border border-amber-200"
+                            : "bg-mint-soft text-forest border border-emerald-200"
+                        }`}
+                      >
+                        {s.is_joint ? "Joint Session" : "All Teams · Per-Team Periods"}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setViewingSession(s)}
+                      className="rounded-lg p-1.5 text-slate-500 hover:bg-mint-soft hover:text-forest"
+                    >
+                      <Eye size={15} />
+                    </button>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(s)}
+                        className="rounded-lg p-1.5 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
+                      >
+                        <Pencil size={15} />
+                      </button>
+                    )}
+                    {canDelete && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(s)}
+                        className="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {s.is_joint ? (
+                  <div className="rounded-xl bg-[#f8faf9] p-3 text-xs space-y-1">
+                    <div>
+                      <span className="font-semibold text-slate-500">Joint Venue:</span>{" "}
+                      <span className="text-slate-800 font-medium">{s.venue || "—"}</span>
+                    </div>
+                    <div>
+                      <span className="font-semibold text-slate-500">Teachers:</span>{" "}
+                      <span className="text-slate-800 font-medium">{s.lead_name || "—"}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between rounded-xl bg-[#f8faf9] px-3 py-2 text-xs">
+                    <span className="text-slate-600">
+                      Team periods configured:{" "}
+                      <strong>
+                        {assignedCount}/{linked.length || teams.length}
+                      </strong>
+                    </span>
+                    {canManagePeriods && (
+                      <Link
+                        href="/attendance?tab=periods"
+                        className="font-semibold text-forest hover:underline"
+                      >
+                        Assign in Periods →
+                      </Link>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {!filteredSessions.length && (
+            <div className="py-12 text-center text-sm text-slate-400">
+              No sessions scheduled yet.
+            </div>
+          )}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden md:block overflow-x-auto">
+          <table className="table w-full">
+            <thead>
+              <tr>
+                <th>Date &amp; Time</th>
+                <th>Session</th>
+                <th>Mode</th>
+                <th>Venue</th>
+                <th>Teachers / Period Setup</th>
+                <th className="sticky right-0 z-10 bg-[#f6f9f7] text-right whitespace-nowrap shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
+                  Actions
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredSessions.map((s) => {
+                const linked = periodsBySession.get(s.id) || [];
+                const assignedCount = linked.filter(
+                  (p) =>
+                    p.teacher_id ||
+                    (p.teacher_ids && p.teacher_ids.length > 0) ||
+                    p.venue
+                ).length;
+
+                return (
+                  <tr key={s.id}>
+                    <td className="font-mono text-xs whitespace-nowrap">
+                      <div className="font-semibold text-slate-800">{s.session_date}</div>
+                      <div className="text-slate-500">
+                        {fmtTime(s.start_time)} – {fmtTime(s.end_time)}
+                      </div>
+                    </td>
+                    <td>
+                      <div className="font-semibold text-slate-900">{s.title}</div>
+                      {s.notes && (
+                        <div className="text-xs text-slate-400 truncate max-w-xs">
+                          {s.notes}
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      {s.is_joint ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                          <Users size={11} /> Joint Session
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-mint-soft px-2.5 py-0.5 text-xs font-semibold text-forest">
+                          <Layers size={11} /> All Teams ({linked.length || teams.length})
+                        </span>
+                      )}
+                    </td>
+                    <td className="text-xs text-slate-700">
+                      {s.is_joint ? (
+                        <span className="font-medium">{s.venue || "—"}</span>
+                      ) : (
+                        <span className="text-slate-400 italic">
+                          Set per team in Periods
+                        </span>
+                      )}
+                    </td>
+                    <td className="text-xs text-slate-700">
+                      {s.is_joint ? (
+                        <span className="font-medium">{s.lead_name || "Unassigned"}</span>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <span className="text-slate-600">
+                            <strong>{assignedCount}</strong>/{linked.length || teams.length} configured
+                          </span>
+                          {canManagePeriods && (
+                            <Link
+                              href="/attendance?tab=periods"
+                              className="font-semibold text-forest hover:underline"
+                            >
+                              Edit in Periods →
+                            </Link>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                    <td className="sticky right-0 z-10 bg-white whitespace-nowrap shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
+                      <div className="flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          title="View details"
+                          onClick={() => setViewingSession(s)}
+                          className="rounded-lg p-1.5 text-slate-500 hover:bg-mint-soft hover:text-forest"
+                        >
+                          <Eye size={15} />
+                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            title="Edit session"
+                            onClick={() => openEditModal(s)}
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
+                          >
+                            <Pencil size={15} />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            title="Delete session"
+                            onClick={() => setDeleteTarget(s)}
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+              {!filteredSessions.length && (
+                <tr>
+                  <td colSpan={6} className="py-12 text-center text-sm text-slate-400">
+                    {loading ? "Loading programme schedule..." : "No matching sessions found."}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Add / Edit Session Modal */}
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={saveSession}
+            className="card w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {editingSession ? "Edit Programme Session" : "Add Programme Session"}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Automatically applies across all teams in Periods &amp; Teachers
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              <label className="block text-xs font-semibold text-slate-700">
+                Session Title <span className="text-red-500">*</span>
+                <input
+                  required
+                  className="input mt-1.5"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g. Morning Period 1 / Keynote Session"
+                />
+              </label>
+
+              <div className="grid gap-4 sm:grid-cols-3">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Date <span className="text-red-500">*</span>
+                  <input
+                    type="date"
+                    required
+                    className="input mt-1.5"
+                    value={sessionDate}
+                    onChange={(e) => setSessionDate(e.target.value)}
+                  />
+                </label>
+
+                <label className="block text-xs font-semibold text-slate-700">
+                  Start Time <span className="text-red-500">*</span>
+                  <input
+                    type="time"
+                    required
+                    className="input mt-1.5"
+                    value={startTime}
+                    onChange={(e) => setStartTime(e.target.value)}
+                  />
+                </label>
+
+                <label className="block text-xs font-semibold text-slate-700">
+                  End Time <span className="text-red-500">*</span>
+                  <input
+                    type="time"
+                    required
+                    className="input mt-1.5"
+                    value={endTime}
+                    onChange={(e) => setEndTime(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              {/* Joint vs Team-wise Toggle */}
+              <div className="rounded-2xl border border-[#dce4df] bg-[#f8faf9] p-4 space-y-3">
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isJoint}
+                    onChange={(e) => setIsJoint(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-forest"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">
+                      Joint Session (All teams together in one venue)
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      {isJoint
+                        ? "All teams attend together at a single Joint Venue with one or multiple assigned teachers."
+                        : `Not a joint session — venue and teacher are NOT needed here. Period entries will be created for all ${teams.length} teams so you can assign each team's subject, teacher, and venue in Periods & Teachers.`}
+                    </div>
+                  </div>
+                </label>
+
+                {isJoint && (
+                  <div className="space-y-3 pt-2 border-t border-[#e3eae6]">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Joint Venue <span className="text-red-500">*</span>
+                      <input
+                        required={isJoint}
+                        className="input mt-1.5"
+                        value={venue}
+                        onChange={(e) => setVenue(e.target.value)}
+                        placeholder="e.g. Main Auditorium"
+                      />
+                    </label>
+
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <span className="text-xs font-semibold text-slate-700">
+                          Assigned Teacher(s) for Joint Session ({jointTeacherIds.length} selected)
+                        </span>
+                        <input
+                          type="text"
+                          value={teacherSearch}
+                          onChange={(e) => setTeacherSearch(e.target.value)}
+                          placeholder="Filter teachers..."
+                          className="rounded-full border border-[#d6e0da] bg-white px-3 py-1 text-[11px] outline-none w-40"
+                        />
+                      </div>
+
+                      <div className="max-h-40 overflow-y-auto rounded-xl border border-[#dce4df] bg-white divide-y divide-[#eef2ef]">
+                        {filteredJointTeachers.map((u) => {
+                          const checked = jointTeacherIds.includes(u.id);
+                          return (
+                            <button
+                              key={u.id}
+                              type="button"
+                              onClick={() => toggleJointTeacher(u.id)}
+                              className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition ${
+                                checked ? "bg-mint-soft text-forest font-semibold" : "hover:bg-slate-50 text-slate-700"
+                              }`}
+                            >
+                              <span>
+                                {u.full_name}{" "}
+                                <span className="text-[10px] opacity-70 capitalize">
+                                  ({u.role.replaceAll("_", " ")})
+                                </span>
+                              </span>
+                              {checked && <Check size={14} className="text-forest shrink-0" />}
+                            </button>
+                          );
+                        })}
+                        {!filteredJointTeachers.length && (
+                          <div className="p-3 text-center text-xs text-slate-400">
+                            No matching teacher/staff accounts.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Facilitator / Display Label (auto-filled or custom)
+                      <input
+                        className="input mt-1.5"
+                        value={leadNameOverride}
+                        onChange={(e) => setLeadNameOverride(e.target.value)}
+                        placeholder="Auto-filled from selected teachers or type guest speaker name"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              <label className="block text-xs font-semibold text-slate-700">
+                Session Notes (optional)
+                <textarea
+                  rows={2}
+                  className="input mt-1.5"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Optional instructions or description"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={saving} className="btn">
+                {saving
+                  ? "Saving & Syncing..."
+                  : editingSession
+                  ? "Save & Sync Periods"
+                  : "Create Session"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* View Detail Drawer */}
+      {viewingSession && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-sm">
+          <div className="flex h-full w-full max-w-lg flex-col bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-gold">
+                  Session Overview
+                </div>
+                <h2 className="mt-0.5 text-lg font-bold text-slate-900">
+                  {viewingSession.title}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingSession(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-3">
+              <div className="rounded-xl border border-[#edf2ef] bg-[#f9fbfa] p-4 text-xs space-y-2">
+                <div className="flex items-center gap-2 text-slate-700 font-semibold">
+                  <Calendar size={14} className="text-forest" />
+                  {viewingSession.session_date} · {fmtTime(viewingSession.start_time)}–
+                  {fmtTime(viewingSession.end_time)}
+                </div>
+                <div>
+                  Mode:{" "}
+                  <strong>
+                    {viewingSession.is_joint
+                      ? "Joint Session (Single Venue & Teacher(s))"
+                      : "Team-wise Session (Per-Team Subject, Teacher & Venue)"}
+                  </strong>
+                </div>
+                {viewingSession.is_joint && (
+                  <>
+                    <div className="flex items-center gap-1.5">
+                      <MapPin size={13} className="text-slate-500" />
+                      Venue: <strong>{viewingSession.venue || "—"}</strong>
+                    </div>
+                    <div>
+                      Teachers: <strong>{viewingSession.lead_name || "—"}</strong>
+                    </div>
+                  </>
+                )}
+                {viewingSession.notes && (
+                  <div className="pt-1 text-slate-600">{viewingSession.notes}</div>
+                )}
+              </div>
+
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-400 pt-2">
+                Synced Team Periods ({(periodsBySession.get(viewingSession.id) || []).length})
+              </div>
+              <div className="space-y-2">
+                {(periodsBySession.get(viewingSession.id) || []).map((p) => {
+                  const tm = teams.find((t) => t.id === p.team_id);
+                  return (
+                    <div
+                      key={p.id}
+                      className="rounded-xl border border-[#e8eeea] bg-white px-4 py-3 text-xs flex items-center justify-between gap-2"
+                    >
+                      <div>
+                        <div className="font-bold text-slate-900">
+                          {p.is_joint
+                            ? "All Teams (Joint)"
+                            : tm
+                            ? `${tm.code} · ${tm.name}`
+                            : "Team"}
+                        </div>
+                        <div className="text-slate-500 mt-0.5">
+                          Subject: <strong className="text-slate-700">{p.subject || "—"}</strong>
+                          {" · "}Venue: <strong className="text-slate-700">{p.venue || "—"}</strong>
+                        </div>
+                      </div>
+                      <span className="text-right font-semibold text-forest">
+                        {p.teacher_name || "Unassigned"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex justify-between gap-2 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              {canManagePeriods ? (
+                <Link href="/attendance?tab=periods" className="btn-secondary text-xs">
+                  Edit Team Periods <ArrowUpRight size={14} />
+                </Link>
+              ) : (
+                <span />
+              )}
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = viewingSession;
+                    setViewingSession(null);
+                    openEditModal(target);
+                  }}
+                  className="btn text-xs"
+                >
+                  <Pencil size={14} /> Edit Session
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirm */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="card w-full max-w-md p-6 shadow-2xl">
+            <h3 className="text-lg font-bold text-slate-900">Delete Session?</h3>
+            <p className="mt-2 text-sm text-slate-600">
+              Delete <strong>{deleteTarget.title}</strong> and its linked period
+              schedules? This cannot be undone.
+            </p>
+            <div className="mt-6 flex justify-end gap-2.5">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setDeleteTarget(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={confirmDelete}
+                className="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Schedule Access Modal */}
       {accessOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
           <div className="card w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
@@ -140,7 +1283,8 @@ export default function Schedule() {
                   Who Can See All Programme Schedules
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Toggle ON or OFF for any staff, mentor, teacher, or user to access the full camp schedule
+                  Toggle ON or OFF for any staff, mentor, teacher, or user to access the
+                  full camp schedule
                 </p>
               </div>
               <button
@@ -156,8 +1300,8 @@ export default function Schedule() {
               <div className="flex items-center gap-2 rounded-full border border-[#d9e2dd] bg-white px-4 h-9">
                 <Search size={14} className="text-slate-400" />
                 <input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  value={accessSearch}
+                  onChange={(e) => setAccessSearch(e.target.value)}
                   placeholder="Search staff, teacher, mentor, email..."
                   className="w-full bg-transparent text-xs outline-none"
                 />
@@ -165,7 +1309,7 @@ export default function Schedule() {
             </div>
 
             <div className="flex-1 overflow-y-auto divide-y divide-[#eef2ef] px-6">
-              {filteredUsers.map((u) => {
+              {filteredAccessUsers.map((u) => {
                 const allowed = hasScheduleOverrideOrDefault(u);
                 return (
                   <div
@@ -186,7 +1330,7 @@ export default function Schedule() {
 
                     <button
                       type="button"
-                      disabled={savingId === u.id}
+                      disabled={savingAccessId === u.id}
                       onClick={() => toggleUserScheduleAccess(u, allowed)}
                       className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
                         allowed
@@ -200,7 +1344,7 @@ export default function Schedule() {
                   </div>
                 );
               })}
-              {!filteredUsers.length && (
+              {!filteredAccessUsers.length && (
                 <div className="py-10 text-center text-sm text-slate-400">
                   No staff or teacher accounts found.
                 </div>
@@ -219,6 +1363,6 @@ export default function Schedule() {
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

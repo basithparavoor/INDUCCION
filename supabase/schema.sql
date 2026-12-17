@@ -565,6 +565,7 @@ as $$
         or (
           (
             cp.teacher_id = auth.uid()
+            or auth.uid() = any(coalesce(cp.teacher_ids, '{}'::uuid[]))
             or (cp.allow_team_mentor = true and t.mentor_id = auth.uid())
           )
           and (
@@ -1347,3 +1348,16 @@ $$;
 
 grant execute on function public.admin_assign_dorm_seat(uuid, uuid, integer) to authenticated;
 grant execute on function public.admin_auto_assign_pending_dorms() to authenticated;
+
+-- Joint Sessions & Team Period Sync Fields
+alter table public.sessions
+  add column if not exists is_joint boolean not null default false,
+  add column if not exists joint_teacher_ids uuid[] not null default '{}';
+
+alter table public.camp_periods
+  add column if not exists session_id uuid references public.sessions(id) on delete cascade,
+  add column if not exists subject text,
+  add column if not exists is_joint boolean not null default false,
+  add column if not exists teacher_ids uuid[] not null default '{}';
+
+create index if not exists camp_periods_session_idx on public.camp_periods(session_id);
