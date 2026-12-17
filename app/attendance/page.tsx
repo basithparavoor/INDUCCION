@@ -105,11 +105,25 @@ function fmtTimeShort(t: string | null | undefined) {
   return t.slice(0, 5);
 }
 
+function addDaysIso(isoDate: string, days: number): string {
+  const d = new Date(`${isoDate}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return isoDate;
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate()
+  ).padStart(2, "0")}`;
+}
+
 function isWithinPeriodWindow(p: PeriodRow, nowIst: { dateStr: string; timeStr: string }) {
   if (!p.enforce_time_window) return true;
-  if (nowIst.dateStr !== p.period_date) return false;
   const start = p.start_time.length === 5 ? `${p.start_time}:00` : p.start_time;
   const end = p.end_time.length === 5 ? `${p.end_time}:59` : p.end_time;
+  if (end < start) {
+    if (nowIst.dateStr === p.period_date) return nowIst.timeStr >= start;
+    if (nowIst.dateStr === addDaysIso(p.period_date, 1)) return nowIst.timeStr <= end;
+    return false;
+  }
+  if (nowIst.dateStr !== p.period_date) return false;
   return nowIst.timeStr >= start && nowIst.timeStr <= end;
 }
 
@@ -725,8 +739,8 @@ export default function Attendance() {
   const savePeriod = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pName.trim() || !pDate || !pStart || !pEnd) return;
-    if (pEnd <= pStart) {
-      setFeedback({ type: "err", text: "End time must be after start time." });
+    if (pEnd === pStart) {
+      setFeedback({ type: "err", text: "Start time and end time cannot be the same." });
       return;
     }
     setSavingPeriod(true);

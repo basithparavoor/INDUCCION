@@ -41,6 +41,15 @@ function getNowIst() {
   };
 }
 
+function addDaysIso(isoDate: string, days: number): string {
+  const d = new Date(`${isoDate}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return isoDate;
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate()
+  ).padStart(2, "0")}`;
+}
+
 function isWithinPeriodWindow(
   p: any,
   nowIst: { dateStr: string; timeStr: string }
@@ -48,9 +57,15 @@ function isWithinPeriodWindow(
   if (!p) return false;
   if (p.attendance_required === false) return false;
   if (!p.enforce_time_window) return true;
-  if (nowIst.dateStr !== p.period_date) return false;
   const start = String(p.start_time || "").length === 5 ? `${p.start_time}:00` : String(p.start_time || "");
   const end = String(p.end_time || "").length === 5 ? `${p.end_time}:59` : String(p.end_time || "");
+  if (end < start) {
+    // Overnight window: period_date from start until 23:59:59, OR next day 00:00:00 until end
+    if (nowIst.dateStr === p.period_date) return nowIst.timeStr >= start;
+    if (nowIst.dateStr === addDaysIso(p.period_date, 1)) return nowIst.timeStr <= end;
+    return false;
+  }
+  if (nowIst.dateStr !== p.period_date) return false;
   return nowIst.timeStr >= start && nowIst.timeStr <= end;
 }
 
@@ -487,6 +502,9 @@ export default function MyScheduleAndDutiesPage() {
                   <div className="mt-1 text-xs text-slate-500 font-mono">
                     {ms.session_date} · {String(ms.start_time || "").slice(0, 5)}–
                     {String(ms.end_time || "").slice(0, 5)} IST
+                    {String(ms.end_time || "").slice(0, 5) < String(ms.start_time || "").slice(0, 5)
+                      ? ` (Next morning ${addDaysIso(ms.session_date, 1)})`
+                      : ""}
                     {ms.venue ? ` · Area: ${ms.venue}` : ""}
                   </div>
                 </div>
