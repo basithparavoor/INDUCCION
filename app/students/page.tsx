@@ -8,6 +8,7 @@ import ModulePage, {
 } from "@/components/ModulePage";
 import { IdCardsModal, exportStudentFormsPdf } from "@/components/StudentIdCard";
 import { ExamMarksModal } from "@/components/ExamMarksModal";
+import { StudentTimelinePanel } from "@/components/StudentTimelinePanel";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import {
@@ -501,6 +502,30 @@ export default function Students() {
             defaultVisible: false,
             format: (v: any) => (v ? registrarNames.get(v) || v : ""),
           },
+          {
+            key: "created_at",
+            label: "Registered At",
+            defaultVisible: false,
+            format: (v: any) => (v ? new Date(v).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : ""),
+          },
+          {
+            key: "updated_at",
+            label: "Last Edited At",
+            defaultVisible: false,
+            format: (v: any) => (v ? new Date(v).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : ""),
+          },
+          {
+            key: "updated_by",
+            label: "Last Edited By",
+            defaultVisible: false,
+            format: (v: any) => (v ? registrarNames.get(v) || v : ""),
+          },
+          {
+            key: "arrived_at",
+            label: "Check-In Time",
+            defaultVisible: false,
+            format: (v: any) => (v ? new Date(v).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : ""),
+          },
         ]
       : isDivHead
       ? [
@@ -520,7 +545,7 @@ export default function Students() {
       label: "Registration ID (auto-generated)",
       readOnly: true,
       omitFromPayload: true,
-      placeholder: "Auto-generated (IND26-xxxxx)",
+      placeholder: "Auto-generated (IND26-Bxxxx / IND26-Gxxxx)",
     },
     { key: "full_name", label: "Student full name", required: true },
     { key: "dob", label: "Date of birth", type: "date", required: true },
@@ -795,6 +820,9 @@ export default function Students() {
         hiddenCreatePayload={hiddenCreatePayload}
         onFieldChange={handleFieldChange}
         onExportSinglePdf={(row) => exportStudentForms([row])}
+        renderViewExtra={(row) => (
+          <StudentTimelinePanel student={row} userNames={registrarNames} />
+        )}
         bannerExtra={bannerExtra}
         renderHeaderWithRows={(filteredRows, selectedRows) => (
           <>

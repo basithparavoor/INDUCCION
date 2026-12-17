@@ -26,6 +26,7 @@ type Ctx = {
   loading: boolean;
   can: (mod: ModuleKey, action?: ActionKey) => boolean;
   refresh: () => Promise<void>;
+  logoutAndTrack: () => Promise<void>;
 };
 
 const defaultPerms = resolvePermissions("viewer");
@@ -41,6 +42,7 @@ const AuthContext = createContext<Ctx>({
   loading: true,
   can: () => false,
   refresh: async () => {},
+  logoutAndTrack: async () => {},
 });
 
 export function checkWindowOpen(
@@ -122,15 +124,60 @@ export function Providers({ children }: { children: React.ReactNode }) {
     setLoading(false);
   };
 
+  const recordPresence = async (event: "login" | "heartbeat" | "logout") => {
+    try {
+      await supabase.rpc("record_user_presence", {
+        p_event: event,
+        p_user_agent: typeof navigator !== "undefined" ? navigator.userAgent : null,
+      });
+    } catch {
+      // Ignore transient network errors on heartbeat
+    }
+  };
+
   useEffect(() => {
     refresh();
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(() => {
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
       refresh();
+      if (event === "SIGNED_IN" && nextSession?.access_token) {
+        const key = `induccion_login_logged_${nextSession.user.id}`;
+        const already =
+          typeof window !== "undefined"
+            ? window.sessionStorage.getItem(key)
+            : null;
+        if (already !== nextSession.access_token) {
+          if (typeof window !== "undefined") {
+            window.sessionStorage.setItem(key, nextSession.access_token);
+          }
+          recordPresence("login");
+        }
+      }
     });
     return () => subscription.unsubscribe();
   }, []);
+
+  // Periodic online presence heartbeat (every 60s while authenticated)
+  useEffect(() => {
+    const uid = session?.user?.id;
+    if (!uid) return;
+    recordPresence("heartbeat");
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") {
+        recordPresence("heartbeat");
+      }
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, [session?.user?.id]);
+
+  const logoutAndTrack = async () => {
+    if (session?.user?.id && typeof window !== "undefined") {
+      window.sessionStorage.removeItem(`induccion_login_logged_${session.user.id}`);
+    }
+    await recordPresence("logout");
+    await supabase.auth.signOut();
+  };
 
   const permissions = resolvePermissions(
     profile?.role,
@@ -158,6 +205,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         loading,
         can,
         refresh,
+        logoutAndTrack,
       }}
     >
       {children}

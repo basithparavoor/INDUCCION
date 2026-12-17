@@ -1411,3 +1411,31 @@ create policy "staff read division_zones" on public.division_zones
         )
     )
   );
+
+
+-- Boys (IND26-Bxxxx) & Girls (IND26-Gxxxx) Registration ID Series, Presence Tracking & Audit Logs
+create sequence if not exists public.student_reg_boys_seq start 1;
+create sequence if not exists public.student_reg_girls_seq start 1;
+
+alter table public.students
+  add column if not exists updated_at timestamptz not null default now(),
+  add column if not exists updated_by uuid references public.profiles(id) on delete set null;
+
+alter table public.attendance_records
+  add column if not exists updated_at timestamptz not null default now();
+
+alter table public.profiles
+  add column if not exists last_login_at timestamptz,
+  add column if not exists last_logout_at timestamptz,
+  add column if not exists last_seen_at timestamptz;
+
+create table if not exists public.user_session_logs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references public.profiles(id) on delete cascade,
+  user_name text,
+  user_email text,
+  user_role text,
+  event_type text not null check (event_type in ('login', 'logout')),
+  user_agent text,
+  created_at timestamptz not null default now()
+);

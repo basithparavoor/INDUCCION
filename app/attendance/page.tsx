@@ -138,6 +138,7 @@ export default function Attendance() {
   const [session, setSession] = useState("General attendance");
   const [date, setDate] = useState(() => getNowIst().dateStr);
   const [status, setStatus] = useState<Record<string, string>>({});
+  const [markTimes, setMarkTimes] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(
     null
   );
@@ -318,28 +319,34 @@ export default function Attendance() {
     if (selectedPeriod) {
       const { data } = await supabase
         .from("attendance_records")
-        .select("student_id,status")
+        .select("student_id,status,created_at,updated_at")
         .eq("period_id", selectedPeriod.id);
       const map: Record<string, string> = {};
-      (data || []).forEach((row) => {
+      const times: Record<string, string> = {};
+      (data || []).forEach((row: any) => {
         map[row.student_id] = row.status;
+        times[row.student_id] = row.updated_at || row.created_at;
       });
       setStatus(map);
+      setMarkTimes(times);
       return;
     }
 
     const label = session.trim() || "General attendance";
     const { data } = await supabase
       .from("attendance_records")
-      .select("student_id,status")
+      .select("student_id,status,created_at,updated_at")
       .is("period_id", null)
       .eq("session_label", label)
       .eq("attendance_date", date);
     const map: Record<string, string> = {};
-    (data || []).forEach((row) => {
+    const times: Record<string, string> = {};
+    (data || []).forEach((row: any) => {
       map[row.student_id] = row.status;
+      times[row.student_id] = row.updated_at || row.created_at;
     });
     setStatus(map);
+    setMarkTimes(times);
   };
 
   useEffect(() => {
@@ -358,6 +365,7 @@ export default function Attendance() {
     }
 
     setStatus((s) => ({ ...s, [id]: value }));
+    setMarkTimes((t) => ({ ...t, [id]: new Date().toISOString() }));
     const { data: user } = await supabase.auth.getUser();
 
     let error: any = null;
@@ -438,6 +446,11 @@ export default function Attendance() {
     } else {
       setStatus((s) => {
         const next = { ...s };
+        delete next[id];
+        return next;
+      });
+      setMarkTimes((t) => {
+        const next = { ...t };
         delete next[id];
         return next;
       });
@@ -848,6 +861,14 @@ export default function Attendance() {
       attendance_date: effectiveDate,
       session_label: mode === "arrival" ? "Camp Arrival Check-In" : effectiveSessionLabel,
       status: mode === "arrival" ? (s.arrived ? "arrived" : "not_arrived") : status[s.id] || "unmarked",
+      marked_time:
+        mode === "arrival"
+          ? s.arrived_at
+            ? new Date(s.arrived_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
+            : "—"
+          : markTimes[s.id]
+          ? new Date(markTimes[s.id]).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
+          : "—",
     };
   });
 
@@ -858,6 +879,7 @@ export default function Attendance() {
     { key: "attendance_date", label: "Date" },
     { key: "session_label", label: "Period / Session" },
     { key: "status", label: "Status" },
+    { key: "marked_time", label: mode === "arrival" ? "Check-In Time (IST)" : "Marked Time (IST)" },
   ];
 
   return (
@@ -1329,7 +1351,7 @@ export default function Attendance() {
                   <p className="text-xs text-slate-500">
                     {mode === "arrival"
                       ? "Scan student ID card QR or enter ID to mark as Arrived at camp"
-                      : "Scan student ID card QR or enter registration ID (e.g. IND26-00001)"}
+                      : "Scan student ID card QR or enter registration ID (e.g. IND26-B0001 / IND26-G0001)"}
                   </p>
                 </div>
               </div>
@@ -1338,7 +1360,7 @@ export default function Attendance() {
                   className="input font-mono min-w-0 flex-1"
                   value={qr}
                   onChange={(e) => setQr(e.target.value)}
-                  placeholder="IND26-00001"
+                  placeholder="IND26-B0001 / IND26-G0001"
                   disabled={
                     mode === "arrival" ? !canManageArrival : !canMarkSelectedPeriod
                   }
@@ -1896,6 +1918,15 @@ export default function Attendance() {
                                   {opt.label}
                                 </button>
                               ))}
+                              {status[s.id] && markTimes[s.id] && (
+                                <span className="font-mono text-[11px] text-slate-400">
+                                  {new Date(markTimes[s.id]).toLocaleTimeString("en-IN", {
+                                    timeZone: "Asia/Kolkata",
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                </span>
+                              )}
                               {status[s.id] && canDelete && canMarkSelectedPeriod && (
                                 <button
                                   title="Clear mark"

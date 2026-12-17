@@ -27,6 +27,7 @@ import {
   GraduationCap,
   BedDouble,
   Clock3,
+  Activity,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -86,6 +87,20 @@ const navGroups: {
     title: "Administration",
     items: [
       { label: "Users & Roles", href: "/users", mod: "users", icon: UserCog },
+      {
+        label: "Activity & Audit Logs",
+        href: "/logs",
+        mod: "users",
+        roles: [
+          "super_admin",
+          "camp_director",
+          "camp_coordinator",
+          "hr_assistant",
+          "hod_tma",
+          "joint_director",
+        ],
+        icon: Activity,
+      },
     ],
   },
 ];
@@ -104,6 +119,7 @@ const pageTitles: Record<string, { title: string; subtitle: string }> = {
   "/staff": { title: "Staff & Duties", subtitle: "Departments & shift assignments" },
   "/reports": { title: "Reports & Analytics", subtitle: "PDF & CSV data exports" },
   "/users": { title: "Users, Staff & Permissions", subtitle: "Access governance & roles" },
+  "/logs": { title: "Activity, Online & Audit Logs", subtitle: "Live users online, login/logout history, edit & attendance logs" },
 };
 
 export default function Shell({ children }: { children: React.ReactNode }) {
@@ -116,7 +132,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   );
   const [hydrated, setHydrated] = useState(false);
 
-  const { profile, session, can, rolesList } = useAuth();
+  const { profile, session, can, rolesList, logoutAndTrack } = useAuth();
 
   useEffect(() => {
     setConfig(loadShortcutsConfig());
@@ -131,9 +147,9 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   }, [config, hydrated]);
 
   const logout = useCallback(async () => {
-    await supabase.auth.signOut();
+    await logoutAndTrack();
     router.push("/login");
-  }, [router]);
+  }, [logoutAndTrack, router]);
 
   const updateConfig = useCallback((next: ShortcutsConfig) => {
     setConfig(next);

@@ -581,7 +581,7 @@ export default function ArrivalFeeCounterPage() {
                 Quick QR / Registration ID Check-In
               </h2>
               <p className="text-xs text-slate-500">
-                Scan student pass QR or type ID (e.g. IND26-00001) to open arrival details &amp; fee check-in
+                Scan student pass QR or type ID (e.g. IND26-B0001 / IND26-G0001) to open arrival details &amp; fee check-in
               </p>
             </div>
           </div>
@@ -591,7 +591,7 @@ export default function ArrivalFeeCounterPage() {
               className="input font-mono"
               value={qrInput}
               onChange={(e) => setQrInput(e.target.value)}
-              placeholder="Scan QR or type IND26-00001..."
+              placeholder="Scan QR or type IND26-B0001..."
             />
             <button type="submit" className="btn whitespace-nowrap">
               Open Student

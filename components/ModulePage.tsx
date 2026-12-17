@@ -88,6 +88,7 @@ export default function ModulePage({
   renderRowActions,
   onFieldChange,
   onExportSinglePdf,
+  renderViewExtra,
 }: {
   title: string;
   description: string;
@@ -130,6 +131,7 @@ export default function ModulePage({
     nextForm: Record<string, any>
   ) => Record<string, any>;
   onExportSinglePdf?: (row: any) => Promise<void> | void;
+  renderViewExtra?: (row: any) => React.ReactNode;
 }) {
   const { can } = useAuth();
   const canCreate = moduleKey ? can(moduleKey, "create") : true;
@@ -1253,6 +1255,7 @@ export default function ModulePage({
                   </div>
                 </div>
               )}
+              {renderViewExtra?.(viewingRow)}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
