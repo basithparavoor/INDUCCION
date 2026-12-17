@@ -89,6 +89,7 @@ export default function ModulePage({
   onFieldChange,
   onExportSinglePdf,
   renderViewExtra,
+  renderRowsSummary,
 }: {
   title: string;
   description: string;
@@ -132,6 +133,11 @@ export default function ModulePage({
   ) => Record<string, any>;
   onExportSinglePdf?: (row: any) => Promise<void> | void;
   renderViewExtra?: (row: any) => React.ReactNode;
+  renderRowsSummary?: (
+    allRows: any[],
+    filteredRows: any[],
+    selectedRows: any[]
+  ) => React.ReactNode;
 }) {
   const { can } = useAuth();
   const canCreate = moduleKey ? can(moduleKey, "create") : true;
@@ -840,6 +846,8 @@ export default function ModulePage({
             )}
           </div>
         )}
+
+        {renderRowsSummary?.(rows, filtered, selectedRowsList)}
 
         {/* Mobile Card View (no horizontal scroll) */}
         <div className="md:hidden">

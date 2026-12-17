@@ -26,6 +26,10 @@ import {
   Archive,
   ArchiveRestore,
   GraduationCap,
+  Bell,
+  Award,
+  Send,
+  Trash2,
 } from "lucide-react";
 
 function calcAge(dob: string | null | undefined): string {
@@ -209,6 +213,26 @@ export default function Students() {
   const [examModalOpen, setExamModalOpen] = useState(false);
   const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
   const [archiving, setArchiving] = useState(false);
+
+  // Result Publishing Modal
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [publishTargetIds, setPublishTargetIds] = useState<string[]>([]);
+  const [publishTargetLabel, setPublishTargetLabel] = useState("");
+  const [pubAction, setPubAction] = useState<"publish" | "unpublish">("publish");
+  const [pubEligibility, setPubEligibility] = useState("eligible");
+  const [pubRemarks, setPubRemarks] = useState("");
+  const [savingPublish, setSavingPublish] = useState(false);
+
+  // Student / Parent Notices Modal
+  const [noticeOpen, setNoticeOpen] = useState(false);
+  const [noticeTargetIds, setNoticeTargetIds] = useState<string[]>([]);
+  const [noticeScope, setNoticeScope] = useState<"all" | "selected">("all");
+  const [noticeTitle, setNoticeTitle] = useState("");
+  const [noticeBody, setNoticeBody] = useState("");
+  const [noticePriority, setNoticePriority] = useState<"normal" | "important" | "urgent">("normal");
+  const [savingNotice, setSavingNotice] = useState(false);
+  const [noticesHistory, setNoticesHistory] = useState<any[]>([]);
+  const [opMsg, setOpMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [winEnabled, setWinEnabled] = useState(false);
   const [winStartDate, setWinStartDate] = useState("");
   const [winStartTime, setWinStartTime] = useState("09:00");
@@ -239,6 +263,105 @@ export default function Students() {
         setRegistrarNames(new Map((data || []).map((p: any) => [p.id, p.full_name])));
       });
   }, []);
+
+  const loadNoticesHistory = async () => {
+    const { data } = await supabase
+      .from("student_notices")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(40);
+    setNoticesHistory(data || []);
+  };
+
+  useEffect(() => {
+    if (noticeOpen) loadNoticesHistory();
+  }, [noticeOpen]);
+
+  const openPublishModal = (rowsToPublish: any[], label: string) => {
+    setPublishTargetIds(rowsToPublish.map((r) => r.id).filter(Boolean));
+    setPublishTargetLabel(label);
+    setPubAction("publish");
+    setPubEligibility("eligible");
+    setPubRemarks("");
+    setOpMsg(null);
+    setPublishOpen(true);
+  };
+
+  const submitPublishResults = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!publishTargetIds.length) return;
+    setSavingPublish(true);
+    const { data: cnt, error } = await supabase.rpc("admin_publish_student_results", {
+      p_student_ids: publishTargetIds,
+      p_publish: pubAction === "publish",
+      p_eligibility_status: pubAction === "publish" ? pubEligibility : null,
+      p_remarks: pubRemarks.trim() || null,
+    });
+    setSavingPublish(false);
+    if (error) {
+      setOpMsg({ type: "err", text: error.message });
+    } else {
+      setPublishOpen(false);
+      setOpMsg({
+        type: "ok",
+        text:
+          pubAction === "publish"
+            ? `Published results & eligibility (${pubEligibility.replaceAll("_", " ")}) for ${cnt ?? publishTargetIds.length} students on the Parent Portal.`
+            : `Unpublished results for ${cnt ?? publishTargetIds.length} students.`,
+      });
+      setRefreshKey((k) => k + 1);
+    }
+  };
+
+  const openNoticeModal = (selectedRowsList: any[]) => {
+    const ids = selectedRowsList.map((r) => r.id).filter(Boolean);
+    setNoticeTargetIds(ids);
+    setNoticeScope(ids.length > 0 ? "selected" : "all");
+    setNoticeTitle("");
+    setNoticeBody("");
+    setNoticePriority("normal");
+    setOpMsg(null);
+    setNoticeOpen(true);
+  };
+
+  const submitStudentNotice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!noticeTitle.trim() || !noticeBody.trim()) return;
+    if (noticeScope === "selected" && !noticeTargetIds.length) {
+      setOpMsg({ type: "err", text: "Select at least one student or switch target to All Students." });
+      return;
+    }
+    setSavingNotice(true);
+    const { error } = await supabase.from("student_notices").insert({
+      title: noticeTitle.trim(),
+      body: noticeBody.trim(),
+      priority: noticePriority,
+      target_scope: noticeScope,
+      target_student_ids: noticeScope === "selected" ? noticeTargetIds : [],
+      created_by: profile?.id || null,
+      created_by_name: profile?.full_name || "Camp Admin",
+    });
+    setSavingNotice(false);
+    if (error) {
+      setOpMsg({ type: "err", text: error.message });
+    } else {
+      setNoticeTitle("");
+      setNoticeBody("");
+      setOpMsg({
+        type: "ok",
+        text:
+          noticeScope === "all"
+            ? "Notice sent to ALL students in the Parent & Student Portal."
+            : `Notice sent to ${noticeTargetIds.length} selected student(s).`,
+      });
+      await loadNoticesHistory();
+    }
+  };
+
+  const deleteStudentNotice = async (nid: string) => {
+    await supabase.from("student_notices").delete().eq("id", nid);
+    await loadNoticesHistory();
+  };
 
   const openWindowModal = () => {
     setWinEnabled(Boolean(campWindow?.registration_window_enabled));
@@ -534,6 +657,18 @@ export default function Students() {
             defaultVisible: false,
             format: (v: any) => (v ? new Date(v).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : ""),
           },
+          {
+            key: "result_published",
+            label: "Result Status",
+            defaultVisible: false,
+            format: (v: any) => (v ? "Published" : "Unpublished"),
+          },
+          {
+            key: "eligibility_status",
+            label: "Eligibility",
+            defaultVisible: false,
+            format: (v: any) => (v ? String(v).replaceAll("_", " ") : "pending"),
+          },
         ]
       : isDivHead
       ? [
@@ -751,6 +886,28 @@ export default function Students() {
                 ? Boolean(r.registered_on_spot)
                 : (r.exam_status || "not_required") === val,
           },
+          {
+            key: "result_published",
+            label: "Results",
+            options: [
+              { value: "published", label: "Result Published" },
+              { value: "unpublished", label: "Result Unpublished" },
+            ],
+            match: (r: any, val: string) =>
+              val === "published" ? Boolean(r.result_published) : !r.result_published,
+          },
+          {
+            key: "eligibility_status",
+            label: "Eligibility",
+            options: [
+              { value: "eligible", label: "Eligible / Selected" },
+              { value: "waitlisted", label: "Waitlisted" },
+              { value: "not_eligible", label: "Not Eligible" },
+              { value: "pending", label: "Pending" },
+            ],
+            match: (r: any, val: string) =>
+              (r.eligibility_status || "pending") === val,
+          },
         ]
       : []),
     ...(isCentralAdmin && teams.length
@@ -841,11 +998,91 @@ export default function Students() {
         renderViewExtra={(row) => (
           <StudentTimelinePanel student={row} userNames={registrarNames} />
         )}
+        renderRowsSummary={(allRows, filteredRows, selectedRows) => {
+          const excludedCount = Math.max(0, allRows.length - filteredRows.length);
+          const boysCount = filteredRows.filter(
+            (r) => String(r.gender || "").toUpperCase() === "MALE"
+          ).length;
+          const girlsCount = filteredRows.filter(
+            (r) => String(r.gender || "").toUpperCase() === "FEMALE"
+          ).length;
+          const arrivedCnt = filteredRows.filter((r) => Boolean(r.arrived)).length;
+          const publishedCnt = filteredRows.filter((r) => Boolean(r.result_published)).length;
+          return (
+            <div className="space-y-2 border-b border-[#e8eeea] bg-[#fafcfb] px-5 py-3">
+              {opMsg && (
+                <div
+                  className={`flex items-center justify-between rounded-xl border px-3.5 py-2 text-xs font-semibold ${
+                    opMsg.type === "ok"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                      : "border-red-200 bg-red-50 text-red-800"
+                  }`}
+                >
+                  <span>{opMsg.text}</span>
+                  <button type="button" onClick={() => setOpMsg(null)}>
+                    <X size={13} />
+                  </button>
+                </div>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-lg bg-white border border-[#dce4df] px-2.5 py-1 font-semibold text-slate-700">
+                    Total Students: <strong className="text-slate-900">{allRows.length}</strong>
+                  </span>
+                  <span className="rounded-lg bg-mint-soft border border-emerald-200 px-2.5 py-1 font-semibold text-forest">
+                    Filtered: <strong>{filteredRows.length}</strong>
+                  </span>
+                  <span className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1 font-semibold text-amber-800">
+                    Except Filtered: <strong>{excludedCount}</strong>
+                  </span>
+                  {selectedRows.length > 0 && (
+                    <span className="rounded-lg bg-forest px-2.5 py-1 font-semibold text-white">
+                      Selected: <strong>{selectedRows.length}</strong>
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600">
+                  <span>Boys: <strong className="text-slate-900">{boysCount}</strong></span>
+                  <span>· Girls: <strong className="text-slate-900">{girlsCount}</strong></span>
+                  {isCentralAdmin && (
+                    <>
+                      <span>· Arrived: <strong className="text-emerald-700">{arrivedCnt}</strong></span>
+                      <span>· Not Arrived: <strong className="text-slate-700">{filteredRows.length - arrivedCnt}</strong></span>
+                      <span>· Results Published: <strong className="text-forest">{publishedCnt}</strong></span>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        }}
         bannerExtra={bannerExtra}
         renderHeaderWithRows={(filteredRows, selectedRows) => (
           <>
             {isCentralAdmin && (
               <>
+                <button
+                  type="button"
+                  onClick={() => openNoticeModal(selectedRows)}
+                  className="btn-secondary"
+                >
+                  <Bell size={15} /> Notices
+                </button>
+                <button
+                  type="button"
+                  disabled={!filteredRows.length}
+                  onClick={() =>
+                    openPublishModal(
+                      selectedRows.length ? selectedRows : filteredRows,
+                      selectedRows.length
+                        ? `${selectedRows.length} Selected Students`
+                        : `${filteredRows.length} Filtered Students`
+                    )
+                  }
+                  className="btn-secondary"
+                >
+                  <Award size={15} /> Publish Results
+                </button>
                 <button
                   type="button"
                   onClick={() => setExamModalOpen(true)}
@@ -940,6 +1177,22 @@ export default function Students() {
                   className="btn-secondary py-1.5 text-xs"
                 >
                   <ArchiveRestore size={13} /> Restore
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openPublishModal(selectedRows, `${selectedRows.length} Selected Students`)
+                  }
+                  className="btn-secondary py-1.5 text-xs"
+                >
+                  <Award size={13} /> Publish Result ({selectedRows.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openNoticeModal(selectedRows)}
+                  className="btn-secondary py-1.5 text-xs"
+                >
+                  <Bell size={13} /> Send Notice ({selectedRows.length})
                 </button>
               </>
             )}
@@ -1415,6 +1668,247 @@ export default function Students() {
               >
                 <Archive size={15} />
                 {archiving ? "Archiving..." : "Archive Not Arrived"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Publish Results & Eligibility Modal */}
+      {publishOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={submitPublishResults}
+            className="card w-full max-w-lg overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  Publish Results &amp; Eligibility
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Target: <strong>{publishTargetLabel}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPublishOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { key: "publish" as const, label: "Publish to Parent Portal" },
+                  { key: "unpublish" as const, label: "Unpublish / Hide Result" },
+                ].map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setPubAction(opt.key)}
+                    className={`rounded-xl border py-2.5 text-xs font-bold transition ${
+                      pubAction === opt.key
+                        ? "border-forest bg-mint-soft text-forest"
+                        : "border-[#dce4df] bg-white text-slate-600"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {pubAction === "publish" && (
+                <>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Admission / Eligibility Status
+                    <select
+                      className="input mt-1.5"
+                      value={pubEligibility}
+                      onChange={(e) => setPubEligibility(e.target.value)}
+                    >
+                      <option value="eligible">Eligible / Selected</option>
+                      <option value="waitlisted">Waitlisted</option>
+                      <option value="not_eligible">Not Eligible</option>
+                      <option value="pending">Pending Review</option>
+                    </select>
+                  </label>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Official Remarks / Next Steps (optional)
+                    <textarea
+                      rows={2}
+                      className="input mt-1.5"
+                      value={pubRemarks}
+                      onChange={(e) => setPubRemarks(e.target.value)}
+                      placeholder="e.g. Report to Admissions Office on Dec 28 with certificates."
+                    />
+                  </label>
+                </>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setPublishOpen(false)}
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={savingPublish} className="btn">
+                {savingPublish
+                  ? "Saving..."
+                  : pubAction === "publish"
+                  ? `Publish (${publishTargetIds.length})`
+                  : `Unpublish (${publishTargetIds.length})`}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Student & Parent Notices Modal */}
+      {noticeOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="card w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  Student &amp; Parent Notices
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Send notices to selected students or broadcast to all students in the Parent Portal
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNoticeOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-5">
+              <form onSubmit={submitStudentNotice} className="space-y-3 rounded-2xl border border-[#dce4df] bg-[#f8faf9] p-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Audience Target
+                    <select
+                      className="input mt-1"
+                      value={noticeScope}
+                      onChange={(e) => setNoticeScope(e.target.value as any)}
+                    >
+                      <option value="all">All Students &amp; Parents</option>
+                      <option value="selected" disabled={!noticeTargetIds.length}>
+                        Selected Students Only ({noticeTargetIds.length})
+                      </option>
+                    </select>
+                  </label>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Priority
+                    <select
+                      className="input mt-1"
+                      value={noticePriority}
+                      onChange={(e) => setNoticePriority(e.target.value as any)}
+                    >
+                      <option value="normal">Normal</option>
+                      <option value="important">Important</option>
+                      <option value="urgent">Urgent</option>
+                    </select>
+                  </label>
+                </div>
+
+                <label className="block text-xs font-semibold text-slate-700">
+                  Notice Title <span className="text-red-500">*</span>
+                  <input
+                    required
+                    className="input mt-1"
+                    value={noticeTitle}
+                    onChange={(e) => setNoticeTitle(e.target.value)}
+                    placeholder="e.g. Camp Dispersal & Reporting Instructions"
+                  />
+                </label>
+
+                <label className="block text-xs font-semibold text-slate-700">
+                  Message <span className="text-red-500">*</span>
+                  <textarea
+                    required
+                    rows={3}
+                    className="input mt-1"
+                    value={noticeBody}
+                    onChange={(e) => setNoticeBody(e.target.value)}
+                    placeholder="Write details visible inside the Parent & Student Portal..."
+                  />
+                </label>
+
+                <div className="flex justify-end">
+                  <button type="submit" disabled={savingNotice} className="btn text-xs">
+                    <Send size={13} />
+                    {savingNotice
+                      ? "Sending..."
+                      : noticeScope === "all"
+                      ? "Broadcast to All Students"
+                      : `Send to ${noticeTargetIds.length} Selected`}
+                  </button>
+                </div>
+              </form>
+
+              <div className="space-y-2">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Sent Notices History ({noticesHistory.length})
+                </div>
+                {noticesHistory.map((n) => (
+                  <div
+                    key={n.id}
+                    className="flex items-start justify-between gap-3 rounded-xl border border-[#e8eeea] bg-white p-3.5 text-xs"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-slate-900">{n.title}</span>
+                        <span className="rounded-full bg-mint-soft px-2 py-0.5 text-[10px] font-bold text-forest">
+                          {n.target_scope === "all"
+                            ? "All Students"
+                            : `${(n.target_student_ids || []).length} Selected`}
+                        </span>
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-600">
+                          {n.priority}
+                        </span>
+                      </div>
+                      <p className="text-slate-600">{n.body}</p>
+                      <div className="text-[10px] font-mono text-slate-400">
+                        {new Date(n.created_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => deleteStudentNotice(n.id)}
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 shrink-0"
+                      title="Delete notice"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+                {!noticesHistory.length && (
+                  <div className="py-6 text-center text-xs text-slate-400">
+                    No notices sent yet.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex justify-end border-t border-slate-100 bg-[#f9fbfa] px-6 py-3.5">
+              <button
+                type="button"
+                className="btn-secondary text-xs"
+                onClick={() => setNoticeOpen(false)}
+              >
+                Close
               </button>
             </div>
           </div>

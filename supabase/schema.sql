@@ -1461,3 +1461,25 @@ create table if not exists public.student_sick_logs (
   recovered_by uuid references public.profiles(id) on delete set null,
   recovered_at timestamptz
 );
+
+
+-- Result Publishing, Eligibility & Student/Parent Notices
+alter table public.students
+  add column if not exists result_published boolean not null default false,
+  add column if not exists result_published_at timestamptz,
+  add column if not exists result_published_by uuid references public.profiles(id) on delete set null,
+  add column if not exists eligibility_status text not null default 'pending',
+  add column if not exists eligibility_remarks text;
+
+create table if not exists public.student_notices (
+  id uuid primary key default gen_random_uuid(),
+  camp_id uuid references public.camps(id) on delete cascade default public.default_camp_id(),
+  title text not null,
+  body text not null,
+  priority text not null default 'normal' check (priority in ('normal', 'important', 'urgent')),
+  target_scope text not null default 'all' check (target_scope in ('all', 'selected')),
+  target_student_ids uuid[] not null default '{}',
+  created_by uuid references public.profiles(id) on delete set null,
+  created_by_name text,
+  created_at timestamptz not null default now()
+);

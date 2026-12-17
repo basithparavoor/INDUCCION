@@ -10,13 +10,15 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { session, loading } = useAuth();
 
+  const isPublicPortalRoute = path === "/login" || path === "/parent";
+
   useEffect(() => {
-    if (!loading && path !== "/login" && !session) {
+    if (!loading && !isPublicPortalRoute && !session) {
       router.replace("/login");
     }
-  }, [loading, path, session, router]);
+  }, [loading, isPublicPortalRoute, session, router]);
 
-  if (path === "/login") {
+  if (isPublicPortalRoute) {
     return <>{children}</>;
   }
 
