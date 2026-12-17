@@ -101,6 +101,11 @@ div.fixed.inset-0.backdrop-blur-sm.justify-end > div {
 }
 
 /* Dark Hall Mode global overrides (OLED dark palette) */
+html.dark-hall-mode,
+body.dark-hall-mode {
+  color-scheme: dark;
+}
+
 body.dark-hall-mode,
 html.dark-hall-mode body {
   background: #090b0d;
@@ -133,7 +138,7 @@ html.dark-hall-mode .festos-nav-active svg {
 
 body.dark-hall-mode header,
 html.dark-hall-mode header {
-  background: rgba(18, 18, 21, 0.9) !important;
+  background: rgba(18, 18, 21, 0.92) !important;
   border-color: #27272a !important;
 }
 
@@ -150,6 +155,11 @@ html.dark-hall-mode .input {
   background: #0f1114;
   border-color: #2a2e35;
   color: #f8fafc;
+}
+
+body.dark-hall-mode .input::placeholder,
+html.dark-hall-mode .input::placeholder {
+  color: #64748b;
 }
 
 body.dark-hall-mode .input:focus,
@@ -210,44 +220,97 @@ html.dark-hall-mode .bg-white {
   background-color: #181b20 !important;
 }
 
+body.dark-hall-mode img.bg-white,
+html.dark-hall-mode img.bg-white,
 body.dark-hall-mode .festos-sidebar .bg-white:not(.festos-nav-active),
 html.dark-hall-mode .festos-sidebar .bg-white:not(.festos-nav-active) {
   background-color: #ffffff !important;
 }
 
+body.dark-hall-mode .bg-\[\#f1f5f3\],
+body.dark-hall-mode .bg-\[\#f2f6f4\],
+body.dark-hall-mode .bg-\[\#f4f7f5\],
+body.dark-hall-mode .bg-\[\#f6f8f6\],
+body.dark-hall-mode .bg-\[\#f6f9f7\],
 body.dark-hall-mode .bg-\[\#f7faf8\],
 body.dark-hall-mode .bg-\[\#f8faf9\],
 body.dark-hall-mode .bg-\[\#f9fbfa\],
+body.dark-hall-mode .bg-\[\#fafcfb\],
 body.dark-hall-mode .bg-\[\#fbfcfb\],
-body.dark-hall-mode .bg-\[\#f6f8f6\],
 body.dark-hall-mode .bg-slate-50,
+html.dark-hall-mode .bg-\[\#f1f5f3\],
+html.dark-hall-mode .bg-\[\#f2f6f4\],
+html.dark-hall-mode .bg-\[\#f4f7f5\],
+html.dark-hall-mode .bg-\[\#f6f8f6\],
+html.dark-hall-mode .bg-\[\#f6f9f7\],
 html.dark-hall-mode .bg-\[\#f7faf8\],
 html.dark-hall-mode .bg-\[\#f8faf9\],
 html.dark-hall-mode .bg-\[\#f9fbfa\],
+html.dark-hall-mode .bg-\[\#fafcfb\],
 html.dark-hall-mode .bg-\[\#fbfcfb\],
-html.dark-hall-mode .bg-\[\#f6f8f6\],
 html.dark-hall-mode .bg-slate-50 {
-  background-color: #181b20 !important;
+  background-color: #16191e !important;
+}
+
+body.dark-hall-mode .bg-\[\#fcfaf4\],
+html.dark-hall-mode .bg-\[\#fcfaf4\] {
+  background-color: rgba(245, 158, 11, 0.1) !important;
 }
 
 body.dark-hall-mode .bg-slate-100,
-html.dark-hall-mode .bg-slate-100 {
+body.dark-hall-mode .bg-slate-200\/60,
+body.dark-hall-mode .bg-slate-200\/70,
+html.dark-hall-mode .bg-slate-100,
+html.dark-hall-mode .bg-slate-200\/60,
+html.dark-hall-mode .bg-slate-200\/70 {
   background-color: #22262d !important;
 }
 
-body.dark-hall-mode .bg-mint-soft,
-html.dark-hall-mode .bg-mint-soft {
-  background-color: rgba(16, 185, 129, 0.14) !important;
+body.dark-hall-mode .bg-slate-200,
+html.dark-hall-mode .bg-slate-200 {
+  background-color: #2a2f38 !important;
 }
 
+body.dark-hall-mode .bg-mint-soft,
 body.dark-hall-mode .bg-emerald-50,
-html.dark-hall-mode .bg-emerald-50 {
+body.dark-hall-mode .bg-emerald-50\/40,
+body.dark-hall-mode .bg-emerald-50\/50,
+body.dark-hall-mode .bg-emerald-50\/70,
+body.dark-hall-mode .bg-teal-50,
+html.dark-hall-mode .bg-mint-soft,
+html.dark-hall-mode .bg-emerald-50,
+html.dark-hall-mode .bg-emerald-50\/40,
+html.dark-hall-mode .bg-emerald-50\/50,
+html.dark-hall-mode .bg-emerald-50\/70,
+html.dark-hall-mode .bg-teal-50 {
   background-color: rgba(16, 185, 129, 0.15) !important;
 }
 
+body.dark-hall-mode .bg-emerald-100,
+body.dark-hall-mode .bg-emerald-100\/70,
+html.dark-hall-mode .bg-emerald-100,
+html.dark-hall-mode .bg-emerald-100\/70 {
+  background-color: rgba(16, 185, 129, 0.22) !important;
+}
+
 body.dark-hall-mode .bg-amber-50,
-html.dark-hall-mode .bg-amber-50 {
+body.dark-hall-mode .bg-amber-50\/40,
+body.dark-hall-mode .bg-amber-50\/50,
+body.dark-hall-mode .bg-amber-50\/60,
+body.dark-hall-mode .bg-amber-50\/70,
+body.dark-hall-mode .bg-orange-50,
+html.dark-hall-mode .bg-amber-50,
+html.dark-hall-mode .bg-amber-50\/40,
+html.dark-hall-mode .bg-amber-50\/50,
+html.dark-hall-mode .bg-amber-50\/60,
+html.dark-hall-mode .bg-amber-50\/70,
+html.dark-hall-mode .bg-orange-50 {
   background-color: rgba(245, 158, 11, 0.15) !important;
+}
+
+body.dark-hall-mode .bg-amber-100,
+html.dark-hall-mode .bg-amber-100 {
+  background-color: rgba(245, 158, 11, 0.22) !important;
 }
 
 body.dark-hall-mode .bg-sky-50,
@@ -255,9 +318,29 @@ html.dark-hall-mode .bg-sky-50 {
   background-color: rgba(14, 165, 233, 0.15) !important;
 }
 
+body.dark-hall-mode .bg-sky-100,
+html.dark-hall-mode .bg-sky-100 {
+  background-color: rgba(14, 165, 233, 0.22) !important;
+}
+
 body.dark-hall-mode .bg-red-50,
-html.dark-hall-mode .bg-red-50 {
+body.dark-hall-mode .bg-red-50\/70,
+body.dark-hall-mode .bg-rose-50,
+body.dark-hall-mode .bg-rose-50\/40,
+body.dark-hall-mode .bg-rose-50\/70,
+html.dark-hall-mode .bg-red-50,
+html.dark-hall-mode .bg-red-50\/70,
+html.dark-hall-mode .bg-rose-50,
+html.dark-hall-mode .bg-rose-50\/40,
+html.dark-hall-mode .bg-rose-50\/70 {
   background-color: rgba(239, 68, 68, 0.15) !important;
+}
+
+body.dark-hall-mode .bg-red-100,
+body.dark-hall-mode .bg-rose-100,
+html.dark-hall-mode .bg-red-100,
+html.dark-hall-mode .bg-rose-100 {
+  background-color: rgba(239, 68, 68, 0.22) !important;
 }
 
 body.dark-hall-mode .bg-purple-50,
@@ -265,38 +348,194 @@ html.dark-hall-mode .bg-purple-50 {
   background-color: rgba(168, 85, 247, 0.15) !important;
 }
 
+/* Light gradient cards & banners in dark mode */
+body.dark-hall-mode .from-\[\#f3f7f4\],
+html.dark-hall-mode .from-\[\#f3f7f4\] {
+  --tw-gradient-from: #0b1412 var(--tw-gradient-from-position) !important;
+  --tw-gradient-to: rgb(11 20 18 / 0) var(--tw-gradient-to-position) !important;
+  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
+}
+
+body.dark-hall-mode .from-emerald-50,
+body.dark-hall-mode .from-emerald-50\/70,
+body.dark-hall-mode .from-emerald-50\/80,
+html.dark-hall-mode .from-emerald-50,
+html.dark-hall-mode .from-emerald-50\/70,
+html.dark-hall-mode .from-emerald-50\/80 {
+  --tw-gradient-from: rgba(16, 185, 129, 0.14) var(--tw-gradient-from-position) !important;
+  --tw-gradient-to: rgb(20 22 25 / 0) var(--tw-gradient-to-position) !important;
+  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
+}
+
+body.dark-hall-mode .from-amber-50\/70,
+html.dark-hall-mode .from-amber-50\/70 {
+  --tw-gradient-from: rgba(245, 158, 11, 0.14) var(--tw-gradient-from-position) !important;
+  --tw-gradient-to: rgb(20 22 25 / 0) var(--tw-gradient-to-position) !important;
+  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
+}
+
+body.dark-hall-mode .via-white,
+html.dark-hall-mode .via-white {
+  --tw-gradient-to: rgb(20 22 25 / 0) var(--tw-gradient-to-position) !important;
+  --tw-gradient-stops: var(--tw-gradient-from), #141619 var(--tw-gradient-via-position), var(--tw-gradient-to) !important;
+}
+
+body.dark-hall-mode .to-white,
+body.dark-hall-mode .to-\[\#f6f1e6\],
+body.dark-hall-mode .to-\[\#faf6eb\],
+html.dark-hall-mode .to-white,
+html.dark-hall-mode .to-\[\#f6f1e6\],
+html.dark-hall-mode .to-\[\#faf6eb\] {
+  --tw-gradient-to: #141619 var(--tw-gradient-to-position) !important;
+}
+
+body.dark-hall-mode .to-emerald-50,
+html.dark-hall-mode .to-emerald-50 {
+  --tw-gradient-to: rgba(16, 185, 129, 0.12) var(--tw-gradient-to-position) !important;
+}
+
+/* Hover backgrounds in dark mode */
+body.dark-hall-mode .hover\:bg-white:hover,
+body.dark-hall-mode .hover\:bg-slate-50:hover,
+body.dark-hall-mode .hover\:bg-slate-100:hover,
+body.dark-hall-mode .hover\:bg-slate-200\/60:hover,
+html.dark-hall-mode .hover\:bg-white:hover,
+html.dark-hall-mode .hover\:bg-slate-50:hover,
+html.dark-hall-mode .hover\:bg-slate-100:hover,
+html.dark-hall-mode .hover\:bg-slate-200\/60:hover {
+  background-color: #22262d !important;
+}
+
+body.dark-hall-mode .hover\:bg-mint-soft:hover,
+body.dark-hall-mode .hover\:bg-emerald-100:hover,
+body.dark-hall-mode .hover\:bg-emerald-100\/70:hover,
+html.dark-hall-mode .hover\:bg-mint-soft:hover,
+html.dark-hall-mode .hover\:bg-emerald-100:hover,
+html.dark-hall-mode .hover\:bg-emerald-100\/70:hover {
+  background-color: rgba(16, 185, 129, 0.22) !important;
+}
+
+body.dark-hall-mode .hover\:bg-amber-50:hover,
+body.dark-hall-mode .hover\:bg-amber-100:hover,
+html.dark-hall-mode .hover\:bg-amber-50:hover,
+html.dark-hall-mode .hover\:bg-amber-100:hover {
+  background-color: rgba(245, 158, 11, 0.24) !important;
+}
+
+body.dark-hall-mode .hover\:bg-sky-100:hover,
+html.dark-hall-mode .hover\:bg-sky-100:hover {
+  background-color: rgba(14, 165, 233, 0.24) !important;
+}
+
+body.dark-hall-mode .hover\:bg-red-50:hover,
+body.dark-hall-mode .hover\:bg-red-100:hover,
+body.dark-hall-mode .hover\:bg-rose-50:hover,
+html.dark-hall-mode .hover\:bg-red-50:hover,
+html.dark-hall-mode .hover\:bg-red-100:hover,
+html.dark-hall-mode .hover\:bg-rose-50:hover {
+  background-color: rgba(239, 68, 68, 0.24) !important;
+}
+
+/* Borders & dividers in dark mode */
+body.dark-hall-mode .border-\[\#c7d7cf\],
+body.dark-hall-mode .border-\[\#c9d7d0\],
+body.dark-hall-mode .border-\[\#d5e3dc\],
+body.dark-hall-mode .border-\[\#d6e0da\],
+body.dark-hall-mode .border-\[\#d6e2dc\],
+body.dark-hall-mode .border-\[\#d9e2dd\],
 body.dark-hall-mode .border-\[\#dce6e0\],
 body.dark-hall-mode .border-\[\#dce4df\],
 body.dark-hall-mode .border-\[\#e3eae6\],
 body.dark-hall-mode .border-\[\#e4ebe7\],
+body.dark-hall-mode .border-\[\#e5ece8\],
 body.dark-hall-mode .border-\[\#e8eeea\],
+body.dark-hall-mode .border-\[\#eaf0ec\],
 body.dark-hall-mode .border-\[\#edf2ef\],
+body.dark-hall-mode .border-\[\#eef2ef\],
 body.dark-hall-mode .border-slate-100,
 body.dark-hall-mode .border-slate-200,
+html.dark-hall-mode .border-\[\#c7d7cf\],
+html.dark-hall-mode .border-\[\#c9d7d0\],
+html.dark-hall-mode .border-\[\#d5e3dc\],
+html.dark-hall-mode .border-\[\#d6e0da\],
+html.dark-hall-mode .border-\[\#d6e2dc\],
+html.dark-hall-mode .border-\[\#d9e2dd\],
 html.dark-hall-mode .border-\[\#dce6e0\],
 html.dark-hall-mode .border-\[\#dce4df\],
 html.dark-hall-mode .border-\[\#e3eae6\],
 html.dark-hall-mode .border-\[\#e4ebe7\],
+html.dark-hall-mode .border-\[\#e5ece8\],
 html.dark-hall-mode .border-\[\#e8eeea\],
+html.dark-hall-mode .border-\[\#eaf0ec\],
 html.dark-hall-mode .border-\[\#edf2ef\],
+html.dark-hall-mode .border-\[\#eef2ef\],
 html.dark-hall-mode .border-slate-100,
 html.dark-hall-mode .border-slate-200 {
   border-color: #272a30 !important;
 }
 
+body.dark-hall-mode .divide-\[\#edf2ef\] > :not([hidden]) ~ :not([hidden]),
+body.dark-hall-mode .divide-\[\#eef2ef\] > :not([hidden]) ~ :not([hidden]),
+html.dark-hall-mode .divide-\[\#edf2ef\] > :not([hidden]) ~ :not([hidden]),
+html.dark-hall-mode .divide-\[\#eef2ef\] > :not([hidden]) ~ :not([hidden]) {
+  border-color: #272a30 !important;
+}
+
+body.dark-hall-mode .border-emerald-50,
+body.dark-hall-mode .border-emerald-100,
 body.dark-hall-mode .border-emerald-200,
 body.dark-hall-mode .border-emerald-200\/80,
+body.dark-hall-mode .border-teal-200,
+html.dark-hall-mode .border-emerald-50,
+html.dark-hall-mode .border-emerald-100,
 html.dark-hall-mode .border-emerald-200,
-html.dark-hall-mode .border-emerald-200\/80 {
+html.dark-hall-mode .border-emerald-200\/80,
+html.dark-hall-mode .border-teal-200 {
   border-color: rgba(16, 185, 129, 0.35) !important;
 }
 
+body.dark-hall-mode .border-amber-100,
+body.dark-hall-mode .border-amber-200,
+body.dark-hall-mode .border-amber-200\/40,
+body.dark-hall-mode .border-amber-200\/80,
+body.dark-hall-mode .border-orange-200,
+html.dark-hall-mode .border-amber-100,
+html.dark-hall-mode .border-amber-200,
+html.dark-hall-mode .border-amber-200\/40,
+html.dark-hall-mode .border-amber-200\/80,
+html.dark-hall-mode .border-orange-200 {
+  border-color: rgba(245, 158, 11, 0.35) !important;
+}
+
+body.dark-hall-mode .border-sky-100,
+body.dark-hall-mode .border-sky-200,
+html.dark-hall-mode .border-sky-100,
+html.dark-hall-mode .border-sky-200 {
+  border-color: rgba(14, 165, 233, 0.35) !important;
+}
+
+body.dark-hall-mode .border-red-200,
+body.dark-hall-mode .border-rose-200,
+html.dark-hall-mode .border-red-200,
+html.dark-hall-mode .border-rose-200 {
+  border-color: rgba(239, 68, 68, 0.35) !important;
+}
+
+/* Text contrast helpers in dark mode */
 body.dark-hall-mode .text-forest,
-body.dark-hall-mode .text-emerald-800,
+body.dark-hall-mode .text-\[\#0c2b24\],
+body.dark-hall-mode .text-\[\#123d35\],
 body.dark-hall-mode .text-emerald-700,
+body.dark-hall-mode .text-emerald-800,
+body.dark-hall-mode .text-emerald-900,
+body.dark-hall-mode .text-teal-800,
 html.dark-hall-mode .text-forest,
+html.dark-hall-mode .text-\[\#0c2b24\],
+html.dark-hall-mode .text-\[\#123d35\],
+html.dark-hall-mode .text-emerald-700,
 html.dark-hall-mode .text-emerald-800,
-html.dark-hall-mode .text-emerald-700 {
+html.dark-hall-mode .text-emerald-900,
+html.dark-hall-mode .text-teal-800 {
   color: #34d399 !important;
 }
 
@@ -307,17 +546,33 @@ html.dark-hall-mode .text-amber-900 {
   color: #fbbf24 !important;
 }
 
-body.dark-hall-mode .text-sky-800,
+body.dark-hall-mode .text-orange-800,
+html.dark-hall-mode .text-orange-800 {
+  color: #fb923c !important;
+}
+
+body.dark-hall-mode .text-purple-800,
+html.dark-hall-mode .text-purple-800 {
+  color: #c084fc !important;
+}
+
 body.dark-hall-mode .text-sky-700,
-html.dark-hall-mode .text-sky-800,
-html.dark-hall-mode .text-sky-700 {
+body.dark-hall-mode .text-sky-800,
+html.dark-hall-mode .text-sky-700,
+html.dark-hall-mode .text-sky-800 {
   color: #38bdf8 !important;
 }
 
 body.dark-hall-mode .text-red-700,
 body.dark-hall-mode .text-red-800,
+body.dark-hall-mode .text-red-900,
+body.dark-hall-mode .text-rose-800,
+body.dark-hall-mode .text-rose-900,
 html.dark-hall-mode .text-red-700,
-html.dark-hall-mode .text-red-800 {
+html.dark-hall-mode .text-red-800,
+html.dark-hall-mode .text-red-900,
+html.dark-hall-mode .text-rose-800,
+html.dark-hall-mode .text-rose-900 {
   color: #f87171 !important;
 }
 
@@ -340,6 +595,30 @@ body.dark-hall-mode .text-slate-400,
 html.dark-hall-mode .text-slate-500,
 html.dark-hall-mode .text-slate-400 {
   color: #94a3b8 !important;
+}
+
+/* Recharts dark mode contrast */
+body.dark-hall-mode .recharts-default-tooltip,
+html.dark-hall-mode .recharts-default-tooltip {
+  background-color: #141619 !important;
+  border-color: #2a2e35 !important;
+  color: #f8fafc !important;
+  border-radius: 12px !important;
+}
+
+body.dark-hall-mode .recharts-tooltip-label,
+html.dark-hall-mode .recharts-tooltip-label {
+  color: #f8fafc !important;
+}
+
+body.dark-hall-mode .recharts-cartesian-grid line,
+html.dark-hall-mode .recharts-cartesian-grid line {
+  stroke: #26292e !important;
+}
+
+body.dark-hall-mode .recharts-cartesian-axis-tick-value,
+html.dark-hall-mode .recharts-cartesian-axis-tick-value {
+  fill: #94a3b8 !important;
 }
 
 body.dark-hall-mode input[type="checkbox"],
