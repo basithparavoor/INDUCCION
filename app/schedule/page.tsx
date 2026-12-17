@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { resolvePermissions } from "@/lib/permissions";
 import { exportRowsToCsv, exportRowsToPdf } from "@/lib/export";
+import { TablePagination, usePagination } from "@/components/TablePagination";
 import {
   Plus,
   RefreshCw,
@@ -709,6 +710,19 @@ export default function Schedule() {
     });
   }, [sessions, dateFilter, typeFilter, search]);
 
+  const {
+    page: schedulePage,
+    setPage: setSchedulePage,
+    pageSize: schedulePageSize,
+    setPageSize: setSchedulePageSize,
+    totalItems: scheduleTotalItems,
+    pagedItems: pagedSessions,
+  } = usePagination(filteredSessions, 10);
+
+  useEffect(() => {
+    setSchedulePage(1);
+  }, [dateFilter, typeFilter, search, setSchedulePage]);
+
   const exportCols = [
     { key: "session_date", label: "Date" },
     { key: "start_time", label: "Start", format: (v: any) => fmtTime(v) },
@@ -981,7 +995,7 @@ export default function Schedule() {
 
         {/* Mobile Card View */}
         <div className="md:hidden divide-y divide-[#eef2ef]">
-          {filteredSessions.map((s) => {
+          {pagedSessions.map((s) => {
             const linked = periodsBySession.get(s.id) || [];
             const assignedCount = linked.filter(
               (p) => p.teacher_id || (p.teacher_ids && p.teacher_ids.length > 0) || p.venue
@@ -1142,7 +1156,7 @@ export default function Schedule() {
               </tr>
             </thead>
             <tbody>
-              {filteredSessions.map((s) => {
+              {pagedSessions.map((s) => {
                 const linked = periodsBySession.get(s.id) || [];
                 const assignedCount = linked.filter(
                   (p) =>
@@ -1300,6 +1314,14 @@ export default function Schedule() {
             </tbody>
           </table>
         </div>
+
+        <TablePagination
+          page={schedulePage}
+          pageSize={schedulePageSize}
+          totalItems={scheduleTotalItems}
+          onPageChange={setSchedulePage}
+          onPageSizeChange={setSchedulePageSize}
+        />
       </div>
 
       {/* Add / Edit Session Modal */}
