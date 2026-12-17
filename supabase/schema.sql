@@ -1362,7 +1362,8 @@ alter table public.camp_periods
   add column if not exists teacher_ids uuid[] not null default '{}';
 
 alter table public.sessions
-  add column if not exists attendance_required boolean not null default true;
+  add column if not exists attendance_required boolean not null default true,
+  add column if not exists session_kind text not null default 'team';
 
 alter table public.camp_periods
   add column if not exists attendance_required boolean not null default true;

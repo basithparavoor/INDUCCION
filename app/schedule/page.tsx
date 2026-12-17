@@ -25,7 +25,21 @@ import {
   MapPin,
   ArrowUpRight,
   Check,
+  Utensils,
 } from "lucide-react";
+
+const NON_TEACHING_PRESETS = [
+  "Fajr Prayer",
+  "Breakfast",
+  "Tea & Refreshments",
+  "Dhuhr Prayer",
+  "Lunch",
+  "Asr Prayer",
+  "Maghrib Prayer",
+  "Dinner",
+  "Isha Prayer",
+  "Rest & Dorm Time",
+];
 
 type StaffUser = {
   id: string;
@@ -41,6 +55,8 @@ type TeamRow = {
   name: string;
 };
 
+type SessionKind = "team" | "joint" | "non_teaching";
+
 type SessionRow = {
   id: string;
   title: string;
@@ -51,10 +67,17 @@ type SessionRow = {
   lead_name: string | null;
   notes: string | null;
   is_joint?: boolean;
+  session_kind?: SessionKind | null;
   joint_teacher_ids?: string[] | null;
   attendance_required?: boolean;
   created_at?: string;
 };
+
+function getSessionKind(s: SessionRow): SessionKind {
+  if (s.session_kind === "non_teaching") return "non_teaching";
+  if (s.session_kind === "joint" || s.is_joint) return "joint";
+  return "team";
+}
 
 type PeriodSummary = {
   id: string;
@@ -111,7 +134,7 @@ export default function Schedule() {
   );
   const [startTime, setStartTime] = useState("09:00");
   const [endTime, setEndTime] = useState("10:00");
-  const [isJoint, setIsJoint] = useState(false);
+  const [sessionKind, setSessionKind] = useState<SessionKind>("team");
   const [attendanceRequired, setAttendanceRequired] = useState(true);
   const [venue, setVenue] = useState("");
   const [jointTeacherIds, setJointTeacherIds] = useState<string[]>([]);
@@ -186,6 +209,8 @@ export default function Schedule() {
   ) => {
     const sStart = saved.start_time || "09:00";
     const sEnd = saved.end_time || "10:00";
+    const kind = getSessionKind(saved);
+    const attReq = saved.attendance_required !== false;
 
     const { data: existingRows } = await supabase
       .from("camp_periods")
@@ -194,7 +219,49 @@ export default function Schedule() {
 
     const existing = existingRows || [];
 
-    if (saved.is_joint) {
+    if (kind === "non_teaching") {
+      if (!attReq) {
+        if (existing.length > 0) {
+          await supabase
+            .from("camp_periods")
+            .delete()
+            .in("id", existing.map((r) => r.id));
+        }
+        return;
+      }
+      const nonJointIds = existing
+        .filter((r) => r.team_id !== null || !r.is_joint)
+        .map((r) => r.id);
+      if (nonJointIds.length > 0) {
+        await supabase.from("camp_periods").delete().in("id", nonJointIds);
+      }
+      const existingJoint = existing.find((r) => r.team_id === null && r.is_joint);
+      const actPayload = {
+        session_id: saved.id,
+        team_id: null,
+        is_joint: true,
+        period_date: saved.session_date,
+        period_name: saved.title,
+        subject: saved.title,
+        start_time: sStart,
+        end_time: sEnd,
+        venue: saved.venue || null,
+        teacher_id: null,
+        teacher_ids: [],
+        teacher_name: null,
+        allow_team_mentor: true,
+        attendance_required: true,
+        enforce_time_window: true,
+      };
+      if (existingJoint?.id) {
+        await supabase.from("camp_periods").update(actPayload).eq("id", existingJoint.id);
+      } else {
+        await supabase.from("camp_periods").insert(actPayload);
+      }
+      return;
+    }
+
+    if (kind === "joint") {
       const tIds = (saved.joint_teacher_ids || []).filter(Boolean);
       const computedNames = tIds
         .map((id) => allUsersMap.get(id)?.full_name)
@@ -211,7 +278,6 @@ export default function Schedule() {
       }
 
       const existingJoint = existing.find((r) => r.team_id === null && r.is_joint);
-      const attReq = saved.attendance_required !== false;
       const jointPayload = {
         session_id: saved.id,
         team_id: null,
@@ -242,7 +308,6 @@ export default function Schedule() {
     }
 
     // Non-joint session: generate/sync 1 period per team (preserve existing team's teacher/subject/venue!)
-    const attReq = saved.attendance_required !== false;
     const jointIdsToDelete = existing.filter((r) => r.team_id === null).map((r) => r.id);
     if (jointIdsToDelete.length > 0) {
       await supabase.from("camp_periods").delete().in("id", jointIdsToDelete);
@@ -298,7 +363,7 @@ export default function Schedule() {
     setSessionDate(new Date().toISOString().slice(0, 10));
     setStartTime("09:00");
     setEndTime("10:00");
-    setIsJoint(false);
+    setSessionKind("team");
     setAttendanceRequired(true);
     setVenue("");
     setJointTeacherIds([]);
@@ -309,12 +374,13 @@ export default function Schedule() {
   };
 
   const openEditModal = (s: SessionRow) => {
+    const k = getSessionKind(s);
     setEditingSession(s);
     setTitle(s.title);
     setSessionDate(s.session_date);
     setStartTime(s.start_time ? s.start_time.slice(0, 5) : "09:00");
     setEndTime(s.end_time ? s.end_time.slice(0, 5) : "10:00");
-    setIsJoint(Boolean(s.is_joint));
+    setSessionKind(k);
     setAttendanceRequired(s.attendance_required !== false);
     setVenue(s.venue || "");
     setJointTeacherIds(Array.isArray(s.joint_teacher_ids) ? s.joint_teacher_ids : []);
@@ -350,31 +416,48 @@ export default function Schedule() {
       .filter(Boolean)
       .join(", ");
 
-    const payload = isJoint
-      ? {
-          title: title.trim(),
-          session_date: sessionDate,
-          start_time: startTime || "09:00",
-          end_time: endTime || "10:00",
-          is_joint: true,
-          attendance_required: attendanceRequired,
-          venue: venue.trim() || null,
-          joint_teacher_ids: jointTeacherIds,
-          lead_name: leadNameOverride.trim() || teacherNames || null,
-          notes: notes.trim() || null,
-        }
-      : {
-          title: title.trim(),
-          session_date: sessionDate,
-          start_time: startTime || "09:00",
-          end_time: endTime || "10:00",
-          is_joint: false,
-          attendance_required: attendanceRequired,
-          venue: null,
-          joint_teacher_ids: [],
-          lead_name: null,
-          notes: notes.trim() || null,
-        };
+    const payload =
+      sessionKind === "joint"
+        ? {
+            title: title.trim(),
+            session_date: sessionDate,
+            start_time: startTime || "09:00",
+            end_time: endTime || "10:00",
+            is_joint: true,
+            session_kind: "joint",
+            attendance_required: attendanceRequired,
+            venue: venue.trim() || null,
+            joint_teacher_ids: jointTeacherIds,
+            lead_name: leadNameOverride.trim() || teacherNames || null,
+            notes: notes.trim() || null,
+          }
+        : sessionKind === "non_teaching"
+        ? {
+            title: title.trim(),
+            session_date: sessionDate,
+            start_time: startTime || "09:00",
+            end_time: endTime || "10:00",
+            is_joint: false,
+            session_kind: "non_teaching",
+            attendance_required: attendanceRequired,
+            venue: venue.trim() || null,
+            joint_teacher_ids: [],
+            lead_name: null,
+            notes: notes.trim() || null,
+          }
+        : {
+            title: title.trim(),
+            session_date: sessionDate,
+            start_time: startTime || "09:00",
+            end_time: endTime || "10:00",
+            is_joint: false,
+            session_kind: "team",
+            attendance_required: attendanceRequired,
+            venue: null,
+            joint_teacher_ids: [],
+            lead_name: null,
+            notes: notes.trim() || null,
+          };
 
     const res = editingSession
       ? await supabase
@@ -411,9 +494,12 @@ export default function Schedule() {
     setModalOpen(false);
     setFeedback({
       type: "ok",
-      text: isJoint
-        ? `${editingSession ? "Updated" : "Created"} Joint Session "${title.trim()}" & synced 1 joint period for all teams.`
-        : `${editingSession ? "Updated" : "Created"} Session "${title.trim()}" & synced periods for all ${teams.length} team${teams.length === 1 ? "" : "s"}. Assign teachers, subjects & venues in Periods & Teachers.`,
+      text:
+        sessionKind === "non_teaching"
+          ? `${editingSession ? "Updated" : "Added"} schedule block "${title.trim()}".`
+          : sessionKind === "joint"
+          ? `${editingSession ? "Updated" : "Created"} Joint Session "${title.trim()}" & synced 1 joint period for all teams.`
+          : `${editingSession ? "Updated" : "Created"} Session "${title.trim()}" & synced periods for all ${teams.length} team${teams.length === 1 ? "" : "s"}. Assign teachers, subjects & venues in Periods & Teachers.`,
     });
     await loadData();
   };
@@ -440,13 +526,20 @@ export default function Schedule() {
   };
 
   const unlinkedSessionsCount = useMemo(
-    () => sessions.filter((s) => (periodsBySession.get(s.id) || []).length === 0).length,
+    () =>
+      sessions.filter(
+        (s) =>
+          getSessionKind(s) !== "non_teaching" &&
+          (periodsBySession.get(s.id) || []).length === 0
+      ).length,
     [sessions, periodsBySession]
   );
 
   const syncAllUnlinkedSessions = async () => {
     const targets = sessions.filter(
-      (s) => (periodsBySession.get(s.id) || []).length === 0
+      (s) =>
+        getSessionKind(s) !== "non_teaching" &&
+        (periodsBySession.get(s.id) || []).length === 0
     );
     if (!targets.length) return;
     setSyncingAll(true);
@@ -474,9 +567,9 @@ export default function Schedule() {
   const filteredSessions = useMemo(() => {
     const q = search.trim().toLowerCase();
     return sessions.filter((s) => {
+      const k = getSessionKind(s);
       if (dateFilter !== "all" && s.session_date !== dateFilter) return false;
-      if (typeFilter === "joint" && !s.is_joint) return false;
-      if (typeFilter === "team" && s.is_joint) return false;
+      if (typeFilter !== "all" && k !== typeFilter) return false;
       if (!q) return true;
       return (
         s.title.toLowerCase().includes(q) ||
@@ -493,21 +586,31 @@ export default function Schedule() {
     { key: "end_time", label: "End", format: (v: any) => fmtTime(v) },
     { key: "title", label: "Session" },
     {
-      key: "is_joint",
+      key: "session_kind",
       label: "Mode",
-      format: (v: any) => (v ? "Joint Session (All Teams)" : "Team-wise Periods"),
+      format: (_v: any, r: SessionRow) => {
+        const k = getSessionKind(r);
+        if (k === "non_teaching") return "Non-Teaching (Meal / Prayer / Activity)";
+        return k === "joint" ? "Joint Session (All Teams)" : "Team-wise Periods";
+      },
     },
     {
       key: "venue",
       label: "Venue",
-      format: (v: any, r: SessionRow) =>
-        r.is_joint ? v || "—" : "Per-team venues in Periods",
+      format: (v: any, r: SessionRow) => {
+        const k = getSessionKind(r);
+        if (k === "team") return "Per-team venues in Periods";
+        return v || "—";
+      },
     },
     {
       key: "lead_name",
       label: "Teachers / Facilitators",
-      format: (v: any, r: SessionRow) =>
-        r.is_joint ? v || "—" : "Per-team teachers in Periods",
+      format: (v: any, r: SessionRow) => {
+        const k = getSessionKind(r);
+        if (k === "non_teaching") return "—";
+        return k === "joint" ? v || "—" : "Per-team teachers in Periods";
+      },
     },
   ];
 
@@ -718,8 +821,9 @@ export default function Schedule() {
               className="rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
             >
               <option value="all">All Session Types</option>
-              <option value="joint">Joint Sessions</option>
               <option value="team">Team-wise Sessions</option>
+              <option value="joint">Joint Sessions</option>
+              <option value="non_teaching">Non-Teaching (Meals / Prayer)</option>
             </select>
             <span className="rounded-full bg-mint-soft px-3 py-1 text-xs font-semibold text-forest">
               {filteredSessions.length} session{filteredSessions.length === 1 ? "" : "s"}
@@ -745,12 +849,18 @@ export default function Schedule() {
                       </span>
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                          s.is_joint
+                          getSessionKind(s) === "non_teaching"
+                            ? "bg-sky-50 text-sky-800 border border-sky-200"
+                            : s.is_joint
                             ? "bg-amber-50 text-amber-800 border border-amber-200"
                             : "bg-mint-soft text-forest border border-emerald-200"
                         }`}
                       >
-                        {s.is_joint ? "Joint Session" : "All Teams · Per-Team Periods"}
+                        {getSessionKind(s) === "non_teaching"
+                          ? "Meal / Prayer / Break"
+                          : s.is_joint
+                          ? "Joint Session"
+                          : "All Teams · Per-Team Periods"}
                       </span>
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -792,7 +902,11 @@ export default function Schedule() {
                   </div>
                 </div>
 
-                {s.is_joint ? (
+                {getSessionKind(s) === "non_teaching" ? (
+                  <div className="rounded-xl bg-[#f8faf9] px-3 py-2 text-xs text-slate-600">
+                    {s.venue ? `Venue: ${s.venue}` : "General camp schedule block"}
+                  </div>
+                ) : s.is_joint ? (
                   <div className="rounded-xl bg-[#f8faf9] p-3 text-xs space-y-1">
                     <div>
                       <span className="font-semibold text-slate-500">Joint Venue:</span>{" "}
@@ -874,7 +988,11 @@ export default function Schedule() {
                     </td>
                     <td>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {s.is_joint ? (
+                        {getSessionKind(s) === "non_teaching" ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-800">
+                            <Utensils size={11} /> Meal / Prayer / Break
+                          </span>
+                        ) : s.is_joint ? (
                           <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
                             <Users size={11} /> Joint Session
                           </span>
@@ -895,7 +1013,9 @@ export default function Schedule() {
                       </div>
                     </td>
                     <td className="text-xs text-slate-700">
-                      {s.is_joint ? (
+                      {getSessionKind(s) === "non_teaching" ? (
+                        <span className="font-medium">{s.venue || "All Areas"}</span>
+                      ) : s.is_joint ? (
                         <span className="font-medium">{s.venue || "—"}</span>
                       ) : (
                         <span className="text-slate-400 italic">
@@ -904,7 +1024,9 @@ export default function Schedule() {
                       )}
                     </td>
                     <td className="text-xs text-slate-700">
-                      {s.is_joint ? (
+                      {getSessionKind(s) === "non_teaching" ? (
+                        <span className="text-slate-400">Non-teaching block</span>
+                      ) : s.is_joint ? (
                         <span className="font-medium">{s.lead_name || "Unassigned"}</span>
                       ) : (
                         <div className="flex items-center gap-2">
@@ -1041,55 +1163,101 @@ export default function Schedule() {
                 </label>
               </div>
 
-              {/* Attendance Needed Toggle */}
-              <div className="rounded-2xl border border-[#dce4df] bg-[#f8faf9] p-4">
-                <label className="flex items-start gap-3 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={attendanceRequired}
-                    onChange={(e) => setAttendanceRequired(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-forest"
-                  />
-                  <div>
-                    <div className="text-xs font-bold text-slate-900">
-                      Attendance Needed for this Session
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      {attendanceRequired
-                        ? `Enabled — assigned teacher(s) can mark attendance ONLY for their team students and ONLY during ${startTime}–${endTime} IST on ${sessionDate}.`
-                        : "Unchecked — schedule entry only; teachers will not take attendance for this session."}
-                    </div>
-                  </div>
-                </label>
-              </div>
-
-              {/* Joint vs Team-wise Toggle */}
+              {/* Session Type Selector (Team-wise vs Joint vs Non-Teaching Meals/Prayer) */}
               <div className="rounded-2xl border border-[#dce4df] bg-[#f8faf9] p-4 space-y-3">
-                <label className="flex items-start gap-3 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={isJoint}
-                    onChange={(e) => setIsJoint(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-forest"
-                  />
-                  <div>
-                    <div className="text-xs font-bold text-slate-900">
-                      Joint Session (All teams together in one venue)
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      {isJoint
-                        ? "All teams attend together at a single Joint Venue with one or multiple assigned teachers."
-                        : `Not a joint session — venue and teacher are NOT needed here. Period entries will be created for all ${teams.length} teams so you can assign each team's subject, teacher, and venue in Periods & Teachers.`}
-                    </div>
-                  </div>
-                </label>
+                <div className="text-xs font-bold text-slate-900">Session Type</div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {[
+                    {
+                      key: "team" as const,
+                      label: "Team-wise Class",
+                      desc: "Per-team teacher, subject & venue",
+                    },
+                    {
+                      key: "joint" as const,
+                      label: "Joint Session",
+                      desc: "1 joint venue & teacher(s)",
+                    },
+                    {
+                      key: "non_teaching" as const,
+                      label: "Meal / Prayer / Break",
+                      desc: "Lunch, dinner, salah, break",
+                    },
+                  ].map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => {
+                        setSessionKind(opt.key);
+                        if (opt.key === "non_teaching") {
+                          setAttendanceRequired(false);
+                        } else if (sessionKind === "non_teaching") {
+                          setAttendanceRequired(true);
+                        }
+                      }}
+                      className={`rounded-xl border p-2.5 text-left transition ${
+                        sessionKind === opt.key
+                          ? "border-forest bg-mint-soft text-forest shadow-xs"
+                          : "border-[#dce4df] bg-white text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      <div className="text-xs font-bold">{opt.label}</div>
+                      <div className="text-[10px] opacity-80 mt-0.5">{opt.desc}</div>
+                    </button>
+                  ))}
+                </div>
 
-                {isJoint && (
+                {sessionKind === "non_teaching" && (
+                  <div className="space-y-3 pt-2 border-t border-[#e3eae6]">
+                    <div>
+                      <div className="text-[11px] font-semibold text-slate-600 mb-1.5">
+                        Quick Non-Teaching Presets (tap to fill title):
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {NON_TEACHING_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setTitle(preset)}
+                            className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                              title === preset
+                                ? "bg-forest text-white"
+                                : "bg-white border border-[#dce4df] text-slate-700 hover:bg-mint-soft hover:text-forest"
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Area / Venue (optional)
+                      <input
+                        className="input mt-1.5"
+                        value={venue}
+                        onChange={(e) => setVenue(e.target.value)}
+                        placeholder="e.g. Dining Hall / Masjid / Campus Ground"
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {sessionKind === "team" && (
+                  <div className="text-[11px] text-slate-600 pt-1">
+                    Venue &amp; teacher are NOT asked here. Period rows are created for all{" "}
+                    <strong>{teams.length}</strong> team{teams.length === 1 ? "" : "s"} — set
+                    each team&apos;s Teacher, Subject, and Venue in{" "}
+                    <strong>Periods &amp; Teachers</strong>.
+                  </div>
+                )}
+
+                {sessionKind === "joint" && (
                   <div className="space-y-3 pt-2 border-t border-[#e3eae6]">
                     <label className="block text-xs font-semibold text-slate-700">
                       Joint Venue <span className="text-red-500">*</span>
                       <input
-                        required={isJoint}
+                        required={sessionKind === "joint"}
                         className="input mt-1.5"
                         value={venue}
                         onChange={(e) => setVenue(e.target.value)}
@@ -1152,6 +1320,28 @@ export default function Schedule() {
                     </label>
                   </div>
                 )}
+              </div>
+
+              {/* Attendance Needed Toggle */}
+              <div className="rounded-2xl border border-[#dce4df] bg-[#f8faf9] p-4">
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={attendanceRequired}
+                    onChange={(e) => setAttendanceRequired(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-forest"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">
+                      Attendance Needed for this Session
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      {attendanceRequired
+                        ? `Enabled — assigned teacher(s) can mark attendance ONLY for their team students and ONLY during ${startTime}–${endTime} IST on ${sessionDate}.`
+                        : "Unchecked — schedule entry only; teachers will not take attendance for this session."}
+                    </div>
+                  </div>
+                </label>
               </div>
 
               <label className="block text-xs font-semibold text-slate-700">
