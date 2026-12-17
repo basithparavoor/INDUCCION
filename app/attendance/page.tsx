@@ -223,6 +223,11 @@ export default function Attendance() {
       if (sp.get("tab") === "periods" && canManagePeriods) {
         setMode("periods");
       }
+      const pid = sp.get("periodId");
+      if (pid) {
+        setSelectedPeriodId(pid);
+        setMode("session");
+      }
     }
   }, [canManagePeriods]);
 

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
+import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import {
   BriefcaseBusiness,
   CalendarDays,
@@ -14,19 +15,89 @@ import {
   Award,
   ArrowUpRight,
   RefreshCw,
+  Eye,
+  X,
+  Download,
+  FileText,
+  Lock,
 } from "lucide-react";
+
+function getNowIst() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date());
+  const get = (t: string) => parts.find((p) => p.type === t)?.value || "";
+  const hh = get("hour") === "24" ? "00" : get("hour");
+  return {
+    dateStr: `${get("year")}-${get("month")}-${get("day")}`,
+    timeStr: `${hh}:${get("minute")}:${get("second")}`,
+  };
+}
+
+function isWithinPeriodWindow(
+  p: any,
+  nowIst: { dateStr: string; timeStr: string }
+): boolean {
+  if (!p) return false;
+  if (p.attendance_required === false) return false;
+  if (!p.enforce_time_window) return true;
+  if (nowIst.dateStr !== p.period_date) return false;
+  const start = String(p.start_time || "").length === 5 ? `${p.start_time}:00` : String(p.start_time || "");
+  const end = String(p.end_time || "").length === 5 ? `${p.end_time}:59` : String(p.end_time || "");
+  return nowIst.timeStr >= start && nowIst.timeStr <= end;
+}
+
+function fmtTimeIst(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleTimeString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+type AttendanceSessionGroup = {
+  key: string;
+  period: any | null;
+  date: string;
+  timeDisplay: string;
+  lastMarkedAt: string;
+  sessionTitle: string;
+  teamLabel: string;
+  isWithinTime: boolean;
+  counts: { present: number; absent: number; late: number; excused: number; total: number };
+  records: any[];
+};
 
 export default function MyScheduleAndDutiesPage() {
   const { profile, can } = useAuth();
   const canViewAllSchedule = can("schedule", "view");
+  const canEditAttendance = can("attendance", "edit");
 
   const [duties, setDuties] = useState<any[]>([]);
   const [teams, setTeams] = useState<any[]>([]);
+  const [allPeriods, setAllPeriods] = useState<any[]>([]);
   const [periods, setPeriods] = useState<any[]>([]);
   const [halls, setHalls] = useState<any[]>([]);
   const [desks, setDesks] = useState<any[]>([]);
   const [myMarks, setMyMarks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [nowIst, setNowIst] = useState(() => getNowIst());
+  const [viewingGroup, setViewingGroup] = useState<AttendanceSessionGroup | null>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowIst(getNowIst()), 30000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const load = async () => {
     if (!profile?.id) return;
@@ -63,10 +134,12 @@ export default function MyScheduleAndDutiesPage() {
         .order("desk_code"),
       supabase
         .from("attendance_records")
-        .select("id,attendance_date,session_label,status,created_at,students(registration_no,full_name)")
+        .select(
+          "id,period_id,attendance_date,session_label,status,created_at,updated_at,students(id,registration_no,full_name)"
+        )
         .eq("marked_by", profile.id)
         .order("created_at", { ascending: false })
-        .limit(40),
+        .limit(500),
     ]);
 
     const allTeams = tm || [];
@@ -83,6 +156,7 @@ export default function MyScheduleAndDutiesPage() {
 
     setDuties(dt || []);
     setTeams(allTeams);
+    setAllPeriods(per || []);
     setPeriods(assignedPeriods);
     setHalls(hl || []);
     setDesks(dk || []);
@@ -95,10 +169,115 @@ export default function MyScheduleAndDutiesPage() {
   }, [profile?.id]);
 
   const teamMap = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams]);
+  const periodMap = useMemo(
+    () => new Map(allPeriods.map((p) => [p.id, p])),
+    [allPeriods]
+  );
   const myTeams = useMemo(
     () => teams.filter((t) => t.mentor_id === profile?.id),
     [teams, profile?.id]
   );
+
+  // Group taken attendance by Date + Time + Period / Session
+  const attendanceGroups = useMemo<AttendanceSessionGroup[]>(() => {
+    const map = new Map<
+      string,
+      {
+        period: any | null;
+        date: string;
+        sessionLabel: string;
+        records: any[];
+      }
+    >();
+
+    myMarks.forEach((m) => {
+      const p = m.period_id ? periodMap.get(m.period_id) || null : null;
+      const dateStr = p?.period_date || m.attendance_date;
+      const key = p
+        ? `period:${p.id}`
+        : `custom:${dateStr}:${m.session_label || "General"}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          period: p,
+          date: dateStr,
+          sessionLabel: m.session_label || "General attendance",
+          records: [],
+        });
+      }
+      map.get(key)!.records.push(m);
+    });
+
+    return Array.from(map.entries())
+      .map(([key, g]) => {
+        const counts = g.records.reduce(
+          (acc, r) => {
+            acc.total += 1;
+            if (r.status in acc) acc[r.status as keyof typeof acc] += 1;
+            return acc;
+          },
+          { present: 0, absent: 0, late: 0, excused: 0, total: 0 }
+        );
+
+        const latestIso = g.records.reduce((max, r) => {
+          const ts = r.updated_at || r.created_at || "";
+          return ts > max ? ts : max;
+        }, "");
+
+        const p = g.period;
+        const tm = p?.team_id ? teamMap.get(p.team_id) : null;
+        const sessionTitle = p
+          ? p.subject && p.subject !== p.period_name
+            ? `${p.period_name} · ${p.subject}`
+            : p.period_name
+          : g.sessionLabel;
+        const teamLabel = p?.is_joint
+          ? "Joint · All Teams"
+          : tm
+          ? `${tm.code} · ${tm.name}`
+          : "";
+
+        const timeDisplay = p
+          ? `${String(p.start_time || "").slice(0, 5)}–${String(p.end_time || "").slice(0, 5)} IST`
+          : fmtTimeIst(latestIso);
+
+        const isWithinTime = p
+          ? isWithinPeriodWindow(p, nowIst) && canEditAttendance
+          : g.date === nowIst.dateStr && canEditAttendance;
+
+        return {
+          key,
+          period: p,
+          date: g.date,
+          timeDisplay,
+          lastMarkedAt: latestIso,
+          sessionTitle,
+          teamLabel,
+          isWithinTime,
+          counts,
+          records: g.records,
+        };
+      })
+      .sort((a, b) => (b.lastMarkedAt || b.date).localeCompare(a.lastMarkedAt || a.date));
+  }, [myMarks, periodMap, teamMap, nowIst, canEditAttendance]);
+
+  const exportGroupRows = (grp: AttendanceSessionGroup) =>
+    grp.records.map((r) => ({
+      registration_no: r.students?.registration_no || "—",
+      full_name: r.students?.full_name || "—",
+      date: grp.date,
+      session: grp.sessionTitle,
+      status: r.status,
+      marked_at: fmtTimeIst(r.updated_at || r.created_at),
+    }));
+
+  const exportGroupCols: ExportColumn[] = [
+    { key: "registration_no", label: "Registration ID" },
+    { key: "full_name", label: "Student Name" },
+    { key: "date", label: "Date" },
+    { key: "session", label: "Period / Session" },
+    { key: "status", label: "Status" },
+    { key: "marked_at", label: "Marked Time (IST)" },
+  ];
 
   return (
     <div className="space-y-6">
@@ -149,13 +328,15 @@ export default function MyScheduleAndDutiesPage() {
         </div>
         <div className="card p-4">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Recent Attendance Marks
+            Sessions Marked by Me
           </div>
-          <div className="mt-1 text-2xl font-extrabold text-emerald-700">{myMarks.length}</div>
+          <div className="mt-1 text-2xl font-extrabold text-slate-900">
+            {attendanceGroups.length}
+          </div>
         </div>
       </div>
 
-      {/* Assigned Classes / Periods */}
+      {/* My Assigned Periods & Classes */}
       <div className="card overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8eeea] px-6 py-4">
           <div className="flex items-center gap-2.5">
@@ -213,7 +394,10 @@ export default function MyScheduleAndDutiesPage() {
                   </div>
                 </div>
                 {p.attendance_required !== false ? (
-                  <Link href="/attendance" className="btn-secondary py-1.5 px-3 text-xs">
+                  <Link
+                    href={`/attendance?periodId=${p.id}`}
+                    className="btn-secondary py-1.5 px-3 text-xs"
+                  >
                     Take Attendance →
                   </Link>
                 ) : (
@@ -333,68 +517,166 @@ export default function MyScheduleAndDutiesPage() {
         </div>
       </div>
 
-      {/* Attendance Marked by Me */}
+      {/* Recent Attendance Taken by Me — Grouped by Date, Time & Period/Session */}
       <div className="card overflow-hidden">
         <div className="border-b border-[#e8eeea] px-6 py-4">
           <h2 className="text-base font-bold text-slate-900">
-            Recent Attendance Taken by Me ({myMarks.length})
+            Recent Attendance Taken by Me ({attendanceGroups.length} sessions · {myMarks.length} marks)
           </h2>
           <p className="text-xs text-slate-500">
-            Latest attendance marks you submitted across sessions &amp; periods
+            Edit/Take attendance while the session time window is active, or inspect the submitted list after the time window ends
           </p>
         </div>
 
+        {/* Mobile Cards */}
         <div className="md:hidden divide-y divide-[#eef2ef]">
-          {myMarks.map((m) => (
-            <div key={m.id} className="p-4 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="font-semibold text-sm text-slate-900 truncate">
-                  {m.students?.full_name || "Student"}
-                </div>
-                <div className="text-xs text-slate-500">
-                  {m.attendance_date} · {m.session_label}
+          {attendanceGroups.map((g) => (
+            <div key={g.key} className="p-4 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-bold text-sm text-slate-900">{g.sessionTitle}</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                      {g.date} · {g.timeDisplay}
+                    </span>
+                    {g.teamLabel && (
+                      <span className="rounded-full bg-mint-soft px-2 py-0.5 text-[11px] font-semibold text-forest">
+                        {g.teamLabel}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
-              <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-xs font-semibold capitalize text-forest">
-                {m.status}
-              </span>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="text-[11px] text-slate-600">
+                  <strong className="text-emerald-700">{g.counts.present} P</strong> ·{" "}
+                  <strong className="text-red-700">{g.counts.absent} A</strong> ·{" "}
+                  <strong className="text-amber-700">{g.counts.late} L</strong> ({g.counts.total} total)
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {g.isWithinTime ? (
+                    <Link
+                      href={g.period ? `/attendance?periodId=${g.period.id}` : "/attendance"}
+                      className="btn py-1.5 px-3 text-xs"
+                    >
+                      Take / Edit Attendance →
+                    </Link>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setViewingGroup(g)}
+                      className="btn-secondary py-1.5 px-3 text-xs"
+                    >
+                      <Eye size={13} /> View Taken List
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           ))}
-          {!myMarks.length && (
+          {!attendanceGroups.length && (
             <div className="py-8 text-center text-sm text-slate-400">
               You have not recorded any attendance yet.
             </div>
           )}
         </div>
 
+        {/* Desktop Table */}
         <div className="hidden md:block overflow-x-auto">
           <table className="table w-full">
             <thead>
               <tr>
                 <th>Date</th>
+                <th>Time</th>
                 <th>Period / Session</th>
-                <th>Student</th>
-                <th>Reg ID</th>
-                <th>Status</th>
+                <th>Marked Summary</th>
+                <th className="sticky right-0 z-10 bg-[#f6f9f7] text-right">Action</th>
               </tr>
             </thead>
             <tbody>
-              {myMarks.map((m) => (
-                <tr key={m.id}>
-                  <td className="font-mono text-xs">{m.attendance_date}</td>
-                  <td className="text-xs font-medium text-slate-800">{m.session_label}</td>
-                  <td className="font-semibold text-slate-900">
-                    {m.students?.full_name || "—"}
+              {attendanceGroups.map((g) => (
+                <tr key={g.key}>
+                  <td className="font-mono text-xs font-semibold text-slate-800 whitespace-nowrap">
+                    {g.date}
                   </td>
-                  <td className="font-mono text-xs">{m.students?.registration_no || "—"}</td>
+                  <td className="font-mono text-xs text-slate-700 whitespace-nowrap">
+                    <div>{g.timeDisplay}</div>
+                    {g.lastMarkedAt && (
+                      <div className="text-[10px] text-slate-400">
+                        Last mark: {fmtTimeIst(g.lastMarkedAt)}
+                      </div>
+                    )}
+                  </td>
                   <td>
-                    <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-xs font-semibold capitalize text-forest">
-                      {m.status}
-                    </span>
+                    <div className="font-semibold text-slate-900">{g.sessionTitle}</div>
+                    {g.teamLabel && (
+                      <span className="mt-0.5 inline-block rounded-full bg-mint-soft px-2 py-0.5 text-[11px] font-semibold text-forest">
+                        {g.teamLabel}
+                      </span>
+                    )}
+                  </td>
+                  <td className="text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
+                        Present: {g.counts.present}
+                      </span>
+                      {g.counts.absent > 0 && (
+                        <span className="rounded-md bg-red-50 px-2 py-0.5 font-semibold text-red-700">
+                          Absent: {g.counts.absent}
+                        </span>
+                      )}
+                      {g.counts.late > 0 && (
+                        <span className="rounded-md bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">
+                          Late: {g.counts.late}
+                        </span>
+                      )}
+                      {g.counts.excused > 0 && (
+                        <span className="rounded-md bg-sky-50 px-2 py-0.5 font-semibold text-sky-700">
+                          Excused: {g.counts.excused}
+                        </span>
+                      )}
+                      <span className="text-slate-400">({g.counts.total})</span>
+                    </div>
+                  </td>
+                  <td className="sticky right-0 z-10 bg-white whitespace-nowrap">
+                    <div className="flex items-center justify-end gap-2">
+                      {g.isWithinTime ? (
+                        <>
+                          <Link
+                            href={
+                              g.period
+                                ? `/attendance?periodId=${g.period.id}`
+                                : "/attendance"
+                            }
+                            className="inline-flex items-center gap-1 rounded-xl bg-forest px-3 py-1.5 text-xs font-semibold text-white hover:bg-forest/90 transition"
+                          >
+                            <ClipboardCheck size={13} /> Take / Edit Attendance
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => setViewingGroup(g)}
+                            className="btn-secondary py-1.5 px-2.5 text-xs"
+                            title="View taken attendance list"
+                          >
+                            <Eye size={13} />
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setViewingGroup(g)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-mint-soft hover:text-forest transition"
+                        >
+                          <Lock size={12} className="text-amber-700" /> Time Ended · View Taken List
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
-              {!myMarks.length && (
+              {!attendanceGroups.length && (
                 <tr>
                   <td colSpan={5} className="py-8 text-center text-sm text-slate-400">
                     You have not recorded any attendance yet.
@@ -405,6 +687,107 @@ export default function MyScheduleAndDutiesPage() {
           </table>
         </div>
       </div>
+
+      {/* View Taken Attendance List Modal */}
+      {viewingGroup && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="card w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-6 py-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {viewingGroup.sessionTitle}
+                </h2>
+                <p className="text-xs text-slate-500 font-mono">
+                  {viewingGroup.date} · {viewingGroup.timeDisplay}
+                  {viewingGroup.teamLabel ? ` · ${viewingGroup.teamLabel}` : ""}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportRowsToCsv(
+                      exportGroupRows(viewingGroup),
+                      exportGroupCols,
+                      `attendance-${viewingGroup.date}.csv`
+                    )
+                  }
+                  className="btn-secondary py-1.5 px-3 text-xs"
+                >
+                  <Download size={13} /> CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportRowsToPdf(exportGroupRows(viewingGroup), exportGroupCols, {
+                      title: viewingGroup.sessionTitle,
+                      subtitle: `Date: ${viewingGroup.date} · ${viewingGroup.timeDisplay}`,
+                      filename: `attendance-${viewingGroup.date}.pdf`,
+                    })
+                  }
+                  className="btn-secondary py-1.5 px-3 text-xs"
+                >
+                  <FileText size={13} /> PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewingGroup(null)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-[#eef2ef] px-6 py-2">
+              {viewingGroup.records.map((r) => (
+                <div
+                  key={r.id}
+                  className="flex items-center justify-between gap-3 py-3 text-xs"
+                >
+                  <div>
+                    <div className="font-semibold text-sm text-slate-900">
+                      {r.students?.full_name || "Student"}
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-500">
+                      {r.students?.registration_no || "—"} · Marked at{" "}
+                      {fmtTimeIst(r.updated_at || r.created_at)} IST
+                    </div>
+                  </div>
+                  <span
+                    className={`rounded-full px-3 py-1 text-xs font-bold capitalize ${
+                      r.status === "present"
+                        ? "bg-emerald-50 text-emerald-700"
+                        : r.status === "absent"
+                        ? "bg-red-50 text-red-700"
+                        : r.status === "late"
+                        ? "bg-amber-50 text-amber-800"
+                        : "bg-sky-50 text-sky-700"
+                    }`}
+                  >
+                    {r.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between border-t border-slate-100 bg-[#f9fbfa] px-6 py-3.5 text-xs">
+              <span className="text-slate-500">
+                Total: <strong>{viewingGroup.counts.total}</strong> · Present:{" "}
+                <strong>{viewingGroup.counts.present}</strong> · Absent:{" "}
+                <strong>{viewingGroup.counts.absent}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => setViewingGroup(null)}
+                className="btn-secondary py-1.5 px-3 text-xs"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
