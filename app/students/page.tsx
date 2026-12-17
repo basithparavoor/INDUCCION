@@ -487,6 +487,14 @@ export default function Students() {
               dorms.find((d) => d.id === v)?.room_name || (v ? String(v) : ""),
           },
           { key: "exam_status", label: "Entrance Exam", defaultVisible: true },
+          {
+            key: "is_sick",
+            label: "Health Status",
+            defaultVisible: false,
+            format: (v: any, r: any) =>
+              v ? `Sick (${r.sick_reason || "Rest"})` : "Fit / Active",
+          },
+          { key: "sick_reason", label: "Sick Reason", defaultVisible: false },
           { key: "archived", label: "Archive State", defaultVisible: false },
           { key: "division", label: "Division", defaultVisible: false },
           { key: "zone", label: "Zone", defaultVisible: false },
@@ -699,6 +707,16 @@ export default function Students() {
     },
     ...(isCentralAdmin
       ? [
+          {
+            key: "is_sick",
+            label: "Health",
+            options: [
+              { value: "sick", label: "Currently Sick" },
+              { value: "fit", label: "Fit / Active" },
+            ],
+            match: (r: any, val: string) =>
+              val === "sick" ? Boolean(r.is_sick) : !r.is_sick,
+          },
           {
             key: "archived",
             label: "Archive State",

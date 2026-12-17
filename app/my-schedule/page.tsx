@@ -463,15 +463,25 @@ export default function MyScheduleAndDutiesPage() {
         </div>
 
         <div className="card overflow-hidden">
-          <div className="flex items-center gap-2.5 border-b border-[#e8eeea] px-6 py-4">
-            <UsersRound size={18} className="text-forest" />
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                My Mentored Teams, Halls &amp; Desks
-              </h2>
-              <p className="text-xs text-slate-500">Teams, Exam Halls &amp; Viva Desks</p>
+            <div className="flex items-center justify-between gap-2 border-b border-[#e8eeea] px-6 py-4">
+              <div className="flex items-center gap-2.5">
+                <UsersRound size={18} className="text-forest" />
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    My Mentored Teams, Halls &amp; Desks
+                  </h2>
+                  <p className="text-xs text-slate-500">Teams, Exam Halls &amp; Viva Desks</p>
+                </div>
+              </div>
+              {myTeams.length > 0 && can("medical", "view") && (
+                <Link
+                  href="/sick-bay"
+                  className="btn-secondary py-1.5 px-3 text-xs text-rose-700 border-rose-200 hover:bg-rose-50"
+                >
+                  Sick Bay / Health Monitor →
+                </Link>
+              )}
             </div>
-          </div>
           <div className="divide-y divide-[#eef2ef]">
             {myTeams.map((t) => (
               <div
@@ -484,9 +494,19 @@ export default function MyScheduleAndDutiesPage() {
                   </span>
                   <span className="font-semibold text-slate-900">{t.name}</span>
                 </div>
-                <Link href="/attendance" className="text-xs font-semibold text-forest hover:underline">
-                  Attendance →
-                </Link>
+                <div className="flex items-center gap-3">
+                  {can("medical", "view") && (
+                    <Link
+                      href="/sick-bay"
+                      className="text-xs font-semibold text-rose-700 hover:underline"
+                    >
+                      Mark Sick / Health →
+                    </Link>
+                  )}
+                  <Link href="/attendance" className="text-xs font-semibold text-forest hover:underline">
+                    Attendance →
+                  </Link>
+                </div>
               </div>
             ))}
             {halls.map((h) => (

@@ -1439,3 +1439,25 @@ create table if not exists public.user_session_logs (
   user_agent text,
   created_at timestamptz not null default now()
 );
+
+
+-- Student Sick Bay & Medical Monitoring
+alter table public.students
+  add column if not exists is_sick boolean not null default false,
+  add column if not exists sick_reason text,
+  add column if not exists sick_notes text,
+  add column if not exists sick_since timestamptz,
+  add column if not exists sick_marked_by uuid references public.profiles(id) on delete set null,
+  add column if not exists sick_recovered_at timestamptz;
+
+create table if not exists public.student_sick_logs (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid not null references public.students(id) on delete cascade,
+  reason text not null,
+  notes text,
+  status text not null default 'sick' check (status in ('sick', 'recovered')),
+  marked_by uuid references public.profiles(id) on delete set null,
+  marked_at timestamptz not null default now(),
+  recovered_by uuid references public.profiles(id) on delete set null,
+  recovered_at timestamptz
+);

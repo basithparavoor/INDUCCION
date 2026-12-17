@@ -190,7 +190,7 @@ export default function Attendance() {
       await Promise.all([
         supabase
           .from("students")
-          .select("id,full_name,registration_no,gender,division,zone,team_id,arrived,arrived_at")
+          .select("id,full_name,registration_no,gender,division,zone,team_id,arrived,arrived_at,is_sick,sick_reason,sick_since")
           .eq("archived", false)
           .order("full_name"),
         supabase
@@ -359,6 +359,15 @@ export default function Attendance() {
   }, [selectedPeriod?.id, session, date]);
 
   const mark = async (id: string, value: string, studentName?: string) => {
+    const targetSt = students.find((x) => x.id === id);
+    if (targetSt?.is_sick) {
+      setFeedback({
+        type: "err",
+        text: `${targetSt.full_name} is marked SICK (${targetSt.sick_reason || "Medical rest"}). Teachers cannot mark attendance while sick.`,
+      });
+      return;
+    }
+
     if (selectedPeriod && !canMarkSelectedPeriod) {
       setFeedback({
         type: "err",
@@ -538,6 +547,12 @@ export default function Attendance() {
       setCamScanFeedback({ type: "err", text: msg });
       return false;
     }
+    if (s.is_sick) {
+      const msg = `${s.full_name} (${s.registration_no || code}) is marked SICK (${s.sick_reason || "Medical rest"}) — cannot mark attendance.`;
+      setFeedback({ type: "err", text: msg });
+      setCamScanFeedback({ type: "err", text: msg });
+      return false;
+    }
     if (!sessionRoster.some((r) => r.id === s.id)) {
       const msg = `${s.full_name} (${s.registration_no || code}) is NOT in your assigned student roster (${
         selectedPeriodTeam ? selectedPeriodTeam.name : "your assigned team/period"
@@ -562,9 +577,9 @@ export default function Attendance() {
 
   const markUnmarkedPresent = async () => {
     if (!canMarkSelectedPeriod || mode !== "session") return;
-    const targets = filtered.filter((s) => !status[s.id]);
+    const targets = filtered.filter((s) => !status[s.id] && !s.is_sick);
     if (!targets.length) {
-      setFeedback({ type: "ok", text: "No unmarked students in the current view." });
+      setFeedback({ type: "ok", text: "No eligible unmarked students in the current view." });
       return;
     }
     setBulkMarking(true);
@@ -781,11 +796,15 @@ export default function Attendance() {
 
   const counts = sessionRoster.reduce(
     (acc, s) => {
+      if (s.is_sick) {
+        acc.sick += 1;
+        return acc;
+      }
       const v = status[s.id];
       if (v && v in acc) acc[v as keyof typeof acc] += 1;
       return acc;
     },
-    { present: 0, absent: 0, late: 0, excused: 0 }
+    { present: 0, absent: 0, late: 0, excused: 0, sick: 0 }
   );
 
   const divisionOptions = useMemo(() => {
@@ -812,8 +831,13 @@ export default function Attendance() {
       if (attStatusFilter === "arrived" && !s.arrived) return false;
       if (attStatusFilter === "not_arrived" && s.arrived) return false;
     } else {
-      const curStatus = status[s.id] || "unmarked";
-      if (attStatusFilter !== "all" && curStatus !== attStatusFilter) return false;
+      if (attStatusFilter === "sick") {
+        if (!s.is_sick) return false;
+      } else if (attStatusFilter === "unmarked") {
+        if (s.is_sick || status[s.id]) return false;
+      } else if (attStatusFilter !== "all") {
+        if (s.is_sick || (status[s.id] || "") !== attStatusFilter) return false;
+      }
     }
     const q = search.trim().toLowerCase();
     if (!q) return true;
@@ -1317,7 +1341,7 @@ export default function Attendance() {
       ) : (
         <>
           {/* Live Summary Strip */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
             {[
               {
                 label: mode === "arrival" ? "Registered Students" : "Arrived in Roster",
@@ -1328,6 +1352,7 @@ export default function Attendance() {
               { label: "Absent", val: counts.absent, cls: "text-red-700" },
               { label: "Late", val: counts.late, cls: "text-amber-700" },
               { label: "Excused", val: counts.excused, cls: "text-sky-700" },
+              { label: "Sick Bay", val: counts.sick, cls: "text-rose-700" },
             ].map((item) => (
               <div key={item.label} className="card px-4 py-3.5">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -1553,7 +1578,7 @@ export default function Attendance() {
                 </div>
                 {mode === "session" &&
                   canMarkSelectedPeriod &&
-                  filtered.some((s) => !status[s.id]) && (
+                  filtered.some((s) => !status[s.id] && !s.is_sick) && (
                     <button
                       type="button"
                       disabled={bulkMarking}
@@ -1562,7 +1587,7 @@ export default function Attendance() {
                     >
                       {bulkMarking
                         ? "Marking..."
-                        : `Mark ${filtered.filter((s) => !status[s.id]).length} Unmarked Present`}
+                        : `Mark ${filtered.filter((s) => !status[s.id] && !s.is_sick).length} Unmarked Present`}
                     </button>
                   )}
               </div>
@@ -1597,6 +1622,7 @@ export default function Attendance() {
                       <option value="absent">Absent</option>
                       <option value="late">Late</option>
                       <option value="excused">Excused</option>
+                      <option value="sick">Sick</option>
                     </>
                   )}
                 </select>
@@ -1681,17 +1707,22 @@ export default function Attendance() {
                   {
                     key: "unmarked",
                     label: `Unmarked (${
-                      sessionRoster.length -
-                      counts.present -
-                      counts.absent -
-                      counts.late -
-                      counts.excused
+                      Math.max(
+                        0,
+                        sessionRoster.length -
+                          counts.present -
+                          counts.absent -
+                          counts.late -
+                          counts.excused -
+                          counts.sick
+                      )
                     })`,
                   },
                   { key: "present", label: `Present (${counts.present})` },
                   { key: "absent", label: `Absent (${counts.absent})` },
                   { key: "late", label: `Late (${counts.late})` },
                   { key: "excused", label: `Excused (${counts.excused})` },
+                  { key: "sick", label: `Sick (${counts.sick})` },
                 ].map((pill) => (
                   <button
                     key={pill.key}
@@ -1734,9 +1765,14 @@ export default function Attendance() {
                               {s.division}
                             </span>
                           )}
+                          {s.is_sick && (
+                            <span className="rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-800">
+                              SICK · {s.sick_reason || "Medical Rest"}
+                            </span>
+                          )}
                         </div>
                       </div>
-                      {mode === "session" && status[s.id] && canDelete && canMarkSelectedPeriod && (
+                      {mode === "session" && !s.is_sick && status[s.id] && canDelete && canMarkSelectedPeriod && (
                         <button
                           title="Clear mark"
                           onClick={() => clearMark(s.id, s.full_name)}
@@ -1759,6 +1795,12 @@ export default function Attendance() {
                       >
                         {s.arrived ? "Arrived ✓ (Tap to Undo)" : "Mark Arrived at Camp"}
                       </button>
+                    ) : s.is_sick ? (
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-semibold text-rose-800">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Lock size={13} /> Sick ({s.sick_reason || "Medical Rest"}) — Cannot Take Attendance
+                        </span>
+                      </div>
                     ) : (
                       <div className="grid grid-cols-2 gap-2">
                         {[
@@ -1843,8 +1885,15 @@ export default function Attendance() {
                   {filtered.map((s) => {
                     const tm = s.team_id ? teamMap.get(s.team_id) : null;
                     return (
-                      <tr key={s.id}>
-                        <td className="font-semibold text-slate-900">{s.full_name}</td>
+                      <tr key={s.id} className={s.is_sick ? "bg-rose-50/40" : undefined}>
+                        <td className="font-semibold text-slate-900">
+                          <div>{s.full_name}</div>
+                          {s.is_sick && (
+                            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-800">
+                              SICK · {s.sick_reason || "Medical Rest"}
+                            </span>
+                          )}
+                        </td>
                         <td>
                           <span className="rounded-md bg-slate-100 px-2 py-1 font-mono text-xs font-medium text-slate-700">
                             {s.registration_no || "—"}
@@ -1883,6 +1932,11 @@ export default function Attendance() {
                                   })}
                                 </span>
                               )}
+                            </div>
+                          ) : s.is_sick ? (
+                            <div className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800">
+                              <Lock size={13} />
+                              Marked Sick ({s.sick_reason || "Medical Rest"}) — Attendance Locked
                             </div>
                           ) : (
                             <div className="flex flex-wrap items-center gap-1.5">

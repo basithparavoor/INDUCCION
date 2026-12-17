@@ -28,6 +28,7 @@ import {
   BedDouble,
   Clock3,
   Activity,
+  HeartPulse,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -77,6 +78,7 @@ const navGroups: {
     items: [
       { label: "Programme", href: "/schedule", mod: "schedule", icon: CalendarDays },
       { label: "Dormitories & Seats", href: "/dormitories", mod: "dormitories", icon: BedDouble },
+      { label: "Sick Bay & Health", href: "/sick-bay", mod: "medical", icon: HeartPulse },
       { label: "Staff & Duties", href: "/staff", mod: "staff", icon: BriefcaseBusiness },
       { label: "Reports", href: "/reports", mod: "reports", icon: ChartNoAxesCombined },
     ],
@@ -106,6 +108,7 @@ const pageTitles: Record<string, { title: string; subtitle: string }> = {
   "/teams": { title: "Teams & Houses", subtitle: "Team structure & mentorship" },
   "/schedule": { title: "Programme Schedule", subtitle: "Sessions, venues & leads" },
   "/dormitories": { title: "Dormitories & Seats", subtitle: "Rooms, seat numbering & arrival auto-allocation" },
+  "/sick-bay": { title: "Sick Bay & Student Health", subtitle: "Track sick students, medical reasons, mentor monitoring & recovery" },
   "/staff": { title: "Staff & Duties", subtitle: "Departments & shift assignments" },
   "/reports": { title: "Reports & Analytics", subtitle: "PDF & CSV data exports" },
   "/users": { title: "Users, Staff & Permissions", subtitle: "Access governance & roles" },

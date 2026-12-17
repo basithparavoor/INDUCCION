@@ -12,6 +12,7 @@ export type ModuleKey =
   | "divisions"
   | "exams"
   | "dormitories"
+  | "medical"
   | "reports"
   | "users"
   | "logs";
@@ -62,6 +63,7 @@ export const PERMISSION_MODULES: { key: ModuleKey; label: string }[] = [
   { key: "schedule", label: "Programme" },
   { key: "exams", label: "Final Exams & Viva" },
   { key: "dormitories", label: "Dormitories & Seats" },
+  { key: "medical", label: "Sick Bay & Health" },
   { key: "staff", label: "Staff & Duties" },
   { key: "reports", label: "Reports" },
   { key: "users", label: "Users & Roles" },
@@ -112,6 +114,7 @@ export function buildAllPermissions(): PermissionMatrix {
     schedule: full(),
     exams: full(),
     dormitories: full(),
+    medical: full(),
     staff: full(),
     reports: full(),
     users: full(),
@@ -133,6 +136,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
     schedule: readOnly(true),
     exams: none(),
     dormitories: none(),
+    medical: readOnly(true),
     staff: readOnly(true),
     reports: readOnly(true),
     users: none(),
@@ -152,6 +156,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         schedule: full(),
         exams: full(),
         dormitories: full(),
+        medical: full(),
         staff: full(),
         users: readOnly(false),
         logs: readOnly(true),
@@ -182,6 +187,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         schedule: full(),
         exams: full(),
         dormitories: full(),
+        medical: full(),
         staff: full(),
         logs: readOnly(true),
       };
@@ -197,6 +203,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         schedule: none(),
         exams: none(),
         dormitories: none(),
+        medical: none(),
         staff: none(),
         reports: readOnly(true),
         users: none(),
@@ -214,6 +221,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         schedule: none(),
         exams: none(),
         dormitories: none(),
+        medical: none(),
         staff: none(),
         reports: readOnly(true),
         users: none(),
@@ -255,6 +263,13 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
       return {
         ...base,
         attendance: { view: true, create: true, edit: true, delete: false, export: true },
+        medical: { view: true, create: true, edit: true, delete: false, export: true },
+      };
+    case "medical":
+      return {
+        ...base,
+        students: readOnly(true),
+        medical: { view: true, create: true, edit: true, delete: false, export: true },
       };
     case "department_supervisor":
       return {
