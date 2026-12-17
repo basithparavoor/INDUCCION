@@ -1009,9 +1009,9 @@ export default function DormitoriesPage() {
 
       {/* Transfer / Edit Student Seat Modal */}
       {transferStudent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <div className="card w-full max-w-md overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+          <div className="card my-auto flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-gold">
                   {transferStudent.registration_no || "Seat Allocation"}
@@ -1029,7 +1029,7 @@ export default function DormitoriesPage() {
               </button>
             </div>
 
-            <div className="p-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4">
               <label className="block text-xs font-semibold text-slate-700">
                 Target Dormitory / Room
                 <select
@@ -1069,7 +1069,7 @@ export default function DormitoriesPage() {
               </label>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
               {transferStudent.dormitory_id ? (
                 <button
                   type="button"

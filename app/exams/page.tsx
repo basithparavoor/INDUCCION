@@ -2191,9 +2191,9 @@ export default function FinalExamsAndVivaPage() {
 
       {/* Set Total Marks Modal (Admin) */}
       {maxMarksOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <form onSubmit={saveMaxMarks} className="card w-full max-w-md overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+          <form onSubmit={saveMaxMarks} className="card my-auto flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">Configure Exam Total Marks</h2>
                 <p className="text-xs text-slate-500">
@@ -2208,7 +2208,7 @@ export default function FinalExamsAndVivaPage() {
                 <X size={18} />
               </button>
             </div>
-            <div className="p-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4">
               <label className="block text-xs font-semibold text-slate-700">
                 Written Exam Title
                 <input
@@ -2250,7 +2250,7 @@ export default function FinalExamsAndVivaPage() {
                 />
               </label>
             </div>
-            <div className="flex justify-end gap-2 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+            <div className="flex shrink-0 justify-end gap-2 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
               <button type="button" className="btn-secondary" onClick={() => setMaxMarksOpen(false)}>
                 Cancel
               </button>
@@ -2264,9 +2264,9 @@ export default function FinalExamsAndVivaPage() {
 
       {/* Add / Edit Exam Hall Modal */}
       {hallModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <form onSubmit={saveHall} className="card w-full max-w-lg overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+          <form onSubmit={saveHall} className="card my-auto flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
               <h2 className="text-lg font-bold text-slate-900">
                 {editingHallId ? "Edit Exam Hall" : "Add Exam Hall"}
               </h2>
@@ -2278,7 +2278,7 @@ export default function FinalExamsAndVivaPage() {
                 <X size={18} />
               </button>
             </div>
-            <div className="p-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-xs font-semibold text-slate-700">
                   Hall Code <span className="text-red-500">*</span>
@@ -2381,7 +2381,7 @@ export default function FinalExamsAndVivaPage() {
                 />
               </label>
             </div>
-            <div className="flex justify-end gap-2 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+            <div className="flex shrink-0 justify-end gap-2 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
               <button type="button" className="btn-secondary" onClick={() => setHallModalOpen(false)}>
                 Cancel
               </button>
@@ -2395,9 +2395,9 @@ export default function FinalExamsAndVivaPage() {
 
       {/* Add / Edit Viva Desk Modal */}
       {deskModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <form onSubmit={saveDesk} className="card w-full max-w-lg overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+          <form onSubmit={saveDesk} className="card my-auto flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
                   {editingDeskId ? "Edit Viva Desk & Judges" : "Add Viva Desk & Judges"}
@@ -2414,7 +2414,7 @@ export default function FinalExamsAndVivaPage() {
                 <X size={18} />
               </button>
             </div>
-            <div className="p-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-xs font-semibold text-slate-700">
                   Desk Code <span className="text-red-500">*</span>
@@ -2498,7 +2498,7 @@ export default function FinalExamsAndVivaPage() {
                 </label>
               </div>
             </div>
-            <div className="flex justify-end gap-2 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+            <div className="flex shrink-0 justify-end gap-2 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
               <button type="button" className="btn-secondary" onClick={() => setDeskModalOpen(false)}>
                 Cancel
               </button>

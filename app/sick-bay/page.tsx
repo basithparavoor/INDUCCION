@@ -740,12 +740,12 @@ export default function SickBayPage() {
 
       {/* Mark / Edit Sick Student Modal */}
       {sickModalStudent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
           <form
             onSubmit={submitMarkSick}
-            className="card w-full max-w-lg overflow-hidden shadow-2xl"
+            className="card my-auto flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
                   {sickModalStudent.is_sick ? "Update Sick Details" : "Mark Student Sick"}
@@ -763,7 +763,7 @@ export default function SickBayPage() {
               </button>
             </div>
 
-            <div className="p-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4">
               <div>
                 <div className="text-[11px] font-semibold text-slate-600 mb-1.5">
                   Common Symptoms / Reasons (tap to fill):
@@ -813,7 +813,7 @@ export default function SickBayPage() {
               </div>
             </div>
 
-            <div className="flex justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+            <div className="flex shrink-0 justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
               <button
                 type="button"
                 className="btn-secondary"

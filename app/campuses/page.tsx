@@ -1287,12 +1287,12 @@ export default function TgcisCampusesPage() {
 
       {/* Add / Edit Campus Modal */}
       {campusModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
           <form
             onSubmit={saveCampus}
-            className="card w-full max-w-lg overflow-hidden shadow-2xl"
+            className="card my-auto flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-mint-soft text-forest">
                   <Building2 size={18} />
@@ -1315,7 +1315,7 @@ export default function TgcisCampusesPage() {
               </button>
             </div>
 
-            <div className="p-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4">
               <div className="grid gap-3 sm:grid-cols-3">
                 <label className="text-xs font-semibold text-slate-700">
                   Campus Code <span className="text-red-500">*</span>
@@ -1407,7 +1407,7 @@ export default function TgcisCampusesPage() {
               </label>
             </div>
 
-            <div className="flex justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+            <div className="flex shrink-0 justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
               <button
                 type="button"
                 className="btn-secondary"

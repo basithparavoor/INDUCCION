@@ -1924,12 +1924,12 @@ export default function UsersPage() {
 
       {/* Create Custom Role Modal */}
       {roleModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
           <form
             onSubmit={createCustomRole}
-            className="card w-full max-w-lg overflow-hidden shadow-2xl"
+            className="card my-auto flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
                   Create Custom Role
@@ -1947,7 +1947,7 @@ export default function UsersPage() {
               </button>
             </div>
 
-            <div className="p-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4">
               <label className="block text-xs font-semibold text-slate-700">
                 Role Name <span className="text-red-500">*</span>
                 <input
@@ -2003,7 +2003,7 @@ export default function UsersPage() {
               </label>
             </div>
 
-            <div className="flex justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+            <div className="flex shrink-0 justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
               <button
                 type="button"
                 className="btn-secondary"
@@ -2547,9 +2547,9 @@ export default function UsersPage() {
 
       {/* Credentials Share / Copy Message Modal */}
       {credModal && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <div className="card w-full max-w-lg overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+          <div className="card my-auto flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-gold">
                   Share Login Details
@@ -2567,7 +2567,7 @@ export default function UsersPage() {
               </button>
             </div>
 
-            <div className="p-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4">
               <div className="rounded-2xl border border-[#dce4df] bg-[#f8faf9] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <label className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
@@ -2637,7 +2637,7 @@ export default function UsersPage() {
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
               <a
                 href={`https://wa.me/?text=${encodeURIComponent(credMessage)}`}
                 target="_blank"

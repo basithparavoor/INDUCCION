@@ -184,9 +184,9 @@ export function FeeReceiptModal({
     .join("\n");
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-      <div className="card w-full max-w-md overflow-hidden shadow-2xl">
-        <div className="no-print flex items-center justify-between border-b border-slate-100 px-6 py-4">
+    <div className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+      <div className="card my-auto flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden shadow-2xl">
+        <div className="no-print flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
               <Receipt size={18} />
@@ -205,7 +205,7 @@ export function FeeReceiptModal({
           </button>
         </div>
 
-        <div className="p-6 space-y-4 print-id-card">
+        <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4 print-id-card">
           <div className="flex items-center justify-between rounded-xl bg-forest px-4 py-3 text-white">
             <div className="flex items-center gap-2.5">
               <img
@@ -270,7 +270,7 @@ export function FeeReceiptModal({
           </div>
         </div>
 
-        <div className="no-print flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+        <div className="no-print flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
           <a
             href={`https://wa.me/?text=${encodeURIComponent(whatsappText)}`}
             target="_blank"

@@ -1168,9 +1168,9 @@ export default function ModulePage({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
           <form
             onSubmit={saveForm}
-            className="card w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+            className="card w-full max-w-3xl max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
                   {modalMode === "edit"
@@ -1190,7 +1190,7 @@ export default function ModulePage({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6">
               <div className="grid gap-4 sm:grid-cols-2">
                 {fields
                   .filter((f) => !(modalMode === "create" && f.editOnly))
@@ -1271,8 +1271,8 @@ export default function ModulePage({
       {/* View Detail Slide-Over Drawer */}
       {viewingRow && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-sm">
-          <div className="flex h-full w-full max-w-lg flex-col bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5">
+          <div className="flex h-[100dvh] w-full max-w-lg flex-col bg-white shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-5">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-gold">
                   Record Inspector
@@ -1294,7 +1294,7 @@ export default function ModulePage({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-3">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-3">
               {columns.map((c) => {
                 const raw = viewingRow[c.key];
                 const display = c.format ? c.format(raw, viewingRow) : raw;

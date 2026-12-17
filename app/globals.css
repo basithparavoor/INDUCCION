@@ -65,6 +65,41 @@ body {
   display: none;
 }
 
+/* Global modal & drawer scrolling safeguards across mobile and desktop */
+div.fixed.inset-0.backdrop-blur-sm:not(.justify-end) {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+div.fixed.inset-0.backdrop-blur-sm:not(.justify-end) > .card,
+div.fixed.inset-0.backdrop-blur-sm:not(.justify-end) > form.card {
+  max-height: 92dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+div.fixed.inset-0.backdrop-blur-sm.items-center:not(.justify-end) > .card,
+div.fixed.inset-0.backdrop-blur-sm.items-center:not(.justify-end) > form.card {
+  margin-top: auto;
+  margin-bottom: auto;
+}
+
+div.fixed.inset-0.backdrop-blur-sm:not(.justify-end) > .card > .overflow-y-auto,
+div.fixed.inset-0.backdrop-blur-sm:not(.justify-end) > form.card > .overflow-y-auto {
+  flex: 1 1 0%;
+  min-height: 0;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+div.fixed.inset-0.backdrop-blur-sm.justify-end > div {
+  height: 100dvh;
+  max-height: 100dvh;
+  overscroll-behavior: contain;
+}
+
 /* Dark Hall Mode global overrides (OLED dark palette) */
 body.dark-hall-mode,
 html.dark-hall-mode body {

@@ -289,14 +289,14 @@ export default function ShortcutsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/50 p-4 pt-14 sm:pt-20 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4 pt-14 sm:pt-20 backdrop-blur-sm"
       onClick={(e) => {
         if (e.target === e.currentTarget && !recordingId) onClose();
       }}
     >
-      <div className="card w-full max-w-2xl overflow-hidden shadow-2xl">
+      <div className="card w-full max-w-2xl max-h-[85dvh] flex flex-col overflow-hidden shadow-2xl">
         {/* Top Mode Tabs */}
-        <div className="flex items-center justify-between border-b border-[#e8eeea] bg-[#f8faf9] px-5 py-3">
+        <div className="flex shrink-0 items-center justify-between border-b border-[#e8eeea] bg-[#f8faf9] px-5 py-3">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -483,7 +483,7 @@ export default function ShortcutsModal({
             </div>
           </div>
         ) : (
-          <div className="max-h-[75vh] overflow-y-auto p-6 space-y-6">
+          <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-6">
             {/* Master Toggles */}
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="flex items-center justify-between rounded-2xl border border-[#e3eae6] bg-[#f8faf9] px-4 py-3 cursor-pointer">

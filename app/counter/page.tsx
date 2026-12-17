@@ -1122,9 +1122,9 @@ export default function ArrivalFeeCounterPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
           <form
             onSubmit={submitCheckIn}
-            className="card w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl"
+            className="card w-full max-w-3xl max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-gold">
                   {modalMode === "register"
@@ -1149,7 +1149,7 @@ export default function ArrivalFeeCounterPage() {
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-6">
               {modalErr && (
                 <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
                   {modalErr}
@@ -1491,9 +1491,9 @@ export default function ArrivalFeeCounterPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
           <form
             onSubmit={saveConfigSettings}
-            className="card w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+            className="card w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
                   Admin Counter Setup (Fee &amp; Required Fields)
@@ -1511,7 +1511,7 @@ export default function ArrivalFeeCounterPage() {
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-6">
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                   <IndianRupee size={15} className="text-forest" /> Camp Registration Fee

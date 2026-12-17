@@ -1553,12 +1553,12 @@ export default function Students() {
 
       {/* Admin Student Access Time Window Modal */}
       {winOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
           <form
             onSubmit={saveWindowSettings}
-            className="card w-full max-w-lg overflow-hidden shadow-2xl"
+            className="card my-auto flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
               <div className="flex items-center gap-3">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-mint-soft text-forest">
                   <Clock size={18} />
@@ -1581,7 +1581,7 @@ export default function Students() {
               </button>
             </div>
 
-            <div className="p-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4">
               <label className="flex items-center justify-between rounded-xl border border-[#e3eae6] bg-[#f8faf9] px-4 py-3 cursor-pointer">
                 <div>
                   <div className="text-sm font-bold text-slate-900">
@@ -1675,7 +1675,7 @@ export default function Students() {
               )}
             </div>
 
-            <div className="flex justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+            <div className="flex shrink-0 justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
               <button
                 type="button"
                 className="btn-secondary"
@@ -1916,12 +1916,12 @@ export default function Students() {
 
       {/* Publish Results & Eligibility Modal */}
       {publishOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
           <form
             onSubmit={submitPublishResults}
-            className="card w-full max-w-lg overflow-hidden shadow-2xl"
+            className="card my-auto flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
                   Publish Results &amp; Eligibility
@@ -1939,7 +1939,7 @@ export default function Students() {
               </button>
             </div>
 
-            <div className="p-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4">
               <div className="grid grid-cols-2 gap-2">
                 {[
                   { key: "publish" as const, label: "Publish to Parent Portal" },
@@ -1990,7 +1990,7 @@ export default function Students() {
               )}
             </div>
 
-            <div className="flex justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+            <div className="flex shrink-0 justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
               <button
                 type="button"
                 className="btn-secondary"
