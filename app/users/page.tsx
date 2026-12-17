@@ -122,6 +122,7 @@ export default function UsersPage() {
   const [deleteTarget, setDeleteTarget] = useState<UserRow | null>(null);
   const [sessionPasswords, setSessionPasswords] = useState<Record<string, string>>({});
   const [credModal, setCredModal] = useState<{
+    id?: string;
     full_name: string;
     email: string;
     password?: string;
@@ -130,6 +131,11 @@ export default function UsersPage() {
     division?: string | null;
     zone?: string | null;
   } | null>(null);
+  const [credPasswordInput, setCredPasswordInput] = useState("");
+  const [savingCredPwd, setSavingCredPwd] = useState(false);
+  const [credPwdNotice, setCredPwdNotice] = useState<{ type: "ok" | "err"; text: string } | null>(
+    null
+  );
   const [credMessage, setCredMessage] = useState("");
   const [copiedCred, setCopiedCred] = useState(false);
 
@@ -239,6 +245,36 @@ export default function UsersPage() {
       );
     }
     setLoading(false);
+  };
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem("induccion_admin_cred_pwds");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          setSessionPasswords(parsed);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const persistSessionPassword = (userId: string | undefined, pwd: string) => {
+    if (!userId || !pwd) return;
+    setSessionPasswords((prev) => {
+      const next = { ...prev, [userId]: pwd };
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem("induccion_admin_cred_pwds", JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+      }
+      return next;
+    });
   };
 
   useEffect(() => {
@@ -505,6 +541,7 @@ export default function UsersPage() {
   };
 
   const buildCredentialMessage = (info: {
+    id?: string;
     full_name: string;
     email: string;
     password?: string;
@@ -543,6 +580,7 @@ export default function UsersPage() {
   };
 
   const openCredModal = (info: {
+    id?: string;
     full_name: string;
     email: string;
     password?: string;
@@ -551,9 +589,71 @@ export default function UsersPage() {
     division?: string | null;
     zone?: string | null;
   }) => {
-    setCredModal(info);
-    setCredMessage(buildCredentialMessage(info));
+    const resolvedPwd =
+      info.password ||
+      (info.id ? sessionPasswords[info.id] : undefined) ||
+      (info.role === "divisional_head" && info.staff_code
+        ? `${info.staff_code}@2026`
+        : "");
+    const enriched = { ...info, password: resolvedPwd || undefined };
+    setCredModal(enriched);
+    setCredPasswordInput(resolvedPwd || "");
+    setCredPwdNotice(null);
+    setCredMessage(buildCredentialMessage(enriched));
     setCopiedCred(false);
+  };
+
+  const handleCredPasswordInputChange = (nextPwd: string) => {
+    setCredPasswordInput(nextPwd);
+    setCredPwdNotice(null);
+    if (credModal) {
+      const updatedInfo = { ...credModal, password: nextPwd.trim() || undefined };
+      setCredModal(updatedInfo);
+      setCredMessage(buildCredentialMessage(updatedInfo));
+    }
+  };
+
+  const generateRandomCredPassword = () => {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+    let rand = "";
+    for (let i = 0; i < 6; i++) {
+      rand += chars[Math.floor(Math.random() * chars.length)];
+    }
+    const gen = `Ind@${rand}`;
+    handleCredPasswordInputChange(gen);
+  };
+
+  const applyPasswordToAccount = async () => {
+    if (!credModal?.id || !credPasswordInput.trim() || !session?.access_token) return;
+    const newPwd = credPasswordInput.trim();
+    if (newPwd.length < 6) {
+      setCredPwdNotice({ type: "err", text: "Password must be at least 6 characters." });
+      return;
+    }
+    setSavingCredPwd(true);
+    setCredPwdNotice(null);
+    const res = await fetch("/api/admin/users", {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({ id: credModal.id, password: newPwd }),
+    });
+    const json = await res.json();
+    setSavingCredPwd(false);
+    if (!res.ok) {
+      setCredPwdNotice({ type: "err", text: json.error || "Failed to update password." });
+    } else {
+      persistSessionPassword(credModal.id, newPwd);
+      const updated = { ...credModal, password: newPwd };
+      setCredModal(updated);
+      setCredMessage(buildCredentialMessage(updated));
+      setCredPwdNotice({
+        type: "ok",
+        text: "Password updated on user's account and added to message.",
+      });
+    }
   };
 
   const copyCredentialMessage = async () => {
@@ -610,11 +710,12 @@ export default function UsersPage() {
           formParentId || (formRole === "divisional_head" ? json.id : null)
         );
         if (json.id && formPassword) {
-          setSessionPasswords((prev) => ({ ...prev, [json.id]: formPassword }));
+          persistSessionPassword(json.id, formPassword);
         }
         setFeedback({ type: "ok", text: `User ${formEmail} created successfully.` });
         setModalMode(null);
         openCredModal({
+          id: json.id,
           full_name: formName.trim(),
           email: formEmail.trim().toLowerCase(),
           password: formPassword,
@@ -658,8 +759,9 @@ export default function UsersPage() {
             formParentId || (formRole === "divisional_head" ? editingId : null)
           );
           if (formPassword) {
-            setSessionPasswords((prev) => ({ ...prev, [editingId]: formPassword }));
+            persistSessionPassword(editingId, formPassword);
             openCredModal({
+              id: editingId,
               full_name: formName.trim(),
               email: formEmail.trim().toLowerCase(),
               password: formPassword,
@@ -1126,6 +1228,7 @@ export default function UsersPage() {
                         title="Copy login credentials as message"
                         onClick={() =>
                           openCredModal({
+                            id: u.id,
                             full_name: u.full_name,
                             email: u.email,
                             password: sessionPasswords[u.id],
@@ -1320,6 +1423,7 @@ export default function UsersPage() {
                             title="Copy login credentials as message"
                             onClick={() =>
                               openCredModal({
+                                id: u.id,
                                 full_name: u.full_name,
                                 email: u.email,
                                 password: sessionPasswords[u.id],
@@ -2101,13 +2205,70 @@ export default function UsersPage() {
               </button>
             </div>
 
-            <div className="p-6 space-y-3">
+            <div className="p-6 space-y-4">
+              <div className="rounded-2xl border border-[#dce4df] bg-[#f8faf9] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                    <KeyRound size={14} className="text-forest" />
+                    Password for Message
+                  </label>
+                  {isSuperAdmin && serverApiReady && credModal.id && (
+                    <button
+                      type="button"
+                      onClick={generateRandomCredPassword}
+                      className="text-[11px] font-semibold text-forest hover:underline"
+                    >
+                      Generate Random
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={credPasswordInput}
+                    onChange={(e) => handleCredPasswordInputChange(e.target.value)}
+                    placeholder="Type existing password or set a new one..."
+                    className="input flex-1 min-w-[170px] py-1.5 font-mono text-xs"
+                  />
+                  {isSuperAdmin && serverApiReady && credModal.id && (
+                    <button
+                      type="button"
+                      disabled={savingCredPwd || credPasswordInput.trim().length < 6}
+                      onClick={applyPasswordToAccount}
+                      className="btn py-1.5 px-3 text-xs whitespace-nowrap"
+                      title="Save this password directly to the user's login account"
+                    >
+                      {savingCredPwd ? "Updating…" : "Set & Apply"}
+                    </button>
+                  )}
+                </div>
+
+                {!credPasswordInput.trim() && (
+                  <p className="text-[11px] text-amber-800">
+                    Existing passwords are encrypted in Auth. Type the password above to include it in the message, or click <strong>Generate Random</strong> + <strong>Set &amp; Apply</strong> to reset it immediately.
+                  </p>
+                )}
+
+                {credPwdNotice && (
+                  <div
+                    className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold ${
+                      credPwdNotice.type === "ok"
+                        ? "bg-emerald-100 text-emerald-900"
+                        : "bg-red-100 text-red-800"
+                    }`}
+                  >
+                    {credPwdNotice.text}
+                  </div>
+                )}
+              </div>
+
               <p className="text-xs text-slate-500">
                 Copy this formatted message to send via WhatsApp, SMS, or email (you can
                 edit the text before copying).
               </p>
               <textarea
-                rows={12}
+                rows={11}
                 value={credMessage}
                 onChange={(e) => setCredMessage(e.target.value)}
                 className="input font-mono text-xs leading-relaxed"
@@ -2313,6 +2474,7 @@ export default function UsersPage() {
                             title="Copy login credentials"
                             onClick={() =>
                               openCredModal({
+                                id: su.id,
                                 full_name: su.full_name,
                                 email: su.email,
                                 password: sessionPasswords[su.id],
