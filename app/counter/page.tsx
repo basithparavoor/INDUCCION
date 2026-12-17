@@ -30,7 +30,20 @@ import {
   Shield,
   UserPlus,
   GraduationCap,
+  UsersRound,
+  Building,
 } from "lucide-react";
+
+type CounterDeskRow = {
+  id?: string;
+  counter_code: string;
+  counter_name: string;
+  account_user_id: string | null;
+  staff_1_name: string | null;
+  staff_2_name: string | null;
+  venue: string | null;
+  notes?: string | null;
+};
 
 type ExtraFieldDef = {
   key: string;
@@ -70,8 +83,15 @@ export default function ArrivalFeeCounterPage() {
   const canEditCounter = can("counter", "edit") || can("counter", "create") || isCounterRole;
 
   const [students, setStudents] = useState<any[]>([]);
-  const [teams, setTeams] = useState<{ id: string; code: string; name: string }[]>([]);
+  const [teams, setTeams] = useState<
+    { id: string; code: string; name: string; max_capacity?: number | null; display_order?: number | null }[]
+  >([]);
   const [dorms, setDorms] = useState<{ id: string; room_name: string }[]>([]);
+  const [counterDesks, setCounterDesks] = useState<CounterDeskRow[]>([]);
+  const [counterUsers, setCounterUsers] = useState<{ id: string; full_name: string; email: string | null; role: string }[]>([]);
+  const [desksOpen, setDesksOpen] = useState(false);
+  const [editDesks, setEditDesks] = useState<CounterDeskRow[]>([]);
+  const [savingDesks, setSavingDesks] = useState(false);
   const [campFeeAmount, setCampFeeAmount] = useState<number>(0);
   const [campFeeRequired, setCampFeeRequired] = useState<boolean>(false);
   const [extraFields, setExtraFields] = useState<ExtraFieldDef[]>([]);
@@ -135,24 +155,69 @@ export default function ArrivalFeeCounterPage() {
 
   const loadData = async () => {
     setLoading(true);
-    const [{ data: st }, { data: tm }, { data: dm }, { data: camp }] = await Promise.all([
+    const [
+      { data: st },
+      { data: tm },
+      { data: dm },
+      { data: camp },
+      { data: cd, error: cdErr },
+      { data: cu },
+    ] = await Promise.all([
       supabase
         .from("students")
         .select("*")
         .eq("archived", false)
         .order("full_name"),
-      supabase.from("teams").select("id,code,name").order("code"),
+      supabase.from("teams").select("*").order("code"),
       supabase.from("dormitories").select("id,room_name").order("display_order"),
       supabase
         .from("camps")
         .select("camp_fee_amount,camp_fee_required,arrival_extra_fields")
         .eq("code", "INDUCCION-2026")
         .maybeSingle(),
+      supabase.from("counter_desks").select("*").order("counter_code"),
+      supabase
+        .from("profiles")
+        .select("id,full_name,email,role")
+        .eq("active", true)
+        .not("role", "in", "(divisional_head,sub_user)")
+        .order("full_name"),
     ]);
 
     setStudents(st || []);
-    setTeams(tm || []);
+    const sortedTeams = ((tm as any[]) || []).sort((a, b) => {
+      const oa = Number(a.display_order ?? 999);
+      const ob = Number(b.display_order ?? 999);
+      if (oa !== ob) return oa - ob;
+      return String(a.code || "").localeCompare(String(b.code || ""), undefined, {
+        numeric: true,
+      });
+    });
+    setTeams(sortedTeams);
     setDorms(dm || []);
+    if (!cdErr && Array.isArray(cd) && cd.length > 0) {
+      setCounterDesks(cd as CounterDeskRow[]);
+    } else {
+      setCounterDesks([
+        {
+          counter_code: "C01",
+          counter_name: "Counter 1",
+          account_user_id: null,
+          staff_1_name: "",
+          staff_2_name: "",
+          venue: "MAIN GATE",
+        },
+        {
+          counter_code: "C02",
+          counter_name: "Counter 2",
+          account_user_id: null,
+          staff_1_name: "",
+          staff_2_name: "",
+          venue: "MAIN GATE",
+        },
+      ]);
+    }
+    setCounterUsers((cu as any[]) || []);
     if (camp) {
       setCampFeeAmount(Number(camp.camp_fee_amount || 0));
       setCampFeeRequired(Boolean(camp.camp_fee_required));
@@ -187,6 +252,39 @@ export default function ArrivalFeeCounterPage() {
     () => new Map(dorms.map((d) => [d.id, d.room_name])),
     [dorms]
   );
+
+  const counterUserMap = useMemo(
+    () => new Map(counterUsers.map((u) => [u.id, u])),
+    [counterUsers]
+  );
+
+  const teamMemberCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    students.forEach((s) => {
+      if (s.team_id) map.set(s.team_id, (map.get(s.team_id) || 0) + 1);
+    });
+    return map;
+  }, [students]);
+
+  const ensureAutoTeamFallback = async (updatedStudent: any) => {
+    if (!updatedStudent?.arrived || updatedStudent?.team_id || !teams.length) {
+      return updatedStudent;
+    }
+    const target = teams.find((t) => {
+      const cap = Number.isFinite(Number(t.max_capacity)) ? Number(t.max_capacity) : 20;
+      const cur = teamMemberCounts.get(t.id) || 0;
+      return cur < cap;
+    });
+    if (!target) return updatedStudent;
+    const { data, error } = await supabase
+      .from("students")
+      .update({ team_id: target.id })
+      .eq("id", updatedStudent.id)
+      .select("*")
+      .single();
+    if (!error && data) return data;
+    return { ...updatedStudent, team_id: target.id };
+  };
 
   const divisionOptions = useMemo(() => {
     const s = new Set<string>();
@@ -365,16 +463,19 @@ export default function ArrivalFeeCounterPage() {
           });
           return;
         }
-        const updated = data || { ...match, arrived: true };
+        let updated = data || { ...match, arrived: true };
+        updated = await ensureAutoTeamFallback(updated);
         setStudents((prev) => prev.map((x) => (x.id === match.id ? { ...x, ...updated } : x)));
         const dormRoom = updated.dormitory_id ? dormMap.get(updated.dormitory_id) || "" : "";
         const seatText = updated.dorm_seat_no ? ` · ${dormRoom ? `${dormRoom} ` : ""}(${updated.dorm_seat_no})` : "";
-        const okMsg = `${updated.full_name} marked Arrived${seatText}.`;
+        const assignedTeamLabel = updated.team_id ? teamMap.get(updated.team_id) || "" : "";
+        const teamText = assignedTeamLabel ? ` · Team: ${assignedTeamLabel}` : "";
+        const okMsg = `${updated.full_name} marked Arrived${seatText}${teamText}.`;
         setFeedback({ type: "ok", text: okMsg });
         setCamScanFeedback({ type: "ok", studentName: updated.full_name, text: okMsg });
         announceScanResult({
           kind: "ok",
-          speech: `${updated.full_name}. Arrived${updated.dorm_seat_no ? `, seat ${updated.dorm_seat_no}` : ""}`,
+          speech: `${updated.full_name}. Arrived${updated.dorm_seat_no ? `, seat ${updated.dorm_seat_no}` : ""}${assignedTeamLabel ? `, ${assignedTeamLabel}` : ""}`,
           audioEnabled: scanAudioVoice,
           voiceEnabled: scanAudioVoice,
         });
@@ -468,7 +569,7 @@ export default function ArrivalFeeCounterPage() {
       return;
     }
 
-    const updated = data || {
+    let updated = data || {
       ...(activeStudent || {}),
       full_name: fName.trim(),
       arrived: fMarkArrived,
@@ -476,9 +577,13 @@ export default function ArrivalFeeCounterPage() {
       fee_amount: fFeePaid ? Number(fFeeAmount || campFeeAmount || 0) : null,
       fee_payment_mode: fPaymentMode,
     };
+    updated = await ensureAutoTeamFallback(updated);
 
     const dormSuffix = updated.dorm_seat_no
       ? ` · Dorm: ${dormMap.get(updated.dormitory_id) || "Assigned"} (${updated.dorm_seat_no})`
+      : "";
+    const teamSuffix = updated.team_id
+      ? ` · Team: ${teamMap.get(updated.team_id) || "Assigned"}`
       : "";
 
     setFeedback({
@@ -487,8 +592,8 @@ export default function ArrivalFeeCounterPage() {
         modalMode === "register"
           ? `Registered ${updated.full_name} (${updated.registration_no || "ID generated"})${
               fExamRequired ? " · Entrance Exam Pending" : ""
-            }${dormSuffix}.`
-          : `${updated.full_name} saved${updated.arrived ? " & marked Arrived" : ""}${dormSuffix}${
+            }${dormSuffix}${teamSuffix}.`
+          : `${updated.full_name} saved${updated.arrived ? " & marked Arrived" : ""}${dormSuffix}${teamSuffix}${
               updated.fee_paid ? ` · Fee Receipt ${updated.fee_receipt_no || ""}` : ""
             }.`,
     });
@@ -499,6 +604,75 @@ export default function ArrivalFeeCounterPage() {
     if (updated.fee_paid) {
       setReceiptStudent(updated);
     }
+  };
+
+  const openDesksModal = () => {
+    const base =
+      counterDesks.length >= 2
+        ? counterDesks.slice(0, 2)
+        : [
+            {
+              counter_code: "C01",
+              counter_name: "Counter 1",
+              account_user_id: null,
+              staff_1_name: "",
+              staff_2_name: "",
+              venue: "MAIN GATE",
+            },
+            {
+              counter_code: "C02",
+              counter_name: "Counter 2",
+              account_user_id: null,
+              staff_1_name: "",
+              staff_2_name: "",
+              venue: "MAIN GATE",
+            },
+          ];
+    setEditDesks(base.map((d) => ({ ...d })));
+    setDesksOpen(true);
+  };
+
+  const saveDesksSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingDesks(true);
+    for (const d of editDesks) {
+      const payload = {
+        counter_code: d.counter_code,
+        counter_name: d.counter_name.trim() || d.counter_code,
+        account_user_id: d.account_user_id || null,
+        staff_1_name: (d.staff_1_name || "").trim() || null,
+        staff_2_name: (d.staff_2_name || "").trim() || null,
+        venue: (d.venue || "").trim() || "MAIN GATE",
+        notes: "2 staffs sharing 1 counter account · Open walk-in queue for all students",
+      };
+      if (d.id) {
+        const { error } = await supabase
+          .from("counter_desks")
+          .update(payload)
+          .eq("id", d.id);
+        if (error) {
+          setSavingDesks(false);
+          setFeedback({ type: "err", text: error.message });
+          return;
+        }
+      } else {
+        const { error } = await supabase
+          .from("counter_desks")
+          .upsert(payload, { onConflict: "camp_id,counter_code" });
+        if (error) {
+          setSavingDesks(false);
+          setFeedback({ type: "err", text: error.message });
+          return;
+        }
+      }
+    }
+    setSavingDesks(false);
+    setDesksOpen(false);
+    setFeedback({
+      type: "ok",
+      text: "Updated the 2 Registration Counters (2 staffs per counter, 1 shared account each).",
+    });
+    await loadData();
   };
 
   // Admin Counter Setup
@@ -609,9 +783,14 @@ export default function ArrivalFeeCounterPage() {
             </button>
           )}
           {isAdmin && (
-            <button type="button" onClick={openConfigModal} className="btn-secondary">
-              <Settings2 size={15} /> Fee &amp; Required Fields
-            </button>
+            <>
+              <button type="button" onClick={openDesksModal} className="btn-secondary">
+                <Building size={15} /> 2 Counters Setup
+              </button>
+              <button type="button" onClick={openConfigModal} className="btn-secondary">
+                <Settings2 size={15} /> Fee &amp; Required Fields
+              </button>
+            </>
           )}
           <button type="button" onClick={loadData} disabled={loading} className="btn-secondary">
             <RefreshCw size={15} className={loading ? "animate-spin" : ""} /> Refresh
@@ -621,6 +800,59 @@ export default function ArrivalFeeCounterPage() {
               <UserPlus size={15} /> Register New Student
             </button>
           )}
+        </div>
+      </div>
+
+      {/* 2 Counters Open Queue Banner */}
+      <div className="card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            <UsersRound size={16} className="text-forest" />
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+              2 Registration Counters · Open Walk-In Queue
+            </span>
+          </div>
+          <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-[11px] font-semibold text-forest">
+            Any student can meet either counter · Auto-assigns Team (max 20) &amp; Dorm on arrival
+          </span>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {counterDesks.slice(0, 2).map((dk) => {
+            const acc = dk.account_user_id ? counterUserMap.get(dk.account_user_id) : null;
+            const isMine = Boolean(dk.account_user_id && dk.account_user_id === profile?.id);
+            const staffs = [dk.staff_1_name, dk.staff_2_name].filter(Boolean).join(" & ");
+            return (
+              <div
+                key={dk.counter_code}
+                className={`rounded-xl border px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                  isMine
+                    ? "border-emerald-300 bg-emerald-50/70"
+                    : "border-[#e3eae6] bg-[#f8faf9]"
+                }`}
+              >
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-forest px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                      {dk.counter_code}
+                    </span>
+                    <span className="font-bold text-slate-900">{dk.counter_name}</span>
+                    {isMine && (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                        Your Counter
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1 text-slate-600">
+                    Staffs (2): <strong className="text-slate-900">{staffs || "Not named yet"}</strong>
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Shared Account: <strong>{acc ? `${acc.full_name} (${acc.email || ""})` : "Unassigned"}</strong>
+                    {dk.venue ? ` · ${dk.venue}` : ""}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -943,6 +1175,16 @@ export default function ArrivalFeeCounterPage() {
                     </span>
                   </div>
                 )}
+                {st.team_id && (
+                  <div className="col-span-2">
+                    <span className="text-[10px] uppercase text-slate-400 block">
+                      Auto-Assigned Team
+                    </span>
+                    <span className="font-semibold text-forest">
+                      {teamMap.get(st.team_id) || "Assigned"}
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap gap-2">
@@ -1045,6 +1287,11 @@ export default function ArrivalFeeCounterPage() {
                       <div className="mt-1 text-[11px] font-semibold text-forest">
                         {dormMap.get(st.dormitory_id) || "Dorm"} ·{" "}
                         <span className="font-mono">{st.dorm_seat_no}</span>
+                      </div>
+                    )}
+                    {st.team_id && (
+                      <div className="mt-0.5 text-[11px] font-semibold text-teal-800">
+                        Team: {teamMap.get(st.team_id) || "Assigned"}
                       </div>
                     )}
                   </td>
@@ -1383,24 +1630,44 @@ export default function ArrivalFeeCounterPage() {
                   </label>
                 </div>
 
-                {/* Read-Only Dormitory & Seat Allocation Display */}
-                <div className="rounded-xl border border-[#d6e2dc] bg-white px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div>
-                    <span className="font-bold text-slate-700">Dormitory &amp; Seat:</span>{" "}
-                    {activeStudent?.dorm_seat_no ? (
-                      <span className="font-semibold text-forest">
-                        {dormMap.get(activeStudent.dormitory_id) || "Assigned Dorm"} ·{" "}
-                        <span className="font-mono">{activeStudent.dorm_seat_no}</span>
-                      </span>
-                    ) : (
-                      <span className="text-slate-500">
-                        Auto-assigned sequentially when marked Arrived
-                      </span>
-                    )}
+                {/* Read-Only Dormitory & Team Auto-Allocation Display */}
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="rounded-xl border border-[#d6e2dc] bg-white px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="font-bold text-slate-700">Dormitory &amp; Seat:</span>{" "}
+                      {activeStudent?.dorm_seat_no ? (
+                        <span className="font-semibold text-forest">
+                          {dormMap.get(activeStudent.dormitory_id) || "Assigned Dorm"} ·{" "}
+                          <span className="font-mono">{activeStudent.dorm_seat_no}</span>
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">
+                          Auto-assigned sequentially when marked Arrived
+                        </span>
+                      )}
+                    </div>
+                    <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-500">
+                      Auto
+                    </span>
                   </div>
-                  <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-500">
-                    Read-Only at Counter
-                  </span>
+
+                  <div className="rounded-xl border border-[#d6e2dc] bg-white px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="font-bold text-slate-700">Assigned Team:</span>{" "}
+                      {activeStudent?.team_id ? (
+                        <span className="font-semibold text-forest">
+                          {teamMap.get(activeStudent.team_id) || "Assigned"}
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">
+                          Auto-assigned on arrival (fills 20 per team)
+                        </span>
+                      )}
+                    </div>
+                    <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-500">
+                      Auto (20)
+                    </span>
+                  </div>
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-3 items-end">
@@ -1481,6 +1748,153 @@ export default function ArrivalFeeCounterPage() {
                     : "Save Details"}
                 </button>
               </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Admin 2 Counters Setup Modal */}
+      {desksOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={saveDesksSettings}
+            className="card my-auto flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden shadow-2xl"
+          >
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  2 Registration Counters Setup
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Each counter has 2 staffs sharing 1 login account. Any student can report at either counter.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDesksOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4">
+              {editDesks.map((dk, idx) => (
+                <div
+                  key={dk.counter_code}
+                  className="rounded-2xl border border-[#dce4df] bg-[#f8faf9] p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="rounded bg-forest px-2 py-0.5 font-mono text-xs font-bold text-white">
+                      {dk.counter_code}
+                    </span>
+                    <span className="text-[11px] font-semibold text-teal-800">
+                      1 Shared Account · 2 Staffs
+                    </span>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Counter Name
+                      <input
+                        className="input mt-1"
+                        value={dk.counter_name}
+                        onChange={(e) =>
+                          setEditDesks((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, counter_name: e.target.value } : row
+                            )
+                          )
+                        }
+                      />
+                    </label>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Venue / Location
+                      <input
+                        className="input mt-1"
+                        value={dk.venue || ""}
+                        onChange={(e) =>
+                          setEditDesks((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, venue: e.target.value } : row
+                            )
+                          )
+                        }
+                        placeholder="MAIN GATE"
+                      />
+                    </label>
+                  </div>
+
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Shared Counter Account (1 Login for Both Staffs)
+                    <select
+                      className="input mt-1"
+                      value={dk.account_user_id || ""}
+                      onChange={(e) =>
+                        setEditDesks((prev) =>
+                          prev.map((row, i) =>
+                            i === idx ? { ...row, account_user_id: e.target.value || null } : row
+                          )
+                        )
+                      }
+                    >
+                      <option value="">Select Counter Login Account...</option>
+                      {counterUsers.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.full_name} ({u.role === "registration" ? "Counter Staff" : u.role.replaceAll("_", " ")})
+                          {u.email ? ` · ${u.email}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Staff 1 Name
+                      <input
+                        className="input mt-1"
+                        value={dk.staff_1_name || ""}
+                        onChange={(e) =>
+                          setEditDesks((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, staff_1_name: e.target.value } : row
+                            )
+                          )
+                        }
+                        placeholder="First staff sitting at counter"
+                      />
+                    </label>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Staff 2 Name
+                      <input
+                        className="input mt-1"
+                        value={dk.staff_2_name || ""}
+                        onChange={(e) =>
+                          setEditDesks((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, staff_2_name: e.target.value } : row
+                            )
+                          )
+                        }
+                        placeholder="Second staff sharing account"
+                      />
+                    </label>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex shrink-0 justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setDesksOpen(false)}
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={savingDesks} className="btn">
+                {savingDesks ? "Saving..." : "Save 2 Counters"}
+              </button>
             </div>
           </form>
         </div>

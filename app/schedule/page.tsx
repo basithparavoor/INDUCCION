@@ -74,6 +74,16 @@ type SessionRow = {
   created_at?: string;
 };
 
+type CounterDeskRow = {
+  id?: string;
+  counter_code: string;
+  counter_name: string;
+  account_user_id: string | null;
+  staff_1_name: string | null;
+  staff_2_name: string | null;
+  venue: string | null;
+};
+
 function getSessionKind(s: SessionRow): SessionKind {
   if (s.session_kind === "counter_staff") return "counter_staff";
   if (s.session_kind === "non_teaching") return "non_teaching";
@@ -118,6 +128,8 @@ export default function Schedule() {
   const [teams, setTeams] = useState<TeamRow[]>([]);
   const [users, setUsers] = useState<StaffUser[]>([]);
   const [periods, setPeriods] = useState<PeriodSummary[]>([]);
+  const [counterDesks, setCounterDesks] = useState<CounterDeskRow[]>([]);
+  const [editCounterDesks, setEditCounterDesks] = useState<CounterDeskRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(
     null
@@ -159,24 +171,30 @@ export default function Schedule() {
 
   const loadData = async () => {
     setLoading(true);
-    const [{ data: sess, error }, { data: tms }, { data: profs }, { data: pers }] =
-      await Promise.all([
-        supabase
-          .from("sessions")
-          .select("*")
-          .order("session_date", { ascending: true })
-          .order("start_time", { ascending: true }),
-        supabase.from("teams").select("id,code,name").order("code"),
-        supabase
-          .from("profiles")
-          .select("id,full_name,email,role,permissions")
-          .eq("active", true)
-          .not("role", "in", "(divisional_head,sub_user)")
-          .order("full_name"),
-        supabase
-          .from("camp_periods")
-          .select("id,session_id,team_id,teacher_id,teacher_ids,teacher_name,venue,subject,is_joint"),
-      ]);
+    const [
+      { data: sess, error },
+      { data: tms },
+      { data: profs },
+      { data: pers },
+      { data: cds, error: cdErr },
+    ] = await Promise.all([
+      supabase
+        .from("sessions")
+        .select("*")
+        .order("session_date", { ascending: true })
+        .order("start_time", { ascending: true }),
+      supabase.from("teams").select("id,code,name").order("code"),
+      supabase
+        .from("profiles")
+        .select("id,full_name,email,role,permissions")
+        .eq("active", true)
+        .not("role", "in", "(divisional_head,sub_user)")
+        .order("full_name"),
+      supabase
+        .from("camp_periods")
+        .select("id,session_id,team_id,teacher_id,teacher_ids,teacher_name,venue,subject,is_joint"),
+      supabase.from("counter_desks").select("*").order("counter_code"),
+    ]);
 
     if (error) {
       setFeedback({ type: "err", text: error.message });
@@ -186,6 +204,28 @@ export default function Schedule() {
     setTeams((tms as TeamRow[]) || []);
     setUsers((profs as StaffUser[]) || []);
     setPeriods((pers as PeriodSummary[]) || []);
+    if (!cdErr && Array.isArray(cds) && cds.length > 0) {
+      setCounterDesks(cds as CounterDeskRow[]);
+    } else {
+      setCounterDesks([
+        {
+          counter_code: "C01",
+          counter_name: "Counter 1",
+          account_user_id: null,
+          staff_1_name: "",
+          staff_2_name: "",
+          venue: "MAIN GATE",
+        },
+        {
+          counter_code: "C02",
+          counter_name: "Counter 2",
+          account_user_id: null,
+          staff_1_name: "",
+          staff_2_name: "",
+          venue: "MAIN GATE",
+        },
+      ]);
+    }
     setLoading(false);
   };
 
@@ -385,6 +425,7 @@ export default function Schedule() {
     setShowAllCounterCandidates(false);
     setLeadNameOverride("");
     setNotes("");
+    setEditCounterDesks(counterDesks.slice(0, 2).map((d) => ({ ...d })));
     setModalOpen(true);
   };
 
@@ -403,6 +444,7 @@ export default function Schedule() {
     setShowAllCounterCandidates(false);
     setLeadNameOverride(s.lead_name || "");
     setNotes(s.notes || "");
+    setEditCounterDesks(counterDesks.slice(0, 2).map((d) => ({ ...d })));
     setModalOpen(true);
   };
 
@@ -432,6 +474,23 @@ export default function Schedule() {
       .filter(Boolean)
       .join(", ");
 
+    const deskAccountIds = Array.from(
+      new Set([
+        ...editCounterDesks.map((d) => d.account_user_id).filter(Boolean) as string[],
+        ...jointTeacherIds,
+      ])
+    );
+    const deskSummaryLabel = editCounterDesks
+      .map((d) => {
+        const staffs = [d.staff_1_name, d.staff_2_name].filter(Boolean).join(" & ");
+        const accName = d.account_user_id ? userMap.get(d.account_user_id)?.full_name : "";
+        if (staffs) return `${d.counter_name}: ${staffs}`;
+        if (accName) return `${d.counter_name}: ${accName}`;
+        return null;
+      })
+      .filter(Boolean)
+      .join(" · ");
+
     const payload =
       sessionKind === "joint"
         ? {
@@ -457,8 +516,12 @@ export default function Schedule() {
             session_kind: "counter_staff",
             attendance_required: false,
             venue: venue.trim() || null,
-            joint_teacher_ids: jointTeacherIds,
-            lead_name: leadNameOverride.trim() || teacherNames || "Counter Staff",
+            joint_teacher_ids: deskAccountIds,
+            lead_name:
+              leadNameOverride.trim() ||
+              deskSummaryLabel ||
+              teacherNames ||
+              "2 Counters (2 Staffs each · Open Queue)",
             notes: notes.trim() || null,
           }
         : sessionKind === "non_teaching"
@@ -505,6 +568,27 @@ export default function Schedule() {
       });
       setSaving(false);
       return;
+    }
+
+    if (sessionKind === "counter_staff" && editCounterDesks.length > 0) {
+      for (const dk of editCounterDesks) {
+        const dkPayload = {
+          counter_code: dk.counter_code,
+          counter_name: dk.counter_name.trim() || dk.counter_code,
+          account_user_id: dk.account_user_id || null,
+          staff_1_name: (dk.staff_1_name || "").trim() || null,
+          staff_2_name: (dk.staff_2_name || "").trim() || null,
+          venue: venue.trim() || dk.venue || "MAIN GATE",
+          notes: "2 staffs sharing 1 counter account · Open walk-in queue for all students",
+        };
+        if (dk.id) {
+          await supabase.from("counter_desks").update(dkPayload).eq("id", dk.id);
+        } else {
+          await supabase
+            .from("counter_desks")
+            .upsert(dkPayload, { onConflict: "camp_id,counter_code" });
+        }
+      }
     }
 
     try {
@@ -1322,8 +1406,7 @@ export default function Schedule() {
                 {sessionKind === "counter_staff" && (
                   <div className="space-y-3 pt-2 border-t border-[#e3eae6]">
                     <div className="rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-[11px] font-medium text-teal-800">
-                      Held under <strong>Counter Staff</strong> for all students{" "}
-                      <strong>before teaming</strong>. Does not assign teachers or create team periods.
+                      <strong>2 Registration Counters (Open Queue · Before Teaming):</strong> Only 2 counters total — each counter has 2 staffs sharing 1 login account. Any student can walk up to either counter, and arrival auto-assigns teams (up to 20 per team).
                     </div>
 
                     <label className="block text-xs font-semibold text-slate-700">
@@ -1337,66 +1420,100 @@ export default function Schedule() {
                       />
                     </label>
 
-                    <div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                        <span className="text-xs font-semibold text-slate-700">
-                          Counter Staff Assigned (optional — {jointTeacherIds.length} selected)
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setShowAllCounterCandidates((v) => !v)}
-                            className="text-[11px] font-semibold text-forest hover:underline"
-                          >
-                            {showAllCounterCandidates ? "Counter roles only" : "Show all staff"}
-                          </button>
-                          <input
-                            type="text"
-                            value={teacherSearch}
-                            onChange={(e) => setTeacherSearch(e.target.value)}
-                            placeholder="Filter counter staff..."
-                            className="rounded-full border border-[#d6e0da] bg-white px-3 py-1 text-[11px] outline-none w-36"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="max-h-36 overflow-y-auto rounded-xl border border-[#dce4df] bg-white divide-y divide-[#eef2ef]">
-                        {counterStaffCandidates.map((u) => {
-                          const checked = jointTeacherIds.includes(u.id);
-                          return (
-                            <button
-                              key={u.id}
-                              type="button"
-                              onClick={() => toggleJointTeacher(u.id)}
-                              className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition ${
-                                checked ? "bg-mint-soft text-forest font-semibold" : "hover:bg-slate-50 text-slate-700"
-                              }`}
-                            >
-                              <span>
-                                {u.full_name}{" "}
-                                <span className="text-[10px] opacity-70 capitalize">
-                                  ({u.role === "registration" ? "Counter Staff" : u.role.replaceAll("_", " ")})
-                                </span>
-                              </span>
-                              {checked && <Check size={14} className="text-forest shrink-0" />}
-                            </button>
-                          );
-                        })}
-                        {!counterStaffCandidates.length && (
-                          <div className="p-3 text-center text-xs text-slate-400">
-                            No counter staff accounts found — session will be held under Counter Staff generally.
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {editCounterDesks.map((dk, idx) => (
+                        <div
+                          key={dk.counter_code}
+                          className="rounded-xl border border-[#dce4df] bg-white p-3 space-y-2"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="rounded bg-forest px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                              {dk.counter_code}
+                            </span>
+                            <span className="text-[10px] font-semibold text-teal-800">
+                              1 Account · 2 Staffs
+                            </span>
                           </div>
-                        )}
-                      </div>
+                          <input
+                            className="input py-1.5 text-xs font-semibold"
+                            value={dk.counter_name}
+                            onChange={(e) =>
+                              setEditCounterDesks((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx ? { ...row, counter_name: e.target.value } : row
+                                )
+                              )
+                            }
+                            placeholder={`Counter ${idx + 1}`}
+                          />
+                          <select
+                            className="input py-1.5 text-xs"
+                            value={dk.account_user_id || ""}
+                            onChange={(e) =>
+                              setEditCounterDesks((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx
+                                    ? { ...row, account_user_id: e.target.value || null }
+                                    : row
+                                )
+                              )
+                            }
+                          >
+                            <option value="">Shared Counter Account (optional)...</option>
+                            {counterStaffCandidates.map((u) => (
+                              <option key={u.id} value={u.id}>
+                                {u.full_name} ({u.role === "registration" ? "Counter" : u.role.replaceAll("_", " ")})
+                              </option>
+                            ))}
+                          </select>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <input
+                              className="input py-1.5 text-[11px]"
+                              value={dk.staff_1_name || ""}
+                              onChange={(e) =>
+                                setEditCounterDesks((prev) =>
+                                  prev.map((row, i) =>
+                                    i === idx ? { ...row, staff_1_name: e.target.value } : row
+                                  )
+                                )
+                              }
+                              placeholder="Staff 1 name"
+                            />
+                            <input
+                              className="input py-1.5 text-[11px]"
+                              value={dk.staff_2_name || ""}
+                              onChange={(e) =>
+                                setEditCounterDesks((prev) =>
+                                  prev.map((row, i) =>
+                                    i === idx ? { ...row, staff_2_name: e.target.value } : row
+                                  )
+                                )
+                              }
+                              placeholder="Staff 2 name"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span>Need other staff roles in the account picker?</span>
+                      <button
+                        type="button"
+                        onClick={() => setShowAllCounterCandidates((v) => !v)}
+                        className="font-semibold text-forest hover:underline"
+                      >
+                        {showAllCounterCandidates ? "Counter roles only" : "Show all staff"}
+                      </button>
                     </div>
 
                     <label className="block text-xs font-semibold text-slate-700">
-                      Counter Label (auto-filled or defaults to &quot;Counter Staff&quot;)
+                      Counter Summary Label (optional override)
                       <input
                         className="input mt-1.5"
                         value={leadNameOverride}
                         onChange={(e) => setLeadNameOverride(e.target.value)}
-                        placeholder="Counter Staff"
+                        placeholder="Auto-built from Counter 1 & Counter 2 staffs"
                       />
                     </label>
                   </div>
@@ -1656,11 +1773,40 @@ export default function Schedule() {
               </div>
 
               {getSessionKind(viewingSession) === "counter_staff" ? (
-                <div className="rounded-xl border border-teal-200 bg-teal-50 p-4 text-xs text-teal-800 space-y-1">
-                  <div className="font-bold">Pre-Teaming Counter Session</div>
-                  <p>
-                    Applies to all arriving students before team allocation. No teacher assignments or team periods are required.
-                  </p>
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-teal-200 bg-teal-50 p-4 text-xs text-teal-800 space-y-1">
+                    <div className="font-bold">2 Counters · Open Queue (Before Teaming)</div>
+                    <p>
+                      Only 2 counters are active (2 staffs per counter sharing 1 login account). Any arriving student can meet either counter, and teams auto-assign on arrival (up to 20 per team).
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    {counterDesks.slice(0, 2).map((dk) => {
+                      const acc = dk.account_user_id ? userMap.get(dk.account_user_id) : null;
+                      const staffs = [dk.staff_1_name, dk.staff_2_name].filter(Boolean).join(" & ");
+                      return (
+                        <div
+                          key={dk.counter_code}
+                          className="rounded-xl border border-[#e8eeea] bg-white px-4 py-3 text-xs space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-slate-900">
+                              {dk.counter_code} · {dk.counter_name}
+                            </span>
+                            <span className="rounded-full bg-mint-soft px-2 py-0.5 text-[10px] font-bold text-forest">
+                              1 Shared Account · 2 Staffs
+                            </span>
+                          </div>
+                          <div className="text-slate-600">
+                            Staffs: <strong className="text-slate-900">{staffs || "Not assigned yet"}</strong>
+                          </div>
+                          <div className="text-slate-500">
+                            Login Account: <strong>{acc ? `${acc.full_name} (${acc.email || ""})` : "Not linked yet"}</strong>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               ) : (
                 <>

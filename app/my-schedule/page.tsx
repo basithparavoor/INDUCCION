@@ -90,6 +90,7 @@ export default function MyScheduleAndDutiesPage() {
   const [allPeriods, setAllPeriods] = useState<any[]>([]);
   const [periods, setPeriods] = useState<any[]>([]);
   const [counterSessions, setCounterSessions] = useState<any[]>([]);
+  const [counterDesks, setCounterDesks] = useState<any[]>([]);
   const [halls, setHalls] = useState<any[]>([]);
   const [desks, setDesks] = useState<any[]>([]);
   const [myMarks, setMyMarks] = useState<any[]>([]);
@@ -114,6 +115,7 @@ export default function MyScheduleAndDutiesPage() {
       { data: dk },
       { data: att },
       { data: cs },
+      { data: cd, error: cdErr },
     ] = await Promise.all([
       supabase
         .from("staff_assignments")
@@ -150,6 +152,7 @@ export default function MyScheduleAndDutiesPage() {
         .eq("session_kind", "counter_staff")
         .order("session_date", { ascending: true })
         .order("start_time", { ascending: true }),
+      supabase.from("counter_desks").select("*").order("counter_code"),
     ]);
 
     const allTeams = tm || [];
@@ -175,6 +178,7 @@ export default function MyScheduleAndDutiesPage() {
     setAllPeriods(per || []);
     setPeriods(assignedPeriods);
     setCounterSessions(myCounterSessions);
+    setCounterDesks(!cdErr && Array.isArray(cd) ? cd : []);
     setHalls(hl || []);
     setDesks(dk || []);
     setMyMarks(att || []);
@@ -396,7 +400,7 @@ export default function MyScheduleAndDutiesPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-sm text-slate-900">{cs.title}</span>
                     <span className="rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-[11px] font-semibold text-teal-800">
-                      Counter Staff · All Students (Before Teaming)
+                      2 Counters · Open Queue (Before Teaming)
                     </span>
                   </div>
                   <div className="mt-1 text-xs text-slate-500 font-mono">
@@ -405,6 +409,26 @@ export default function MyScheduleAndDutiesPage() {
                     {cs.venue ? ` · Venue: ${cs.venue}` : ""}
                     {cs.lead_name && cs.lead_name !== "Counter Staff" ? ` · ${cs.lead_name}` : ""}
                   </div>
+                  {counterDesks.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-2 text-[11px]">
+                      {counterDesks.slice(0, 2).map((dk) => {
+                        const isMine = dk.account_user_id === profile?.id;
+                        const staffs = [dk.staff_1_name, dk.staff_2_name].filter(Boolean).join(" & ");
+                        return (
+                          <span
+                            key={dk.counter_code}
+                            className={`rounded-lg border px-2 py-0.5 font-semibold ${
+                              isMine
+                                ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                                : "border-[#dce4df] bg-[#f8faf9] text-slate-600"
+                            }`}
+                          >
+                            {dk.counter_code} ({dk.counter_name}): {staffs || "2 Staffs (1 Account)"}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
                 {canUseCounter && (
                   <Link href="/counter" className="btn-secondary py-1.5 px-3 text-xs">

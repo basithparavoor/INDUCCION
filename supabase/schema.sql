@@ -1941,3 +1941,363 @@ create policy "super_admin manage user_credentials_vault" on public.user_credent
 
 grant select, insert, update, delete on public.user_credentials_vault to authenticated;
 grant all on public.user_credentials_vault to service_role;
+
+-- =====================================================================
+-- 2 Registration Counters (2 Staffs per Counter, 1 Shared Account each)
+-- + Auto-Assign Teams on Arrival up to Team Capacity (default 20)
+-- =====================================================================
+
+create table if not exists public.counter_desks (
+  id uuid primary key default gen_random_uuid(),
+  camp_id uuid references public.camps(id) on delete cascade default public.default_camp_id(),
+  counter_code text not null,
+  counter_name text not null,
+  account_user_id uuid references public.profiles(id) on delete set null,
+  staff_1_name text,
+  staff_2_name text,
+  venue text default 'MAIN GATE',
+  notes text,
+  created_at timestamptz not null default now(),
+  unique (camp_id, counter_code)
+);
+
+alter table public.counter_desks enable row level security;
+
+drop policy if exists "staff read counter_desks" on public.counter_desks;
+create policy "staff read counter_desks" on public.counter_desks
+  for select to authenticated using (public.can_read_camp());
+
+drop policy if exists "admin manage counter_desks" on public.counter_desks;
+create policy "admin manage counter_desks" on public.counter_desks
+  for all to authenticated
+  using (
+    public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[])
+    or public.has_module_access('schedule','edit')
+  )
+  with check (
+    public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[])
+    or public.has_module_access('schedule','edit')
+  );
+
+grant select, insert, update, delete on public.counter_desks to authenticated;
+grant all on public.counter_desks to service_role;
+
+insert into public.counter_desks (camp_id, counter_code, counter_name, venue, notes)
+values
+  (public.default_camp_id(), 'C01', 'Counter 1', 'MAIN GATE', '2 staffs sharing 1 counter account · Open walk-in queue for all students'),
+  (public.default_camp_id(), 'C02', 'Counter 2', 'MAIN GATE', '2 staffs sharing 1 counter account · Open walk-in queue for all students')
+on conflict (camp_id, counter_code) do nothing;
+
+alter table public.teams
+  add column if not exists max_capacity integer not null default 20,
+  add column if not exists display_order integer not null default 1;
+
+-- Backfill display_order sequentially for existing teams if still 1
+with ordered_teams as (
+  select id, row_number() over (order by code asc, created_at asc) as rn
+  from public.teams
+)
+update public.teams t
+set display_order = o.rn
+from ordered_teams o
+where t.id = o.id and t.display_order = 1 and o.rn > 1;
+
+create or replace function public.auto_assign_student_team(p_student_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_student public.students;
+  v_team public.teams;
+  v_count integer;
+begin
+  perform pg_advisory_xact_lock(hashtext('team_auto_assign'));
+
+  select * into v_student from public.students where id = p_student_id;
+  if not found or v_student.team_id is not null or coalesce(v_student.archived, false) then
+    return;
+  end if;
+
+  for v_team in
+    select *
+    from public.teams t
+    where t.camp_id = coalesce(v_student.camp_id, public.default_camp_id())
+      and coalesce(t.max_capacity, 20) > 0
+    order by coalesce(t.display_order, 1) asc, t.code asc, t.created_at asc
+  loop
+    select count(*) into v_count
+    from public.students s
+    where s.team_id = v_team.id
+      and coalesce(s.archived, false) = false;
+
+    if v_count < coalesce(v_team.max_capacity, 20) then
+      update public.students
+      set team_id = v_team.id
+      where id = p_student_id;
+      return;
+    end if;
+  end loop;
+end;
+$$;
+
+create or replace function public.admin_auto_assign_pending_teams()
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_st record;
+  v_assigned integer := 0;
+begin
+  if not (
+    public.has_role(array['super_admin','camp_director','camp_coordinator','volunteer_coordinator']::public.app_role[])
+    or public.has_module_access('teams','edit')
+  ) then
+    raise exception 'Permission denied to auto-assign teams';
+  end if;
+
+  for v_st in
+    select id
+    from public.students
+    where arrived = true
+      and coalesce(archived, false) = false
+      and team_id is null
+    order by arrived_at asc nulls last, created_at asc
+  loop
+    perform public.auto_assign_student_team(v_st.id);
+    if exists (select 1 from public.students where id = v_st.id and team_id is not null) then
+      v_assigned := v_assigned + 1;
+    end if;
+  end loop;
+
+  return v_assigned;
+end;
+$$;
+
+create or replace function public.admin_reassign_student_team(
+  p_student_id uuid,
+  p_team_id uuid,
+  p_ignore_capacity boolean default false
+)
+returns public.students
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_team public.teams;
+  v_count integer;
+  v_row public.students;
+begin
+  if not (
+    public.has_role(array['super_admin','camp_director','camp_coordinator','volunteer_coordinator']::public.app_role[])
+    or public.has_module_access('teams','edit')
+    or public.has_module_access('students','edit')
+  ) then
+    raise exception 'Permission denied to reassign student team';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtext('team_auto_assign'));
+
+  if p_team_id is null then
+    update public.students
+    set team_id = null
+    where id = p_student_id
+    returning * into v_row;
+    return v_row;
+  end if;
+
+  select * into v_team from public.teams where id = p_team_id;
+  if not found then
+    raise exception 'Team not found';
+  end if;
+
+  if not p_ignore_capacity then
+    select count(*) into v_count
+    from public.students s
+    where s.team_id = p_team_id
+      and coalesce(s.archived, false) = false
+      and s.id <> p_student_id;
+    if v_count >= coalesce(v_team.max_capacity, 20) then
+      raise exception 'Team % (%) is already full (% / %)', v_team.code, v_team.name, v_count, v_team.max_capacity;
+    end if;
+  end if;
+
+  update public.students
+  set team_id = p_team_id
+  where id = p_student_id
+  returning * into v_row;
+
+  return v_row;
+end;
+$$;
+
+-- Ensure arrival check-in & on-spot registration auto-assign both Dorm Seat & Team (up to max_capacity)
+create or replace function public.process_counter_checkin(
+  p_student_id uuid,
+  p_student_updates jsonb default '{}'::jsonb,
+  p_arrival_data jsonb default '{}'::jsonb,
+  p_mark_arrived boolean default true,
+  p_fee_paid boolean default false,
+  p_fee_amount numeric default null,
+  p_fee_payment_mode text default null
+)
+returns public.students
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_row public.students;
+  v_receipt text;
+begin
+  if not (
+    public.has_role(array['super_admin','camp_director','camp_coordinator','registration']::public.app_role[])
+    or (
+      exists (
+        select 1 from public.profiles p
+        where p.id = auth.uid() and p.active = true and p.role not in ('divisional_head','sub_user')
+      )
+      and (public.has_module_access('attendance','edit') or public.has_module_access('students','edit'))
+    )
+  ) then
+    raise exception 'Permission denied for counter check-in';
+  end if;
+
+  select * into v_row from public.students where id = p_student_id for update;
+  if not found then
+    raise exception 'Student record not found';
+  end if;
+
+  if p_fee_paid then
+    v_receipt := coalesce(nullif(trim(v_row.fee_receipt_no), ''), 'RCP26-' || lpad(nextval('public.fee_receipt_seq')::text, 5, '0'));
+  else
+    v_receipt := null;
+  end if;
+
+  update public.students
+  set
+    full_name = case when p_student_updates ? 'full_name' then coalesce(nullif(trim(p_student_updates->>'full_name'), ''), full_name) else full_name end,
+    dob = case when p_student_updates ? 'dob' then nullif(trim(p_student_updates->>'dob'), '')::date else dob end,
+    gender = case when p_student_updates ? 'gender' then nullif(trim(p_student_updates->>'gender'), '') else gender end,
+    class_grade = case when p_student_updates ? 'class_grade' then nullif(trim(p_student_updates->>'class_grade'), '') else class_grade end,
+    institution = case when p_student_updates ? 'institution' then nullif(trim(p_student_updates->>'institution'), '') else institution end,
+    parent_name = case when p_student_updates ? 'parent_name' then nullif(trim(p_student_updates->>'parent_name'), '') else parent_name end,
+    parent_phone = case when p_student_updates ? 'parent_phone' then nullif(trim(p_student_updates->>'parent_phone'), '') else parent_phone end,
+    emergency_phone = case when p_student_updates ? 'emergency_phone' then nullif(trim(p_student_updates->>'emergency_phone'), '') else emergency_phone end,
+    division = case when p_student_updates ? 'division' then nullif(trim(p_student_updates->>'division'), '') else division end,
+    zone = case when p_student_updates ? 'zone' then nullif(trim(p_student_updates->>'zone'), '') else zone end,
+    team_id = case when p_student_updates ? 'team_id' then nullif(trim(p_student_updates->>'team_id'), '')::uuid else team_id end,
+    arrival_data = coalesce(arrival_data, '{}'::jsonb) || coalesce(p_arrival_data, '{}'::jsonb),
+    arrived = p_mark_arrived,
+    arrived_at = case when p_mark_arrived then coalesce(arrived_at, now()) else null end,
+    arrived_by = case when p_mark_arrived then coalesce(arrived_by, auth.uid()) else null end,
+    fee_paid = p_fee_paid,
+    fee_amount = case when p_fee_paid then coalesce(p_fee_amount, fee_amount, 0) else null end,
+    fee_paid_at = case when p_fee_paid then coalesce(fee_paid_at, now()) else null end,
+    fee_paid_by = case when p_fee_paid then coalesce(fee_paid_by, auth.uid()) else null end,
+    fee_payment_mode = case when p_fee_paid then coalesce(nullif(trim(p_fee_payment_mode), ''), 'Cash') else null end,
+    fee_receipt_no = v_receipt
+  where id = p_student_id
+  returning * into v_row;
+
+  if p_mark_arrived then
+    perform public.auto_assign_dorm_seat(p_student_id);
+    perform public.auto_assign_student_team(p_student_id);
+    select * into v_row from public.students where id = p_student_id;
+  end if;
+
+  return v_row;
+end;
+$$;
+
+create or replace function public.register_counter_student(
+  p_student jsonb,
+  p_arrival_data jsonb default '{}'::jsonb,
+  p_exam_required boolean default true,
+  p_mark_arrived boolean default false,
+  p_fee_paid boolean default false,
+  p_fee_amount numeric default null,
+  p_fee_payment_mode text default null
+)
+returns public.students
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_row public.students;
+  v_receipt text;
+  v_name text;
+begin
+  if not (
+    public.has_role(array['super_admin','camp_director','camp_coordinator','registration']::public.app_role[])
+    or (
+      exists (select 1 from public.profiles p where p.id = auth.uid() and p.active = true and p.role not in ('divisional_head','sub_user'))
+      and (public.has_module_access('students','create') or public.has_module_access('attendance','edit'))
+    )
+  ) then
+    raise exception 'Permission denied to register student at counter';
+  end if;
+
+  v_name := nullif(trim(p_student->>'full_name'), '');
+  if v_name is null then
+    raise exception 'Student full name is required';
+  end if;
+
+  if p_fee_paid then
+    v_receipt := 'RCP26-' || lpad(nextval('public.fee_receipt_seq')::text, 5, '0');
+  else
+    v_receipt := null;
+  end if;
+
+  insert into public.students (
+    full_name, dob, gender, class_grade, institution,
+    parent_name, parent_phone, emergency_phone, division, zone, team_id,
+    registered_by, status, registered_on_spot, exam_required, exam_status,
+    arrival_data, arrived, arrived_at, arrived_by,
+    fee_paid, fee_amount, fee_paid_at, fee_paid_by, fee_payment_mode, fee_receipt_no
+  ) values (
+    v_name,
+    nullif(trim(p_student->>'dob'), '')::date,
+    nullif(trim(p_student->>'gender'), ''),
+    nullif(trim(p_student->>'class_grade'), ''),
+    nullif(trim(p_student->>'institution'), ''),
+    nullif(trim(p_student->>'parent_name'), ''),
+    nullif(trim(p_student->>'parent_phone'), ''),
+    nullif(trim(p_student->>'emergency_phone'), ''),
+    nullif(trim(p_student->>'division'), ''),
+    nullif(trim(p_student->>'zone'), ''),
+    nullif(trim(p_student->>'team_id'), '')::uuid,
+    auth.uid(), 'pending', true, p_exam_required,
+    case when p_exam_required then 'pending' else 'not_required' end,
+    coalesce(p_arrival_data, '{}'::jsonb),
+    p_mark_arrived,
+    case when p_mark_arrived then now() else null end,
+    case when p_mark_arrived then auth.uid() else null end,
+    p_fee_paid,
+    case when p_fee_paid then coalesce(p_fee_amount, 0) else null end,
+    case when p_fee_paid then now() else null end,
+    case when p_fee_paid then auth.uid() else null end,
+    case when p_fee_paid then coalesce(nullif(trim(p_fee_payment_mode), ''), 'Cash') else null end,
+    v_receipt
+  ) returning * into v_row;
+
+  if p_mark_arrived then
+    perform public.auto_assign_dorm_seat(v_row.id);
+    perform public.auto_assign_student_team(v_row.id);
+    select * into v_row from public.students where id = v_row.id;
+  end if;
+
+  return v_row;
+end;
+$$;
+
+grant execute on function public.auto_assign_student_team(uuid) to authenticated;
+grant execute on function public.admin_auto_assign_pending_teams() to authenticated;
+grant execute on function public.admin_reassign_student_team(uuid, uuid, boolean) to authenticated;
+grant execute on function public.process_counter_checkin(uuid, jsonb, jsonb, boolean, boolean, numeric, text) to authenticated;
+grant execute on function public.register_counter_student(jsonb, jsonb, boolean, boolean, boolean, numeric, text) to authenticated;
