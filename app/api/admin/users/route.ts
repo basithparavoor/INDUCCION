@@ -65,16 +65,21 @@ export async function GET(req: NextRequest) {
   const check = await verifyCaller(req);
   if ("error" in check) return check.error;
 
-  const [{ data: usersPage, error: listErr }, { data: profiles }] = await Promise.all([
-    admin.auth.admin.listUsers({ perPage: 200 }),
-    admin.from("profiles").select("*").order("created_at", { ascending: false }),
-  ]);
+  const [{ data: usersPage, error: listErr }, { data: profiles }, { data: vaultRows }] =
+    await Promise.all([
+      admin.auth.admin.listUsers({ perPage: 200 }),
+      admin.from("profiles").select("*").order("created_at", { ascending: false }),
+      admin.from("user_credentials_vault").select("user_id,visible_password"),
+    ]);
 
   if (listErr) {
     return NextResponse.json({ error: listErr.message }, { status: 400 });
   }
 
   const profileMap = new Map((profiles || []).map((p: any) => [p.id, p]));
+  const vaultMap = new Map(
+    (vaultRows || []).map((v: any) => [v.user_id, v.visible_password])
+  );
   const combined = (usersPage?.users || []).map((u) => {
     const prof: any = profileMap.get(u.id);
     return {
@@ -88,6 +93,7 @@ export async function GET(req: NextRequest) {
       parent_user_id: prof?.parent_user_id || null,
       active: prof?.active ?? true,
       permissions: prof?.permissions || {},
+      visible_password: vaultMap.get(u.id) || null,
       last_sign_in_at: u.last_sign_in_at || null,
       created_at: prof?.created_at || u.created_at,
     };
@@ -199,6 +205,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: profErr.message }, { status: 400 });
   }
 
+  const vaultDb = getAdminClient() || userClient;
+  await vaultDb.from("user_credentials_vault").upsert({
+    user_id: signedUp.user.id,
+    visible_password: password,
+    updated_at: new Date().toISOString(),
+  });
+
   return NextResponse.json({ id: signedUp.user.id, email });
 }
 
@@ -257,6 +270,14 @@ export async function PATCH(req: NextRequest) {
     if (profErr) {
       return NextResponse.json({ error: profErr.message }, { status: 400 });
     }
+  }
+
+  if (body.password) {
+    await db.from("user_credentials_vault").upsert({
+      user_id: id,
+      visible_password: String(body.password),
+      updated_at: new Date().toISOString(),
+    });
   }
 
   return NextResponse.json({ ok: true });

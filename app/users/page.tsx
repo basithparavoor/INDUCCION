@@ -39,6 +39,8 @@ import {
   MessageSquareShare,
   MapPin,
   Search,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 
 type UserRow = {
@@ -52,6 +54,7 @@ type UserRow = {
   parent_user_id?: string | null;
   active: boolean;
   permissions: PartialPermissionMatrix;
+  visible_password?: string | null;
   last_sign_in_at?: string | null;
   created_at?: string;
 };
@@ -121,6 +124,9 @@ export default function UsersPage() {
 
   const [deleteTarget, setDeleteTarget] = useState<UserRow | null>(null);
   const [sessionPasswords, setSessionPasswords] = useState<Record<string, string>>({});
+  const [showAllPasswords, setShowAllPasswords] = useState(false);
+  const [revealedPwdIds, setRevealedPwdIds] = useState<Set<string>>(new Set());
+  const [copiedPwdId, setCopiedPwdId] = useState<string | null>(null);
   const [credModal, setCredModal] = useState<{
     id?: string;
     full_name: string;
@@ -221,13 +227,21 @@ export default function UsersPage() {
       }
     }
 
-    const { data, error } = await supabase
-      .from("profiles")
-      .select("*")
-      .order("created_at", { ascending: false });
+    const [{ data, error }, vaultRes] = await Promise.all([
+      supabase
+        .from("profiles")
+        .select("*")
+        .order("created_at", { ascending: false }),
+      isSuperAdmin
+        ? supabase.from("user_credentials_vault").select("user_id,visible_password")
+        : Promise.resolve({ data: [] as any[], error: null }),
+    ]);
     if (error) {
       setFeedback({ type: "err", text: error.message });
     } else {
+      const vaultMap = new Map(
+        (vaultRes?.data || []).map((v: any) => [v.user_id, v.visible_password])
+      );
       setUsers(
         (data || []).map((p: any) => ({
           id: p.id,
@@ -240,6 +254,7 @@ export default function UsersPage() {
           parent_user_id: p.parent_user_id || null,
           active: p.active,
           permissions: p.permissions || {},
+          visible_password: vaultMap.get(p.id) || null,
           created_at: p.created_at,
         }))
       );
@@ -540,6 +555,39 @@ export default function UsersPage() {
     else await loadDutiesAndCounts();
   };
 
+  const getVisiblePassword = (u: {
+    id: string;
+    role: string;
+    staff_code?: string | null;
+    visible_password?: string | null;
+  }): string => {
+    return (
+      u.visible_password ||
+      sessionPasswords[u.id] ||
+      (u.role === "divisional_head" && u.staff_code ? `${u.staff_code}@2026` : "")
+    );
+  };
+
+  const toggleRevealPwd = (uid: string) => {
+    setRevealedPwdIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(uid)) next.delete(uid);
+      else next.add(uid);
+      return next;
+    });
+  };
+
+  const copySinglePassword = async (uid: string, pwd: string) => {
+    if (!pwd) return;
+    try {
+      await navigator.clipboard.writeText(pwd);
+      setCopiedPwdId(uid);
+      setTimeout(() => setCopiedPwdId((cur) => (cur === uid ? null : cur)), 1800);
+    } catch {
+      setFeedback({ type: "err", text: "Clipboard copy blocked by browser." });
+    }
+  };
+
   const buildCredentialMessage = (info: {
     id?: string;
     full_name: string;
@@ -589,8 +637,10 @@ export default function UsersPage() {
     division?: string | null;
     zone?: string | null;
   }) => {
+    const userRow = info.id ? userById.get(info.id) : undefined;
     const resolvedPwd =
       info.password ||
+      userRow?.visible_password ||
       (info.id ? sessionPasswords[info.id] : undefined) ||
       (info.role === "divisional_head" && info.staff_code
         ? `${info.staff_code}@2026`
@@ -646,6 +696,9 @@ export default function UsersPage() {
       setCredPwdNotice({ type: "err", text: json.error || "Failed to update password." });
     } else {
       persistSessionPassword(credModal.id, newPwd);
+      setUsers((prev) =>
+        prev.map((u) => (u.id === credModal.id ? { ...u, visible_password: newPwd } : u))
+      );
       const updated = { ...credModal, password: newPwd };
       setCredModal(updated);
       setCredMessage(buildCredentialMessage(updated));
@@ -1097,11 +1150,27 @@ export default function UsersPage() {
         </div>
 
         {tab === "users" && (
-          <span className="rounded-full bg-mint-soft px-3 py-1 text-xs font-semibold text-forest">
-            {filteredUsers.length !== users.length
-              ? `Showing ${filteredUsers.length} of ${users.length} users`
-              : `${users.length} total accounts`}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowAllPasswords((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                  showAllPasswords
+                    ? "border-forest bg-forest text-white"
+                    : "border-[#dce4df] bg-white text-slate-700 hover:bg-mint-soft"
+                }`}
+              >
+                {showAllPasswords ? <EyeOff size={13} /> : <Eye size={13} />}
+                {showAllPasswords ? "Hide Passwords" : "Show All Passwords"}
+              </button>
+            )}
+            <span className="rounded-full bg-mint-soft px-3 py-1 text-xs font-semibold text-forest">
+              {filteredUsers.length !== users.length
+                ? `Showing ${filteredUsers.length} of ${users.length} users`
+                : `${users.length} total accounts`}
+            </span>
+          </div>
         )}
       </div>
 
@@ -1283,8 +1352,69 @@ export default function UsersPage() {
                     </span>
                   </div>
 
-                  {(u.division || u.zone || parentUser || u.role === "divisional_head") && (
+                  {(isSuperAdmin || u.division || u.zone || parentUser || u.role === "divisional_head") && (
                     <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#edf2ef] bg-[#f8faf9] p-3 text-xs">
+                      {isSuperAdmin && (() => {
+                        const pwd = getVisiblePassword(u);
+                        const isRevealed = showAllPasswords || revealedPwdIds.has(u.id);
+                        return (
+                          <div className="col-span-2 flex items-center justify-between gap-2 border-b border-[#e5ece8] pb-2 mb-0.5">
+                            <div className="min-w-0">
+                              <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                                Password
+                              </span>
+                              {pwd ? (
+                                <span className="font-mono text-xs font-semibold text-slate-900">
+                                  {isRevealed ? pwd : "••••••••"}
+                                </span>
+                              ) : (
+                                <span className="text-[11px] italic text-slate-400">
+                                  Not stored yet
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {pwd ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleRevealPwd(u.id)}
+                                    className="rounded-lg bg-white border border-[#dce4df] p-1.5 text-slate-600"
+                                    title={isRevealed ? "Hide password" : "Show password"}
+                                  >
+                                    {isRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => copySinglePassword(u.id, pwd)}
+                                    className="rounded-lg bg-white border border-[#dce4df] px-2 py-1 text-[11px] font-semibold text-forest"
+                                  >
+                                    {copiedPwdId === u.id ? "Copied" : "Copy"}
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openCredModal({
+                                      id: u.id,
+                                      full_name: u.full_name,
+                                      email: u.email,
+                                      role: u.role,
+                                      staff_code: u.staff_code,
+                                      division: u.division,
+                                      zone: u.zone,
+                                    })
+                                  }
+                                  className="rounded-lg bg-mint-soft px-2 py-1 text-[11px] font-semibold text-forest"
+                                >
+                                  Set Password
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
                       <div>
                         <span className="text-[10px] font-bold uppercase text-slate-400 block">
                           Division / Zone
@@ -1333,6 +1463,7 @@ export default function UsersPage() {
                 <tr>
                   <th>ID / Name</th>
                   <th>Email</th>
+                  {isSuperAdmin && <th>Password</th>}
                   <th>Role</th>
                   <th>Division / Zone</th>
                   <th>Reports To</th>
@@ -1359,6 +1490,60 @@ export default function UsersPage() {
                       <td className="font-mono text-xs text-slate-600">
                         {u.email || "—"}
                       </td>
+                      {isSuperAdmin && (() => {
+                        const pwd = getVisiblePassword(u);
+                        const isRevealed = showAllPasswords || revealedPwdIds.has(u.id);
+                        return (
+                          <td>
+                            {pwd ? (
+                              <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#dce4df] bg-[#f8faf9] px-2 py-1">
+                                <span className="font-mono text-xs font-semibold text-slate-800 select-all">
+                                  {isRevealed ? pwd : "••••••••"}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleRevealPwd(u.id)}
+                                  className="rounded p-0.5 text-slate-500 hover:text-forest"
+                                  title={isRevealed ? "Hide password" : "Show password"}
+                                >
+                                  {isRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => copySinglePassword(u.id, pwd)}
+                                  className="rounded p-0.5 text-slate-500 hover:text-forest"
+                                  title="Copy password"
+                                >
+                                  {copiedPwdId === u.id ? (
+                                    <Check size={13} className="text-emerald-600" />
+                                  ) : (
+                                    <Copy size={13} />
+                                  )}
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openCredModal({
+                                    id: u.id,
+                                    full_name: u.full_name,
+                                    email: u.email,
+                                    role: u.role,
+                                    staff_code: u.staff_code,
+                                    division: u.division,
+                                    zone: u.zone,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                                title="Set and save a visible password for this legacy account"
+                              >
+                                <KeyRound size={11} /> Set Password
+                              </button>
+                            )}
+                          </td>
+                        );
+                      })()}
                       <td>
                         <span className="inline-flex items-center gap-1.5 rounded-full border border-[#d6e2dc] bg-mint-soft px-2.5 py-0.5 text-xs font-semibold text-forest">
                           {rDef?.label || u.role.replaceAll("_", " ")}
@@ -1464,7 +1649,10 @@ export default function UsersPage() {
                 })}
                 {!filteredUsers.length && (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-sm text-slate-400">
+                    <td
+                      colSpan={isSuperAdmin ? 9 : 8}
+                      className="py-10 text-center text-sm text-slate-400"
+                    >
                       {loading ? "Loading users..." : "No users found."}
                     </td>
                   </tr>

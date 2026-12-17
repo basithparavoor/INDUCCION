@@ -1912,3 +1912,32 @@ grant execute on function public.save_written_exam_marks(uuid, numeric, text, te
 grant execute on function public.save_viva_marks(uuid, numeric, numeric, text, text) to authenticated;
 grant execute on function public.admin_set_final_pass_status(uuid[], text) to authenticated;
 grant execute on function public.admin_assign_students_to_campus(uuid, uuid[]) to authenticated;
+
+
+-- Super-Admin-Only Credentials Vault for visible user passwords in Admin Users tab
+create table if not exists public.user_credentials_vault (
+  user_id uuid primary key references public.profiles(id) on delete cascade,
+  visible_password text not null,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.user_credentials_vault enable row level security;
+
+drop policy if exists "super_admin manage user_credentials_vault" on public.user_credentials_vault;
+create policy "super_admin manage user_credentials_vault" on public.user_credentials_vault
+  for all to authenticated
+  using (
+    exists (
+      select 1 from public.profiles p
+      where p.id = auth.uid() and p.active = true and p.role::text = 'super_admin'
+    )
+  )
+  with check (
+    exists (
+      select 1 from public.profiles p
+      where p.id = auth.uid() and p.active = true and p.role::text = 'super_admin'
+    )
+  );
+
+grant select, insert, update, delete on public.user_credentials_vault to authenticated;
+grant all on public.user_credentials_vault to service_role;
