@@ -26,6 +26,7 @@ import {
   ArrowUpRight,
   Check,
   Utensils,
+  UserCheck,
 } from "lucide-react";
 
 const NON_TEACHING_PRESETS = [
@@ -55,7 +56,7 @@ type TeamRow = {
   name: string;
 };
 
-type SessionKind = "team" | "joint" | "non_teaching";
+type SessionKind = "team" | "joint" | "counter_staff" | "non_teaching";
 
 type SessionRow = {
   id: string;
@@ -74,6 +75,7 @@ type SessionRow = {
 };
 
 function getSessionKind(s: SessionRow): SessionKind {
+  if (s.session_kind === "counter_staff") return "counter_staff";
   if (s.session_kind === "non_teaching") return "non_teaching";
   if (s.session_kind === "joint" || s.is_joint) return "joint";
   return "team";
@@ -103,6 +105,7 @@ export default function Schedule() {
   const canEdit = can("schedule", "edit");
   const canDelete = can("schedule", "delete");
   const canExport = can("schedule", "export");
+  const canOpenCounter = can("counter", "view");
 
   const isAdmin =
     profile?.role === "super_admin" ||
@@ -139,6 +142,7 @@ export default function Schedule() {
   const [venue, setVenue] = useState("");
   const [jointTeacherIds, setJointTeacherIds] = useState<string[]>([]);
   const [teacherSearch, setTeacherSearch] = useState("");
+  const [showAllCounterCandidates, setShowAllCounterCandidates] = useState(false);
   const [leadNameOverride, setLeadNameOverride] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
@@ -218,6 +222,16 @@ export default function Schedule() {
       .eq("session_id", saved.id);
 
     const existing = existingRows || [];
+
+    if (kind === "counter_staff") {
+      if (existing.length > 0) {
+        await supabase
+          .from("camp_periods")
+          .delete()
+          .in("id", existing.map((r) => r.id));
+      }
+      return;
+    }
 
     if (kind === "non_teaching") {
       if (!attReq) {
@@ -368,6 +382,7 @@ export default function Schedule() {
     setVenue("");
     setJointTeacherIds([]);
     setTeacherSearch("");
+    setShowAllCounterCandidates(false);
     setLeadNameOverride("");
     setNotes("");
     setModalOpen(true);
@@ -385,6 +400,7 @@ export default function Schedule() {
     setVenue(s.venue || "");
     setJointTeacherIds(Array.isArray(s.joint_teacher_ids) ? s.joint_teacher_ids : []);
     setTeacherSearch("");
+    setShowAllCounterCandidates(false);
     setLeadNameOverride(s.lead_name || "");
     setNotes(s.notes || "");
     setModalOpen(true);
@@ -429,6 +445,20 @@ export default function Schedule() {
             venue: venue.trim() || null,
             joint_teacher_ids: jointTeacherIds,
             lead_name: leadNameOverride.trim() || teacherNames || null,
+            notes: notes.trim() || null,
+          }
+        : sessionKind === "counter_staff"
+        ? {
+            title: title.trim(),
+            session_date: sessionDate,
+            start_time: startTime || "09:00",
+            end_time: endTime || "10:00",
+            is_joint: false,
+            session_kind: "counter_staff",
+            attendance_required: false,
+            venue: venue.trim() || null,
+            joint_teacher_ids: jointTeacherIds,
+            lead_name: leadNameOverride.trim() || teacherNames || "Counter Staff",
             notes: notes.trim() || null,
           }
         : sessionKind === "non_teaching"
@@ -495,7 +525,9 @@ export default function Schedule() {
     setFeedback({
       type: "ok",
       text:
-        sessionKind === "non_teaching"
+        sessionKind === "counter_staff"
+          ? `${editingSession ? "Updated" : "Added"} Counter Staff session "${title.trim()}" for all students before teaming.`
+          : sessionKind === "non_teaching"
           ? `${editingSession ? "Updated" : "Added"} schedule block "${title.trim()}".`
           : sessionKind === "joint"
           ? `${editingSession ? "Updated" : "Created"} Joint Session "${title.trim()}" & synced 1 joint period for all teams.`
@@ -527,20 +559,26 @@ export default function Schedule() {
 
   const unlinkedSessionsCount = useMemo(
     () =>
-      sessions.filter(
-        (s) =>
-          getSessionKind(s) !== "non_teaching" &&
+      sessions.filter((s) => {
+        const k = getSessionKind(s);
+        return (
+          k !== "non_teaching" &&
+          k !== "counter_staff" &&
           (periodsBySession.get(s.id) || []).length === 0
-      ).length,
+        );
+      }).length,
     [sessions, periodsBySession]
   );
 
   const syncAllUnlinkedSessions = async () => {
-    const targets = sessions.filter(
-      (s) =>
-        getSessionKind(s) !== "non_teaching" &&
+    const targets = sessions.filter((s) => {
+      const k = getSessionKind(s);
+      return (
+        k !== "non_teaching" &&
+        k !== "counter_staff" &&
         (periodsBySession.get(s.id) || []).length === 0
-    );
+      );
+    });
     if (!targets.length) return;
     setSyncingAll(true);
     try {
@@ -590,6 +628,7 @@ export default function Schedule() {
       label: "Mode",
       format: (_v: any, r: SessionRow) => {
         const k = getSessionKind(r);
+        if (k === "counter_staff") return "Counter Staff · All Students (Before Teaming)";
         if (k === "non_teaching") return "Non-Teaching (Meal / Prayer / Activity)";
         return k === "joint" ? "Joint Session (All Teams)" : "Team-wise Periods";
       },
@@ -605,9 +644,12 @@ export default function Schedule() {
     },
     {
       key: "lead_name",
-      label: "Teachers / Facilitators",
+      label: "Conducted By / Teachers",
       format: (v: any, r: SessionRow) => {
         const k = getSessionKind(r);
+        if (k === "counter_staff") {
+          return v && v !== "Counter Staff" ? `Counter Staff (${v})` : "Counter Staff";
+        }
         if (k === "non_teaching") return "—";
         return k === "joint" ? v || "—" : "Per-team teachers in Periods";
       },
@@ -665,6 +707,21 @@ export default function Schedule() {
     });
   }, [users, teacherSearch]);
 
+  const counterStaffCandidates = useMemo(() => {
+    const regOnly = users.filter(
+      (u) => u.role === "registration" || jointTeacherIds.includes(u.id)
+    );
+    const pool = showAllCounterCandidates || regOnly.length === 0 ? users : regOnly;
+    const q = teacherSearch.trim().toLowerCase();
+    return pool.filter((u) => {
+      if (!q) return true;
+      return (
+        u.full_name?.toLowerCase().includes(q) ||
+        u.role?.toLowerCase().includes(q)
+      );
+    });
+  }, [users, jointTeacherIds, showAllCounterCandidates, teacherSearch]);
+
   return (
     <div className="space-y-5">
       {/* Header */}
@@ -677,9 +734,8 @@ export default function Schedule() {
             Programme Schedule
           </h1>
           <p className="mt-1.5 text-sm text-slate-500">
-            Every added session applies to all teams automatically. Make it a{" "}
-            <strong>Joint Session</strong> for one shared venue &amp; teacher(s), or
-            assign per-team subject, teacher, and venue in Periods &amp; Teachers.
+            Schedule team-wise classes, Joint Sessions,{" "}
+            <strong>Counter Staff pre-teaming sessions</strong>, and meals/prayers.
           </p>
         </div>
 
@@ -823,6 +879,7 @@ export default function Schedule() {
               <option value="all">All Session Types</option>
               <option value="team">Team-wise Sessions</option>
               <option value="joint">Joint Sessions</option>
+              <option value="counter_staff">Counter Staff (Before Teaming)</option>
               <option value="non_teaching">Non-Teaching (Meals / Prayer)</option>
             </select>
             <span className="rounded-full bg-mint-soft px-3 py-1 text-xs font-semibold text-forest">
@@ -849,14 +906,18 @@ export default function Schedule() {
                       </span>
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                          getSessionKind(s) === "non_teaching"
+                          getSessionKind(s) === "counter_staff"
+                            ? "bg-teal-50 text-teal-800 border border-teal-200"
+                            : getSessionKind(s) === "non_teaching"
                             ? "bg-sky-50 text-sky-800 border border-sky-200"
                             : s.is_joint
                             ? "bg-amber-50 text-amber-800 border border-amber-200"
                             : "bg-mint-soft text-forest border border-emerald-200"
                         }`}
                       >
-                        {getSessionKind(s) === "non_teaching"
+                        {getSessionKind(s) === "counter_staff"
+                          ? "Counter Staff · Before Teaming"
+                          : getSessionKind(s) === "non_teaching"
                           ? "Meal / Prayer / Break"
                           : s.is_joint
                           ? "Joint Session"
@@ -864,12 +925,18 @@ export default function Schedule() {
                       </span>
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          s.attendance_required !== false
+                          getSessionKind(s) === "counter_staff"
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : s.attendance_required !== false
                             ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                             : "bg-slate-100 text-slate-500 border border-slate-200"
                         }`}
                       >
-                        {s.attendance_required !== false ? "Attendance On" : "No Attendance"}
+                        {getSessionKind(s) === "counter_staff"
+                          ? "All Students · Pre-Teaming"
+                          : s.attendance_required !== false
+                          ? "Attendance On"
+                          : "No Attendance"}
                       </span>
                     </div>
                   </div>
@@ -902,7 +969,24 @@ export default function Schedule() {
                   </div>
                 </div>
 
-                {getSessionKind(s) === "non_teaching" ? (
+                {getSessionKind(s) === "counter_staff" ? (
+                  <div className="rounded-xl bg-[#f8faf9] p-3 text-xs space-y-1">
+                    <div>
+                      <span className="font-semibold text-slate-500">Venue:</span>{" "}
+                      <span className="text-slate-800 font-medium">
+                        {s.venue || "Registration Counter"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="font-semibold text-slate-500">Held Under:</span>{" "}
+                      <span className="text-teal-800 font-bold">
+                        {s.lead_name && s.lead_name !== "Counter Staff"
+                          ? `Counter Staff · ${s.lead_name}`
+                          : "Counter Staff (Before Teaming)"}
+                      </span>
+                    </div>
+                  </div>
+                ) : getSessionKind(s) === "non_teaching" ? (
                   <div className="rounded-xl bg-[#f8faf9] px-3 py-2 text-xs text-slate-600">
                     {s.venue ? `Venue: ${s.venue}` : "General camp schedule block"}
                   </div>
@@ -954,7 +1038,7 @@ export default function Schedule() {
                 <th>Session</th>
                 <th>Mode</th>
                 <th>Venue</th>
-                <th>Teachers / Period Setup</th>
+                <th>Conducted By / Period Setup</th>
                 <th className="sticky right-0 z-10 bg-[#f6f9f7] text-right whitespace-nowrap shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                   Actions
                 </th>
@@ -988,7 +1072,11 @@ export default function Schedule() {
                     </td>
                     <td>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {getSessionKind(s) === "non_teaching" ? (
+                        {getSessionKind(s) === "counter_staff" ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-xs font-semibold text-teal-800">
+                            <UserCheck size={11} /> Counter Staff · Before Teaming
+                          </span>
+                        ) : getSessionKind(s) === "non_teaching" ? (
                           <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-800">
                             <Utensils size={11} /> Meal / Prayer / Break
                           </span>
@@ -1003,17 +1091,25 @@ export default function Schedule() {
                         )}
                         <span
                           className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                            s.attendance_required !== false
+                            getSessionKind(s) === "counter_staff"
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                              : s.attendance_required !== false
                               ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                               : "border-slate-200 bg-slate-100 text-slate-500"
                           }`}
                         >
-                          {s.attendance_required !== false ? "Attendance Required" : "No Attendance"}
+                          {getSessionKind(s) === "counter_staff"
+                            ? "All Students · Pre-Teaming"
+                            : s.attendance_required !== false
+                            ? "Attendance Required"
+                            : "No Attendance"}
                         </span>
                       </div>
                     </td>
                     <td className="text-xs text-slate-700">
-                      {getSessionKind(s) === "non_teaching" ? (
+                      {getSessionKind(s) === "counter_staff" ? (
+                        <span className="font-medium">{s.venue || "Registration Counter"}</span>
+                      ) : getSessionKind(s) === "non_teaching" ? (
                         <span className="font-medium">{s.venue || "All Areas"}</span>
                       ) : s.is_joint ? (
                         <span className="font-medium">{s.venue || "—"}</span>
@@ -1024,7 +1120,18 @@ export default function Schedule() {
                       )}
                     </td>
                     <td className="text-xs text-slate-700">
-                      {getSessionKind(s) === "non_teaching" ? (
+                      {getSessionKind(s) === "counter_staff" ? (
+                        <div>
+                          <div className="font-bold text-teal-800">
+                            {s.lead_name && s.lead_name !== "Counter Staff"
+                              ? `Counter Staff · ${s.lead_name}`
+                              : "Counter Staff"}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            For all arriving students (no team/teacher period)
+                          </div>
+                        </div>
+                      ) : getSessionKind(s) === "non_teaching" ? (
                         <span className="text-slate-400">Non-teaching block</span>
                       ) : s.is_joint ? (
                         <span className="font-medium">{s.lead_name || "Unassigned"}</span>
@@ -1093,18 +1200,18 @@ export default function Schedule() {
 
       {/* Add / Edit Session Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
           <form
             onSubmit={saveSession}
-            className="card w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+            className="card my-auto w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
                   {editingSession ? "Edit Programme Session" : "Add Programme Session"}
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Automatically applies across all teams in Periods &amp; Teachers
+                  Choose Team-wise Class, Joint Session, Counter Staff (Pre-Teaming), or Break
                 </p>
               </div>
               <button
@@ -1116,7 +1223,7 @@ export default function Schedule() {
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4">
               <label className="block text-xs font-semibold text-slate-700">
                 Session Title <span className="text-red-500">*</span>
                 <input
@@ -1163,10 +1270,10 @@ export default function Schedule() {
                 </label>
               </div>
 
-              {/* Session Type Selector (Team-wise vs Joint vs Non-Teaching Meals/Prayer) */}
+              {/* Session Type Selector (Team-wise vs Joint vs Counter Staff vs Non-Teaching) */}
               <div className="rounded-2xl border border-[#dce4df] bg-[#f8faf9] p-4 space-y-3">
                 <div className="text-xs font-bold text-slate-900">Session Type</div>
-                <div className="grid gap-2 sm:grid-cols-3">
+                <div className="grid gap-2 sm:grid-cols-2">
                   {[
                     {
                       key: "team" as const,
@@ -1176,7 +1283,12 @@ export default function Schedule() {
                     {
                       key: "joint" as const,
                       label: "Joint Session",
-                      desc: "1 joint venue & teacher(s)",
+                      desc: "1 shared venue & teacher(s)",
+                    },
+                    {
+                      key: "counter_staff" as const,
+                      label: "Counter Staff (Pre-Teaming)",
+                      desc: "Held under Counter Staff · All students before teaming",
                     },
                     {
                       key: "non_teaching" as const,
@@ -1189,9 +1301,9 @@ export default function Schedule() {
                       type="button"
                       onClick={() => {
                         setSessionKind(opt.key);
-                        if (opt.key === "non_teaching") {
+                        if (opt.key === "non_teaching" || opt.key === "counter_staff") {
                           setAttendanceRequired(false);
-                        } else if (sessionKind === "non_teaching") {
+                        } else if (sessionKind === "non_teaching" || sessionKind === "counter_staff") {
                           setAttendanceRequired(true);
                         }
                       }}
@@ -1206,6 +1318,89 @@ export default function Schedule() {
                     </button>
                   ))}
                 </div>
+
+                {sessionKind === "counter_staff" && (
+                  <div className="space-y-3 pt-2 border-t border-[#e3eae6]">
+                    <div className="rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-[11px] font-medium text-teal-800">
+                      Held under <strong>Counter Staff</strong> for all students{" "}
+                      <strong>before teaming</strong>. Does not assign teachers or create team periods.
+                    </div>
+
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Counter / Reporting Venue <span className="text-red-500">*</span>
+                      <input
+                        required={sessionKind === "counter_staff"}
+                        className="input mt-1.5"
+                        value={venue}
+                        onChange={(e) => setVenue(e.target.value)}
+                        placeholder="e.g. MAIN GATE / Registration Counter"
+                      />
+                    </label>
+
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <span className="text-xs font-semibold text-slate-700">
+                          Counter Staff Assigned (optional — {jointTeacherIds.length} selected)
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowAllCounterCandidates((v) => !v)}
+                            className="text-[11px] font-semibold text-forest hover:underline"
+                          >
+                            {showAllCounterCandidates ? "Counter roles only" : "Show all staff"}
+                          </button>
+                          <input
+                            type="text"
+                            value={teacherSearch}
+                            onChange={(e) => setTeacherSearch(e.target.value)}
+                            placeholder="Filter counter staff..."
+                            className="rounded-full border border-[#d6e0da] bg-white px-3 py-1 text-[11px] outline-none w-36"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="max-h-36 overflow-y-auto rounded-xl border border-[#dce4df] bg-white divide-y divide-[#eef2ef]">
+                        {counterStaffCandidates.map((u) => {
+                          const checked = jointTeacherIds.includes(u.id);
+                          return (
+                            <button
+                              key={u.id}
+                              type="button"
+                              onClick={() => toggleJointTeacher(u.id)}
+                              className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition ${
+                                checked ? "bg-mint-soft text-forest font-semibold" : "hover:bg-slate-50 text-slate-700"
+                              }`}
+                            >
+                              <span>
+                                {u.full_name}{" "}
+                                <span className="text-[10px] opacity-70 capitalize">
+                                  ({u.role === "registration" ? "Counter Staff" : u.role.replaceAll("_", " ")})
+                                </span>
+                              </span>
+                              {checked && <Check size={14} className="text-forest shrink-0" />}
+                            </button>
+                          );
+                        })}
+                        {!counterStaffCandidates.length && (
+                          <div className="p-3 text-center text-xs text-slate-400">
+                            No counter staff accounts found — session will be held under Counter Staff generally.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Counter Label (auto-filled or defaults to &quot;Counter Staff&quot;)
+                      <input
+                        className="input mt-1.5"
+                        value={leadNameOverride}
+                        onChange={(e) => setLeadNameOverride(e.target.value)}
+                        placeholder="Counter Staff"
+                      />
+                    </label>
+                  </div>
+                )}
 
                 {sessionKind === "non_teaching" && (
                   <div className="space-y-3 pt-2 border-t border-[#e3eae6]">
@@ -1322,27 +1517,38 @@ export default function Schedule() {
                 )}
               </div>
 
-              {/* Attendance Needed Toggle */}
-              <div className="rounded-2xl border border-[#dce4df] bg-[#f8faf9] p-4">
-                <label className="flex items-start gap-3 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={attendanceRequired}
-                    onChange={(e) => setAttendanceRequired(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-forest"
-                  />
-                  <div>
-                    <div className="text-xs font-bold text-slate-900">
-                      Attendance Needed for this Session
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      {attendanceRequired
-                        ? `Enabled — assigned teacher(s) can mark attendance ONLY for their team students and ONLY during ${startTime}–${endTime} IST on ${sessionDate}.`
-                        : "Unchecked — schedule entry only; teachers will not take attendance for this session."}
-                    </div>
+              {/* Attendance Needed Toggle (hidden for Counter Staff pre-teaming mode) */}
+              {sessionKind === "counter_staff" ? (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs">
+                  <div className="font-bold text-emerald-900">
+                    Arrival &amp; Fee Counter Check-In (Before Teaming)
                   </div>
-                </label>
-              </div>
+                  <div className="text-[11px] text-emerald-800 mt-0.5">
+                    Counter Staff mark arriving students for this session on the Arrival &amp; Fee Counter page — not in teacher/team attendance.
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-[#dce4df] bg-[#f8faf9] p-4">
+                  <label className="flex items-start gap-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={attendanceRequired}
+                      onChange={(e) => setAttendanceRequired(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-forest"
+                    />
+                    <div>
+                      <div className="text-xs font-bold text-slate-900">
+                        Attendance Needed for this Session
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {attendanceRequired
+                          ? `Enabled — assigned teacher(s) can mark attendance ONLY for their team students and ONLY during ${startTime}–${endTime} IST on ${sessionDate}.`
+                          : "Unchecked — schedule entry only; teachers will not take attendance for this session."}
+                      </div>
+                    </div>
+                  </label>
+                </div>
+              )}
 
               <label className="block text-xs font-semibold text-slate-700">
                 Session Notes (optional)
@@ -1356,7 +1562,7 @@ export default function Schedule() {
               </label>
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+            <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
               <button
                 type="button"
                 className="btn-secondary"
@@ -1408,11 +1614,31 @@ export default function Schedule() {
                 <div>
                   Mode:{" "}
                   <strong>
-                    {viewingSession.is_joint
+                    {getSessionKind(viewingSession) === "counter_staff"
+                      ? "Counter Staff Session — All Students (Before Teaming)"
+                      : getSessionKind(viewingSession) === "non_teaching"
+                      ? "Non-Teaching Schedule Block (Meal / Prayer / Break)"
+                      : viewingSession.is_joint
                       ? "Joint Session (Single Venue & Teacher(s))"
                       : "Team-wise Session (Per-Team Subject, Teacher & Venue)"}
                   </strong>
                 </div>
+                {getSessionKind(viewingSession) === "counter_staff" && (
+                  <>
+                    <div className="flex items-center gap-1.5">
+                      <MapPin size={13} className="text-slate-500" />
+                      Venue: <strong>{viewingSession.venue || "Registration Counter"}</strong>
+                    </div>
+                    <div>
+                      Held Under:{" "}
+                      <strong className="text-teal-800">
+                        {viewingSession.lead_name && viewingSession.lead_name !== "Counter Staff"
+                          ? `Counter Staff (${viewingSession.lead_name})`
+                          : "Counter Staff (Before Teaming)"}
+                      </strong>
+                    </div>
+                  </>
+                )}
                 {viewingSession.is_joint && (
                   <>
                     <div className="flex items-center gap-1.5">
@@ -1429,41 +1655,60 @@ export default function Schedule() {
                 )}
               </div>
 
-              <div className="text-xs font-bold uppercase tracking-wider text-slate-400 pt-2">
-                Synced Team Periods ({(periodsBySession.get(viewingSession.id) || []).length})
-              </div>
-              <div className="space-y-2">
-                {(periodsBySession.get(viewingSession.id) || []).map((p) => {
-                  const tm = teams.find((t) => t.id === p.team_id);
-                  return (
-                    <div
-                      key={p.id}
-                      className="rounded-xl border border-[#e8eeea] bg-white px-4 py-3 text-xs flex items-center justify-between gap-2"
-                    >
-                      <div>
-                        <div className="font-bold text-slate-900">
-                          {p.is_joint
-                            ? "All Teams (Joint)"
-                            : tm
-                            ? `${tm.code} · ${tm.name}`
-                            : "Team"}
+              {getSessionKind(viewingSession) === "counter_staff" ? (
+                <div className="rounded-xl border border-teal-200 bg-teal-50 p-4 text-xs text-teal-800 space-y-1">
+                  <div className="font-bold">Pre-Teaming Counter Session</div>
+                  <p>
+                    Applies to all arriving students before team allocation. No teacher assignments or team periods are required.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-400 pt-2">
+                    Synced Team Periods ({(periodsBySession.get(viewingSession.id) || []).length})
+                  </div>
+                  <div className="space-y-2">
+                    {(periodsBySession.get(viewingSession.id) || []).map((p) => {
+                      const tm = teams.find((t) => t.id === p.team_id);
+                      return (
+                        <div
+                          key={p.id}
+                          className="rounded-xl border border-[#e8eeea] bg-white px-4 py-3 text-xs flex items-center justify-between gap-2"
+                        >
+                          <div>
+                            <div className="font-bold text-slate-900">
+                              {p.is_joint
+                                ? "All Teams (Joint)"
+                                : tm
+                                ? `${tm.code} · ${tm.name}`
+                                : "Team"}
+                            </div>
+                            <div className="text-slate-500 mt-0.5">
+                              Subject: <strong className="text-slate-700">{p.subject || "—"}</strong>
+                              {" · "}Venue: <strong className="text-slate-700">{p.venue || "—"}</strong>
+                            </div>
+                          </div>
+                          <span className="text-right font-semibold text-forest">
+                            {p.teacher_name || "Unassigned"}
+                          </span>
                         </div>
-                        <div className="text-slate-500 mt-0.5">
-                          Subject: <strong className="text-slate-700">{p.subject || "—"}</strong>
-                          {" · "}Venue: <strong className="text-slate-700">{p.venue || "—"}</strong>
-                        </div>
-                      </div>
-                      <span className="text-right font-semibold text-forest">
-                        {p.teacher_name || "Unassigned"}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
             </div>
 
-            <div className="flex justify-between gap-2 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
-              {canManagePeriods ? (
+            <div className="flex shrink-0 justify-between gap-2 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              {getSessionKind(viewingSession) === "counter_staff" ? (
+                canOpenCounter ? (
+                  <Link href="/counter" className="btn-secondary text-xs">
+                    Arrival &amp; Fee Counter <ArrowUpRight size={14} />
+                  </Link>
+                ) : (
+                  <span />
+                )
+              ) : canManagePeriods ? (
                 <Link href="/attendance?tab=periods" className="btn-secondary text-xs">
                   Edit Team Periods <ArrowUpRight size={14} />
                 </Link>

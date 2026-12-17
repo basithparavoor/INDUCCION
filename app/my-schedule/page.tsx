@@ -83,11 +83,13 @@ export default function MyScheduleAndDutiesPage() {
   const canViewMySchedule = can("my_schedule", "view");
   const canViewAllSchedule = can("schedule", "view");
   const canEditAttendance = can("attendance", "edit");
+  const canUseCounter = can("counter", "view");
 
   const [duties, setDuties] = useState<any[]>([]);
   const [teams, setTeams] = useState<any[]>([]);
   const [allPeriods, setAllPeriods] = useState<any[]>([]);
   const [periods, setPeriods] = useState<any[]>([]);
+  const [counterSessions, setCounterSessions] = useState<any[]>([]);
   const [halls, setHalls] = useState<any[]>([]);
   const [desks, setDesks] = useState<any[]>([]);
   const [myMarks, setMyMarks] = useState<any[]>([]);
@@ -111,6 +113,7 @@ export default function MyScheduleAndDutiesPage() {
       { data: hl },
       { data: dk },
       { data: att },
+      { data: cs },
     ] = await Promise.all([
       supabase
         .from("staff_assignments")
@@ -141,6 +144,12 @@ export default function MyScheduleAndDutiesPage() {
         .eq("marked_by", profile.id)
         .order("created_at", { ascending: false })
         .limit(500),
+      supabase
+        .from("sessions")
+        .select("id,title,session_date,start_time,end_time,venue,lead_name,notes,joint_teacher_ids,session_kind")
+        .eq("session_kind", "counter_staff")
+        .order("session_date", { ascending: true })
+        .order("start_time", { ascending: true }),
     ]);
 
     const allTeams = tm || [];
@@ -155,10 +164,17 @@ export default function MyScheduleAndDutiesPage() {
         (p.allow_team_mentor && !p.team_id && myMentoredTeams.length > 0)
     );
 
+    const myCounterSessions = (cs || []).filter((s: any) => {
+      const assignedIds = Array.isArray(s.joint_teacher_ids) ? s.joint_teacher_ids : [];
+      if (assignedIds.includes(profile.id)) return true;
+      return profile.role === "registration" || canUseCounter;
+    });
+
     setDuties(dt || []);
     setTeams(allTeams);
     setAllPeriods(per || []);
     setPeriods(assignedPeriods);
+    setCounterSessions(myCounterSessions);
     setHalls(hl || []);
     setDesks(dk || []);
     setMyMarks(att || []);
@@ -348,6 +364,58 @@ export default function MyScheduleAndDutiesPage() {
           </div>
         </div>
       </div>
+
+      {/* Counter Staff Pre-Teaming Schedule */}
+      {counterSessions.length > 0 && (
+        <div className="card overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8eeea] px-6 py-4">
+            <div className="flex items-center gap-2.5">
+              <BriefcaseBusiness size={18} className="text-teal-700" />
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Counter Staff Sessions — Before Teaming ({counterSessions.length})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Held under Counter Staff for all arriving students prior to team allocation
+                </p>
+              </div>
+            </div>
+            {canUseCounter && (
+              <Link href="/counter" className="btn py-2 text-xs">
+                Open Arrival &amp; Fee Counter <ArrowUpRight size={14} />
+              </Link>
+            )}
+          </div>
+          <div className="divide-y divide-[#eef2ef]">
+            {counterSessions.map((cs) => (
+              <div
+                key={cs.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-6 py-4"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-sm text-slate-900">{cs.title}</span>
+                    <span className="rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-[11px] font-semibold text-teal-800">
+                      Counter Staff · All Students (Before Teaming)
+                    </span>
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500 font-mono">
+                    {cs.session_date} · {String(cs.start_time || "").slice(0, 5)}–
+                    {String(cs.end_time || "").slice(0, 5)} IST
+                    {cs.venue ? ` · Venue: ${cs.venue}` : ""}
+                    {cs.lead_name && cs.lead_name !== "Counter Staff" ? ` · ${cs.lead_name}` : ""}
+                  </div>
+                </div>
+                {canUseCounter && (
+                  <Link href="/counter" className="btn-secondary py-1.5 px-3 text-xs">
+                    Go to Counter →
+                  </Link>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* My Assigned Periods & Classes */}
       <div className="card overflow-hidden">
