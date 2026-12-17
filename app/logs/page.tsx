@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
+import { TablePagination, usePagination } from "@/components/TablePagination";
 import {
   Activity,
   Users,
@@ -267,6 +268,46 @@ export default function LogsPage() {
       );
     });
   }, [attLogs, search, userMap]);
+
+  const {
+    page: onlinePage,
+    setPage: setOnlinePage,
+    pageSize: onlinePageSize,
+    setPageSize: setOnlinePageSize,
+    pagedItems: pagedOnlineUsers,
+  } = usePagination(filteredUsers, 10);
+
+  const {
+    page: loginsPage,
+    setPage: setLoginsPage,
+    pageSize: loginsPageSize,
+    setPageSize: setLoginsPageSize,
+    pagedItems: pagedLogins,
+  } = usePagination(filteredLogins, 10);
+
+  const {
+    page: auditPage,
+    setPage: setAuditPage,
+    pageSize: auditPageSize,
+    setPageSize: setAuditPageSize,
+    pagedItems: pagedAudit,
+  } = usePagination(filteredAudit, 10);
+
+  const {
+    page: tsPage,
+    setPage: setTsPage,
+    pageSize: tsPageSize,
+    setPageSize: setTsPageSize,
+    pagedItems: pagedTimestamps,
+  } = usePagination(filteredTimestamps, 10);
+
+  const {
+    page: attLogPage,
+    setPage: setAttLogPage,
+    pageSize: attLogPageSize,
+    setPageSize: setAttLogPageSize,
+    pagedItems: pagedAttLogs,
+  } = usePagination(filteredAttLogs, 10);
 
   const handleExport = (kind: "csv" | "pdf") => {
     if (tab === "online") {
@@ -542,7 +583,7 @@ export default function LogsPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredUsers.map((u) => {
+                {pagedOnlineUsers.map((u) => {
                   const online = isOnlineNow(u.last_seen_at);
                   return (
                     <tr key={u.id}>
@@ -575,6 +616,13 @@ export default function LogsPage() {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={onlinePage}
+            pageSize={onlinePageSize}
+            totalItems={filteredUsers.length}
+            onPageChange={setOnlinePage}
+            onPageSizeChange={setOnlinePageSize}
+          />
         </div>
       )}
 
@@ -593,7 +641,7 @@ export default function LogsPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredLogins.map((r) => (
+                {pagedLogins.map((r) => (
                   <tr key={r.id}>
                     <td className="font-mono text-xs text-slate-700 whitespace-nowrap">
                       {fmtTs(r.created_at)}
@@ -631,6 +679,13 @@ export default function LogsPage() {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={loginsPage}
+            pageSize={loginsPageSize}
+            totalItems={filteredLogins.length}
+            onPageChange={setLoginsPage}
+            onPageSizeChange={setLoginsPageSize}
+          />
         </div>
       )}
 
@@ -650,7 +705,7 @@ export default function LogsPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredAudit.map((a) => {
+                {pagedAudit.map((a) => {
                   const actor =
                     a.details?.actor_name ||
                     userMap.get(a.actor_id || "")?.full_name ||
@@ -711,6 +766,13 @@ export default function LogsPage() {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={auditPage}
+            pageSize={auditPageSize}
+            totalItems={filteredAudit.length}
+            onPageChange={setAuditPage}
+            onPageSizeChange={setAuditPageSize}
+          />
         </div>
       )}
 
@@ -739,7 +801,7 @@ export default function LogsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredTimestamps.map((s) => (
+                  {pagedTimestamps.map((s) => (
                     <tr key={s.id}>
                       <td>
                         <span className="rounded bg-mint-soft px-2 py-0.5 font-mono text-xs font-bold text-forest">
@@ -776,6 +838,13 @@ export default function LogsPage() {
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              page={tsPage}
+              pageSize={tsPageSize}
+              totalItems={filteredTimestamps.length}
+              onPageChange={setTsPage}
+              onPageSizeChange={setTsPageSize}
+            />
           </div>
 
           <div className="card overflow-hidden">
@@ -799,7 +868,7 @@ export default function LogsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredAttLogs.map((a) => (
+                  {pagedAttLogs.map((a) => (
                     <tr key={a.id}>
                       <td className="font-mono text-xs text-slate-700 whitespace-nowrap">
                         {fmtTs(a.updated_at || a.created_at)}
@@ -836,6 +905,13 @@ export default function LogsPage() {
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              page={attLogPage}
+              pageSize={attLogPageSize}
+              totalItems={filteredAttLogs.length}
+              onPageChange={setAttLogPage}
+              onPageSizeChange={setAttLogPageSize}
+            />
           </div>
         </div>
       )}

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "./Providers";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
+import { TablePagination, usePagination } from "./TablePagination";
 import {
   Award,
   CheckCircle2,
@@ -104,6 +105,14 @@ export function PublishedResultsPanel({
       );
     });
   }, [rows, addedScope, zoneFilter, eligFilter, search, profile?.id]);
+
+  const {
+    page,
+    setPage,
+    pageSize,
+    setPageSize,
+    pagedItems: pagedFiltered,
+  } = usePagination(filtered, 10);
 
   const counts = useMemo(() => {
     return {
@@ -307,7 +316,7 @@ export function PublishedResultsPanel({
         <>
           {/* Mobile Cards */}
           <div className="md:hidden divide-y divide-[#eef2ef]">
-            {filtered.map((r) => (
+            {pagedFiltered.map((r) => (
               <div key={r.id} className="p-4 space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -379,7 +388,7 @@ export function PublishedResultsPanel({
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((r) => (
+                {pagedFiltered.map((r) => (
                   <tr key={r.id}>
                     <td className="font-mono text-xs font-semibold text-forest">
                       {r.registration_no || "—"}
@@ -435,6 +444,14 @@ export function PublishedResultsPanel({
               </tbody>
             </table>
           </div>
+
+          <TablePagination
+            page={page}
+            pageSize={pageSize}
+            totalItems={filtered.length}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+          />
         </>
       )}
     </div>

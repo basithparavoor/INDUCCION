@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import type { ModuleKey } from "@/lib/permissions";
 import { exportRowsToCsv, exportRowsToPdf } from "@/lib/export";
+import { TablePagination, usePagination } from "./TablePagination";
 import {
   Plus,
   RefreshCw,
@@ -306,6 +307,14 @@ export default function ModulePage({
       });
     });
   }, [rows, search, statusFilter, statusFilterKey, columns, resolvedFilters, filterValues]);
+
+  const {
+    page,
+    setPage,
+    pageSize,
+    setPageSize,
+    pagedItems: pagedRows,
+  } = usePagination(filtered, 10);
 
   const allVisibleSelected =
     filtered.length > 0 && filtered.every((r) => selectedIds.has(r.id));
@@ -913,7 +922,7 @@ export default function ModulePage({
             </div>
           ) : filtered.length ? (
             <div className="divide-y divide-[#eef2ef]">
-              {filtered.map((r, i) => {
+              {pagedRows.map((r, i) => {
                 const selected = r.id && selectedIds.has(r.id);
                 const primaryCol =
                   visibleColumns.find((c) =>
@@ -1058,7 +1067,7 @@ export default function ModulePage({
                   </tr>
                 ))
               ) : filtered.length ? (
-                filtered.map((r, i) => {
+                pagedRows.map((r, i) => {
                   const selected = r.id && selectedIds.has(r.id);
                   return (
                     <tr
@@ -1136,6 +1145,14 @@ export default function ModulePage({
             </tbody>
           </table>
         </div>
+
+        <TablePagination
+          page={page}
+          pageSize={pageSize}
+          totalItems={filtered.length}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
       </div>
 
       {/* Add / Edit Modal */}

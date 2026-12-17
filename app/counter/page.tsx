@@ -7,6 +7,7 @@ import { FeeReceiptModal } from "@/components/FeeReceipt";
 import { IdCardsModal } from "@/components/StudentIdCard";
 import { ExamMarksModal } from "@/components/ExamMarksModal";
 import { QrCameraScannerModal, type QrScanStatusMessage } from "@/components/QrCameraScanner";
+import { TablePagination, usePagination } from "@/components/TablePagination";
 import { announceScanResult, unlockScanAudio } from "@/lib/scan-audio";
 import {
   QrCode,
@@ -226,6 +227,14 @@ export default function ArrivalFeeCounterPage() {
         .some((v) => String(v).toLowerCase().includes(q));
     });
   }, [students, arrivalFilter, feeFilter, examFilter, divisionFilter, genderFilter, search]);
+
+  const {
+    page,
+    setPage,
+    pageSize,
+    setPageSize,
+    pagedItems: pagedStudents,
+  } = usePagination(filtered, 10);
 
   const openSpotRegister = () => {
     setActiveStudent(null);
@@ -857,7 +866,7 @@ export default function ArrivalFeeCounterPage() {
 
         {/* Mobile Cards */}
         <div className="md:hidden divide-y divide-[#eef2ef]">
-          {filtered.map((st) => (
+          {pagedStudents.map((st) => (
             <div key={st.id} className="p-4 space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -986,7 +995,7 @@ export default function ArrivalFeeCounterPage() {
               </tr>
             </thead>
             <tbody>
-              {filtered.map((st) => (
+              {pagedStudents.map((st) => (
                 <tr key={st.id}>
                   <td>
                     <span className="rounded-md bg-slate-100 px-2 py-1 font-mono text-xs font-semibold text-slate-700">
@@ -1098,6 +1107,14 @@ export default function ArrivalFeeCounterPage() {
             </tbody>
           </table>
         </div>
+
+        <TablePagination
+          page={page}
+          pageSize={pageSize}
+          totalItems={filtered.length}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
       </div>
 
       {/* Counter Check-In, Edit Details, Spot Register & Fee Modal */}

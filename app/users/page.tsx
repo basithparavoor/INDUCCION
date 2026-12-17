@@ -16,6 +16,7 @@ import {
   type PermissionMatrix,
 } from "@/lib/permissions";
 import { exportRowsToCsv, exportRowsToPdf } from "@/lib/export";
+import { TablePagination, usePagination } from "@/components/TablePagination";
 import type { Role } from "@/lib/types";
 import {
   UserPlus,
@@ -393,6 +394,14 @@ export default function UsersPage() {
         .some((v) => String(v).toLowerCase().includes(q));
     });
   }, [users, roleFilter, divisionFilter, statusFilter, userSearch]);
+
+  const {
+    page: usersPage,
+    setPage: setUsersPage,
+    pageSize: usersPageSize,
+    setPageSize: setUsersPageSize,
+    pagedItems: pagedUsers,
+  } = usePagination(filteredUsers, 10);
 
   const openCreate = (
     presetRole: Role = "sub_user",
@@ -1084,7 +1093,7 @@ export default function UsersPage() {
 
           {/* Mobile Card View */}
           <div className="md:hidden divide-y divide-[#eef2ef]">
-            {filteredUsers.map((u) => {
+            {pagedUsers.map((u) => {
               const rDef = roleMap.get(u.role);
               const parentUser = u.parent_user_id ? userById.get(u.parent_user_id) : null;
               const count = regCounts.get(u.id) || 0;
@@ -1230,7 +1239,7 @@ export default function UsersPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredUsers.map((u) => {
+                {pagedUsers.map((u) => {
                   const rDef = roleMap.get(u.role);
                   const parentUser = u.parent_user_id ? userById.get(u.parent_user_id) : null;
                   const count = regCounts.get(u.id) || 0;
@@ -1359,6 +1368,14 @@ export default function UsersPage() {
               </tbody>
             </table>
           </div>
+
+          <TablePagination
+            page={usersPage}
+            pageSize={usersPageSize}
+            totalItems={filteredUsers.length}
+            onPageChange={setUsersPage}
+            onPageSizeChange={setUsersPageSize}
+          />
         </div>
       ) : (
         <div className="grid gap-6 lg:grid-cols-12">

@@ -8,6 +8,7 @@ import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/expor
 import { HallTicketsModal } from "@/components/HallTicket";
 import { exportHallDoorChartsPdf, exportVivaDeskLabelsPdf } from "@/components/ExamPrintables";
 import { QrCameraScannerModal, type QrScanStatusMessage } from "@/components/QrCameraScanner";
+import { TablePagination, usePagination } from "@/components/TablePagination";
 import { announceScanResult, unlockScanAudio } from "@/lib/scan-audio";
 import {
   GraduationCap,
@@ -331,6 +332,22 @@ export default function FinalExamsAndVivaPage() {
       );
     });
   }, [students, myDesks, isExamAdmin, selectedDeskId, search]);
+
+  const {
+    page: writtenPage,
+    setPage: setWrittenPage,
+    pageSize: writtenPageSize,
+    setPageSize: setWrittenPageSize,
+    pagedItems: pagedWrittenStudents,
+  } = usePagination(filteredStudents, 10);
+
+  const {
+    page: vivaPage,
+    setPage: setVivaPage,
+    pageSize: vivaPageSize,
+    setPageSize: setVivaPageSize,
+    pagedItems: pagedVivaStudents,
+  } = usePagination(vivaStudents, 10);
 
   // Students in Selected Exam Hall (Invigilator Attendance)
   const activeHall = selectedHallId ? hallMap.get(selectedHallId) || null : null;
@@ -1092,7 +1109,7 @@ export default function FinalExamsAndVivaPage() {
           <div className="card overflow-hidden">
             {/* Mobile Cards */}
             <div className="md:hidden divide-y divide-[#eef2ef]">
-              {filteredStudents.map((s) => {
+              {pagedWrittenStudents.map((s) => {
                 const draft = writtenDrafts[s.id] || {
                   marks: "",
                   remarks: "",
@@ -1228,7 +1245,7 @@ export default function FinalExamsAndVivaPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredStudents.map((s) => {
+                  {pagedWrittenStudents.map((s) => {
                     const draft = writtenDrafts[s.id] || {
                       marks: "",
                       remarks: "",
@@ -1366,6 +1383,14 @@ export default function FinalExamsAndVivaPage() {
                 </tbody>
               </table>
             </div>
+
+            <TablePagination
+              page={writtenPage}
+              pageSize={writtenPageSize}
+              totalItems={filteredStudents.length}
+              onPageChange={setWrittenPage}
+              onPageSizeChange={setWrittenPageSize}
+            />
           </div>
         </div>
       )}
@@ -1911,7 +1936,7 @@ export default function FinalExamsAndVivaPage() {
           <div className="card overflow-hidden">
             {/* Mobile Cards */}
             <div className="md:hidden divide-y divide-[#eef2ef]">
-              {vivaStudents.map((s) => {
+              {pagedVivaStudents.map((s) => {
                 const desk = s.viva_desk_id ? deskMap.get(s.viva_desk_id) : null;
                 const d = vivaDrafts[s.id] || {
                   j1: "",
@@ -2031,7 +2056,7 @@ export default function FinalExamsAndVivaPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {vivaStudents.map((s) => {
+                  {pagedVivaStudents.map((s) => {
                     const desk = s.viva_desk_id ? deskMap.get(s.viva_desk_id) : null;
                     const d = vivaDrafts[s.id] || {
                       j1: "",
@@ -2152,6 +2177,14 @@ export default function FinalExamsAndVivaPage() {
                 </tbody>
               </table>
             </div>
+
+            <TablePagination
+              page={vivaPage}
+              pageSize={vivaPageSize}
+              totalItems={vivaStudents.length}
+              onPageChange={setVivaPage}
+              onPageSizeChange={setVivaPageSize}
+            />
           </div>
         </div>
       )}

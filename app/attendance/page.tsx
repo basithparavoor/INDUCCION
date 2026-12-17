@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { exportRowsToCsv, exportRowsToPdf } from "@/lib/export";
 import { QrCameraScannerModal, type QrScanStatusMessage } from "@/components/QrCameraScanner";
+import { TablePagination, usePagination } from "@/components/TablePagination";
 import { announceScanResult, unlockScanAudio } from "@/lib/scan-audio";
 import {
   ClipboardCheck,
@@ -884,6 +885,14 @@ export default function Attendance() {
       s.zone?.toLowerCase().includes(q)
     );
   });
+
+  const {
+    page: attPage,
+    setPage: setAttPage,
+    pageSize: attPageSize,
+    setPageSize: setAttPageSize,
+    pagedItems: pagedFiltered,
+  } = usePagination(filtered, 10);
 
   const periodDates = useMemo(() => {
     const s = new Set<string>();
@@ -1796,7 +1805,7 @@ export default function Attendance() {
 
             {/* Mobile Card View */}
             <div className="md:hidden divide-y divide-[#eef2ef]">
-              {filtered.map((s) => {
+              {pagedFiltered.map((s) => {
                 const tm = s.team_id ? teamMap.get(s.team_id) : null;
                 return (
                   <div key={s.id} className="p-4 space-y-3">
@@ -1936,7 +1945,7 @@ export default function Attendance() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map((s) => {
+                  {pagedFiltered.map((s) => {
                     const tm = s.team_id ? teamMap.get(s.team_id) : null;
                     return (
                       <tr key={s.id} className={s.is_sick ? "bg-rose-50/40" : undefined}>
@@ -2080,6 +2089,14 @@ export default function Attendance() {
                 </div>
               )}
             </div>
+
+            <TablePagination
+              page={attPage}
+              pageSize={attPageSize}
+              totalItems={filtered.length}
+              onPageChange={setAttPage}
+              onPageSizeChange={setAttPageSize}
+            />
           </div>
         </>
       )}

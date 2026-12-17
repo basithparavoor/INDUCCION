@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import { PublishedResultsPanel } from "@/components/PublishedResultsPanel";
+import { TablePagination, usePagination } from "@/components/TablePagination";
 import {
   MapPin,
   Users,
@@ -698,6 +699,22 @@ export default function DivisionsPage() {
     profile?.id,
   ]);
 
+  const {
+    page: zonePage,
+    setPage: setZonePage,
+    pageSize: zonePageSize,
+    setPageSize: setZonePageSize,
+    pagedItems: pagedZones,
+  } = usePagination(zoneSummary, 10);
+
+  const {
+    page: trackerPage,
+    setPage: setTrackerPage,
+    pageSize: trackerPageSize,
+    setPageSize: setTrackerPageSize,
+    pagedItems: pagedTrackerUsers,
+  } = usePagination(userBreakdown, 10);
+
   if (!canView) {
     return (
       <div className="card p-10 text-center">
@@ -1251,7 +1268,7 @@ export default function DivisionsPage() {
 
         {/* Mobile Zone Cards */}
         <div className="md:hidden divide-y divide-[#eef2ef]">
-          {zoneSummary.map((z) => (
+          {pagedZones.map((z) => (
             <div key={`${z.division}-${z.zone}`} className="p-4 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -1330,7 +1347,7 @@ export default function DivisionsPage() {
               </tr>
             </thead>
             <tbody>
-              {zoneSummary.map((z) => (
+              {pagedZones.map((z) => (
                 <tr key={`${z.division}-${z.zone}`}>
                   <td className="font-semibold text-slate-800">{z.division}</td>
                   <td>
@@ -1408,6 +1425,14 @@ export default function DivisionsPage() {
             </tbody>
           </table>
         </div>
+
+        <TablePagination
+          page={zonePage}
+          pageSize={zonePageSize}
+          totalItems={zoneSummary.length}
+          onPageChange={setZonePage}
+          onPageSizeChange={setZonePageSize}
+        />
       </div>
 
       {/* Divisional Heads & Sub-Users Count Table */}
@@ -1422,7 +1447,7 @@ export default function DivisionsPage() {
         </div>
         {/* Mobile User Tracker Cards */}
         <div className="md:hidden divide-y divide-[#eef2ef]">
-          {userBreakdown.map((u) => (
+          {pagedTrackerUsers.map((u) => (
             <div key={u.id} className="p-4 space-y-2">
               <div className="flex items-start justify-between gap-2">
                 <div>
@@ -1486,7 +1511,7 @@ export default function DivisionsPage() {
               </tr>
             </thead>
             <tbody>
-              {userBreakdown.map((u) => (
+              {pagedTrackerUsers.map((u) => (
                 <tr key={u.id}>
                   <td>
                     <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-xs font-semibold text-slate-700">
@@ -1516,6 +1541,14 @@ export default function DivisionsPage() {
             </tbody>
           </table>
         </div>
+
+        <TablePagination
+          page={trackerPage}
+          pageSize={trackerPageSize}
+          totalItems={userBreakdown.length}
+          onPageChange={setTrackerPage}
+          onPageSizeChange={setTrackerPageSize}
+        />
       </div>
 
       {isDivHead && (

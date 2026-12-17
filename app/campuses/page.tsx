@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
+import { TablePagination, usePagination } from "@/components/TablePagination";
 import {
   Award,
   Building2,
@@ -482,6 +483,22 @@ export default function TgcisCampusesPage() {
       )
     : [];
 
+  const {
+    page: campusPage,
+    setPage: setCampusPage,
+    pageSize: campusPageSize,
+    setPageSize: setCampusPageSize,
+    pagedItems: pagedCampusStudents,
+  } = usePagination(activeCampusStudents, 10);
+
+  const {
+    page: allotPage,
+    setPage: setAllotPage,
+    pageSize: allotPageSize,
+    setPageSize: setAllotPageSize,
+    pagedItems: pagedAllotmentRows,
+  } = usePagination(allotmentRows, 10);
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -822,7 +839,7 @@ export default function TgcisCampusesPage() {
 
               {/* Mobile Cards */}
               <div className="md:hidden divide-y divide-[#eef2ef]">
-                {activeCampusStudents.map((s) => (
+                {pagedCampusStudents.map((s) => (
                   <div key={s.id} className="p-4 space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -876,9 +893,11 @@ export default function TgcisCampusesPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {activeCampusStudents.map((s, idx) => (
+                    {pagedCampusStudents.map((s, idx) => (
                       <tr key={s.id}>
-                        <td className="font-mono text-xs text-slate-400">{idx + 1}</td>
+                        <td className="font-mono text-xs text-slate-400">
+                          {(campusPage - 1) * campusPageSize + idx + 1}
+                        </td>
                         <td className="font-mono text-xs font-semibold text-forest">
                           {s.registration_no || "—"}
                         </td>
@@ -935,6 +954,14 @@ export default function TgcisCampusesPage() {
                   </tbody>
                 </table>
               </div>
+
+              <TablePagination
+                page={campusPage}
+                pageSize={campusPageSize}
+                totalItems={activeCampusStudents.length}
+                onPageChange={setCampusPage}
+                onPageSizeChange={setCampusPageSize}
+              />
             </div>
           )}
         </div>
@@ -1055,7 +1082,7 @@ export default function TgcisCampusesPage() {
           <div className="card overflow-hidden">
             {/* Mobile Cards */}
             <div className="md:hidden divide-y divide-[#eef2ef]">
-              {allotmentRows.map((s) => {
+              {pagedAllotmentRows.map((s) => {
                 const curCmp = s.assigned_campus_id
                   ? campusMap.get(s.assigned_campus_id)
                   : null;
@@ -1158,7 +1185,7 @@ export default function TgcisCampusesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {allotmentRows.map((s) => (
+                  {pagedAllotmentRows.map((s) => (
                     <tr key={s.id}>
                       {canEdit && (
                         <td>
@@ -1246,6 +1273,14 @@ export default function TgcisCampusesPage() {
                 </tbody>
               </table>
             </div>
+
+            <TablePagination
+              page={allotPage}
+              pageSize={allotPageSize}
+              totalItems={allotmentRows.length}
+              onPageChange={setAllotPage}
+              onPageSizeChange={setAllotPageSize}
+            />
           </div>
         </div>
       )}
