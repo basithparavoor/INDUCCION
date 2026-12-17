@@ -1361,3 +1361,45 @@ alter table public.camp_periods
   add column if not exists teacher_ids uuid[] not null default '{}';
 
 create index if not exists camp_periods_session_idx on public.camp_periods(session_id);
+
+-- First-class Divisions & Multi-Head Assignments for Divisions & Zones
+create table if not exists public.divisions (
+  id uuid primary key default gen_random_uuid(),
+  name text not null unique,
+  head_ids uuid[] not null default '{}',
+  created_at timestamptz not null default now()
+);
+
+alter table public.divisions enable row level security;
+
+drop policy if exists "staff read divisions" on public.divisions;
+create policy "staff read divisions" on public.divisions
+  for select to authenticated using (public.can_read_camp());
+
+drop policy if exists "admin manages divisions" on public.divisions;
+create policy "admin manages divisions" on public.divisions
+  for all to authenticated
+  using (public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]) or public.has_module_access('divisions','edit'))
+  with check (public.has_role(array['super_admin','camp_director','camp_coordinator']::public.app_role[]) or public.has_module_access('divisions','edit'));
+
+grant select, insert, update, delete on public.divisions to authenticated;
+grant all on public.divisions to service_role;
+
+alter table public.division_zones
+  add column if not exists head_ids uuid[] not null default '{}';
+
+drop policy if exists "staff read division_zones" on public.division_zones;
+create policy "staff read division_zones" on public.division_zones
+  for select to authenticated
+  using (
+    exists (
+      select 1 from public.profiles p
+      where p.id = auth.uid() and p.active = true
+        and (
+          p.role not in ('divisional_head', 'sub_user')
+          or division_zones.head_id = auth.uid()
+          or auth.uid() = any(coalesce(division_zones.head_ids, '{}'::uuid[]))
+          or (p.division is not null and lower(trim(p.division)) = lower(trim(division_zones.division)))
+        )
+    )
+  );
