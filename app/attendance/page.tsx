@@ -60,6 +60,7 @@ type PeriodRow = {
   teacher_ids?: string[] | null;
   teacher_name: string | null;
   is_joint?: boolean;
+  attendance_required?: boolean;
   allow_team_mentor: boolean;
   enforce_time_window: boolean;
   venue: string | null;
@@ -175,6 +176,7 @@ export default function Attendance() {
   const [pVenue, setPVenue] = useState("");
   const [pAllowMentor, setPAllowMentor] = useState(true);
   const [pEnforceWindow, setPEnforceWindow] = useState(true);
+  const [pAttendanceRequired, setPAttendanceRequired] = useState(true);
   const [savingPeriod, setSavingPeriod] = useState(false);
 
   useEffect(() => {
@@ -243,11 +245,12 @@ export default function Attendance() {
     return new Set(teams.filter((t) => t.mentor_id === profile.id).map((t) => t.id));
   }, [teams, profile?.id]);
 
-  // Periods relevant to current user
+  // Periods relevant to current user for taking attendance (only periods where attendance is needed)
   const visiblePeriods = useMemo(() => {
-    if (isFullAttendanceAdmin) return periods;
+    const attPeriods = periods.filter((p) => p.attendance_required !== false);
+    if (isFullAttendanceAdmin) return attPeriods;
     if (!profile?.id) return [];
-    return periods.filter((p) => {
+    return attPeriods.filter((p) => {
       if (getPeriodTeacherIds(p).includes(profile.id)) return true;
       if (p.allow_team_mentor && p.team_id) {
         return mentoredTeamIds.has(p.team_id);
@@ -300,7 +303,9 @@ export default function Attendance() {
     isFullAttendanceAdmin || (canEdit && mentoredTeamIds.size > 0);
 
   const canMarkSelectedPeriod = selectedPeriod
-    ? isCentralAdmin || (isAssignedToSelectedPeriod && isPeriodOpenNow && canEdit)
+    ? selectedPeriod.attendance_required === false
+      ? false
+      : isCentralAdmin || (isAssignedToSelectedPeriod && isPeriodOpenNow && canEdit)
     : canUseCustomSession;
 
   const effectiveSessionLabel = selectedPeriod
@@ -608,6 +613,7 @@ export default function Attendance() {
     setPVenue("");
     setPAllowMentor(true);
     setPEnforceWindow(true);
+    setPAttendanceRequired(true);
     setPeriodModalOpen(true);
   };
 
@@ -629,6 +635,7 @@ export default function Attendance() {
     setPVenue(p.venue || "");
     setPAllowMentor(p.allow_team_mentor);
     setPEnforceWindow(p.enforce_time_window);
+    setPAttendanceRequired(p.attendance_required !== false);
     setPeriodModalOpen(true);
   };
 
@@ -673,6 +680,7 @@ export default function Attendance() {
       teacher_name: pTeacherName.trim() || joinedNames || null,
       allow_team_mentor: pAllowMentor,
       enforce_time_window: pEnforceWindow,
+      attendance_required: pAttendanceRequired,
       venue: pVenue.trim() || null,
     };
 
@@ -1078,12 +1086,18 @@ export default function Attendance() {
                           </span>
                           <span
                             className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                              openNow
+                              p.attendance_required === false
+                                ? "bg-slate-100 text-slate-500"
+                                : openNow
                                 ? "bg-emerald-50 text-emerald-700"
-                                : "bg-slate-100 text-slate-500"
+                                : "bg-amber-50 text-amber-700"
                             }`}
                           >
-                            {openNow ? "Live Now" : "Scheduled"}
+                            {p.attendance_required === false
+                              ? "No Attendance"
+                              : openNow
+                              ? "Live Now"
+                              : "Scheduled"}
                           </span>
                         </div>
                       </div>
@@ -1126,16 +1140,20 @@ export default function Attendance() {
                           Venue: <strong>{p.venue || "Not set"}</strong> · Mentor:{" "}
                           {p.allow_team_mentor ? mentor?.full_name || "Allowed" : "Disabled"}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedPeriodId(p.id);
-                            setMode("session");
-                          }}
-                          className="font-semibold text-forest hover:underline text-xs"
-                        >
-                          Open Attendance →
-                        </button>
+                        {p.attendance_required !== false ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedPeriodId(p.id);
+                              setMode("session");
+                            }}
+                            className="font-semibold text-forest hover:underline text-xs"
+                          >
+                            Open Attendance →
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">Schedule Only</span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1210,28 +1228,34 @@ export default function Attendance() {
                           )}
                         </td>
                         <td>
-                          {openNow ? (
+                          {p.attendance_required === false ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-500">
+                              No Attendance
+                            </span>
+                          ) : openNow ? (
                             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
                               Open Now
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-500">
-                              {p.enforce_time_window ? "Scheduled Window" : "Always Open"}
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                              {p.enforce_time_window ? "Time Window" : "Always Open"}
                             </span>
                           )}
                         </td>
                         <td>
                           <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedPeriodId(p.id);
-                                setMode("session");
-                              }}
-                              className="rounded-lg bg-mint-soft px-2.5 py-1 text-xs font-semibold text-forest hover:bg-forest hover:text-white transition"
-                            >
-                              Take Attendance
-                            </button>
+                            {p.attendance_required !== false && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedPeriodId(p.id);
+                                  setMode("session");
+                                }}
+                                className="rounded-lg bg-mint-soft px-2.5 py-1 text-xs font-semibold text-forest hover:bg-forest hover:text-white transition"
+                              >
+                                Take Attendance
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => openEditPeriod(p)}
@@ -2121,6 +2145,18 @@ export default function Attendance() {
               )}
 
               <div className="space-y-2.5 rounded-xl border border-[#e3eae6] bg-[#f8faf9] p-4">
+                <label className="flex items-start gap-2.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pAttendanceRequired}
+                    onChange={(e) => setPAttendanceRequired(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-forest"
+                  />
+                  <span>
+                    Attendance needed for this period (only assigned team students, within time window)
+                  </span>
+                </label>
+
                 <label className="flex items-start gap-2.5 text-xs font-semibold text-slate-700 cursor-pointer">
                   <input
                     type="checkbox"

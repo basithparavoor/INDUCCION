@@ -559,6 +559,7 @@ as $$
     join public.profiles me on me.id = auth.uid() and me.active = true
     left join public.teams t on t.id = s.team_id
     where cp.id = p_period_id
+      and coalesce(cp.attendance_required, true) = true
       and (cp.team_id is null or s.team_id = cp.team_id)
       and (
         me.role in ('super_admin', 'camp_director', 'camp_coordinator')
@@ -1359,6 +1360,12 @@ alter table public.camp_periods
   add column if not exists subject text,
   add column if not exists is_joint boolean not null default false,
   add column if not exists teacher_ids uuid[] not null default '{}';
+
+alter table public.sessions
+  add column if not exists attendance_required boolean not null default true;
+
+alter table public.camp_periods
+  add column if not exists attendance_required boolean not null default true;
 
 create index if not exists camp_periods_session_idx on public.camp_periods(session_id);
 

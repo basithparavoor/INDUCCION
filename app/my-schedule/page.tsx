@@ -212,9 +212,15 @@ export default function MyScheduleAndDutiesPage() {
                     {p.venue ? ` · Venue: ${p.venue}` : ""}
                   </div>
                 </div>
-                <Link href="/attendance" className="btn-secondary py-1.5 px-3 text-xs">
-                  Take Attendance →
-                </Link>
+                {p.attendance_required !== false ? (
+                  <Link href="/attendance" className="btn-secondary py-1.5 px-3 text-xs">
+                    Take Attendance →
+                  </Link>
+                ) : (
+                  <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-500">
+                    Class Only (No Attendance)
+                  </span>
+                )}
               </div>
             );
           })}

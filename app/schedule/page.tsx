@@ -52,6 +52,7 @@ type SessionRow = {
   notes: string | null;
   is_joint?: boolean;
   joint_teacher_ids?: string[] | null;
+  attendance_required?: boolean;
   created_at?: string;
 };
 
@@ -65,6 +66,7 @@ type PeriodSummary = {
   venue: string | null;
   subject: string | null;
   is_joint: boolean;
+  attendance_required?: boolean;
 };
 
 function fmtTime(t: string | null | undefined) {
@@ -110,6 +112,7 @@ export default function Schedule() {
   const [startTime, setStartTime] = useState("09:00");
   const [endTime, setEndTime] = useState("10:00");
   const [isJoint, setIsJoint] = useState(false);
+  const [attendanceRequired, setAttendanceRequired] = useState(true);
   const [venue, setVenue] = useState("");
   const [jointTeacherIds, setJointTeacherIds] = useState<string[]>([]);
   const [teacherSearch, setTeacherSearch] = useState("");
@@ -208,6 +211,7 @@ export default function Schedule() {
       }
 
       const existingJoint = existing.find((r) => r.team_id === null && r.is_joint);
+      const attReq = saved.attendance_required !== false;
       const jointPayload = {
         session_id: saved.id,
         team_id: null,
@@ -222,6 +226,7 @@ export default function Schedule() {
         teacher_ids: tIds,
         teacher_name: finalLead,
         allow_team_mentor: true,
+        attendance_required: attReq,
         enforce_time_window: true,
       };
 
@@ -237,6 +242,7 @@ export default function Schedule() {
     }
 
     // Non-joint session: generate/sync 1 period per team (preserve existing team's teacher/subject/venue!)
+    const attReq = saved.attendance_required !== false;
     const jointIdsToDelete = existing.filter((r) => r.team_id === null).map((r) => r.id);
     if (jointIdsToDelete.length > 0) {
       await supabase.from("camp_periods").delete().in("id", jointIdsToDelete);
@@ -260,6 +266,8 @@ export default function Schedule() {
             start_time: sStart,
             end_time: sEnd,
             is_joint: false,
+            attendance_required: attReq,
+            enforce_time_window: true,
           })
           .eq("id", prev.id);
       } else {
@@ -273,6 +281,7 @@ export default function Schedule() {
           start_time: sStart,
           end_time: sEnd,
           allow_team_mentor: true,
+          attendance_required: attReq,
           enforce_time_window: true,
         });
       }
@@ -290,6 +299,7 @@ export default function Schedule() {
     setStartTime("09:00");
     setEndTime("10:00");
     setIsJoint(false);
+    setAttendanceRequired(true);
     setVenue("");
     setJointTeacherIds([]);
     setTeacherSearch("");
@@ -305,6 +315,7 @@ export default function Schedule() {
     setStartTime(s.start_time ? s.start_time.slice(0, 5) : "09:00");
     setEndTime(s.end_time ? s.end_time.slice(0, 5) : "10:00");
     setIsJoint(Boolean(s.is_joint));
+    setAttendanceRequired(s.attendance_required !== false);
     setVenue(s.venue || "");
     setJointTeacherIds(Array.isArray(s.joint_teacher_ids) ? s.joint_teacher_ids : []);
     setTeacherSearch("");
@@ -346,6 +357,7 @@ export default function Schedule() {
           start_time: startTime || "09:00",
           end_time: endTime || "10:00",
           is_joint: true,
+          attendance_required: attendanceRequired,
           venue: venue.trim() || null,
           joint_teacher_ids: jointTeacherIds,
           lead_name: leadNameOverride.trim() || teacherNames || null,
@@ -357,6 +369,7 @@ export default function Schedule() {
           start_time: startTime || "09:00",
           end_time: endTime || "10:00",
           is_joint: false,
+          attendance_required: attendanceRequired,
           venue: null,
           joint_teacher_ids: [],
           lead_name: null,
@@ -739,6 +752,15 @@ export default function Schedule() {
                       >
                         {s.is_joint ? "Joint Session" : "All Teams · Per-Team Periods"}
                       </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          s.attendance_required !== false
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : "bg-slate-100 text-slate-500 border border-slate-200"
+                        }`}
+                      >
+                        {s.attendance_required !== false ? "Attendance On" : "No Attendance"}
+                      </span>
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
@@ -851,15 +873,26 @@ export default function Schedule() {
                       )}
                     </td>
                     <td>
-                      {s.is_joint ? (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
-                          <Users size={11} /> Joint Session
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {s.is_joint ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                            <Users size={11} /> Joint Session
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-mint-soft px-2.5 py-0.5 text-xs font-semibold text-forest">
+                            <Layers size={11} /> All Teams ({linked.length || teams.length})
+                          </span>
+                        )}
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                            s.attendance_required !== false
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                              : "border-slate-200 bg-slate-100 text-slate-500"
+                          }`}
+                        >
+                          {s.attendance_required !== false ? "Attendance Required" : "No Attendance"}
                         </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-mint-soft px-2.5 py-0.5 text-xs font-semibold text-forest">
-                          <Layers size={11} /> All Teams ({linked.length || teams.length})
-                        </span>
-                      )}
+                      </div>
                     </td>
                     <td className="text-xs text-slate-700">
                       {s.is_joint ? (
@@ -1005,6 +1038,28 @@ export default function Schedule() {
                     value={endTime}
                     onChange={(e) => setEndTime(e.target.value)}
                   />
+                </label>
+              </div>
+
+              {/* Attendance Needed Toggle */}
+              <div className="rounded-2xl border border-[#dce4df] bg-[#f8faf9] p-4">
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={attendanceRequired}
+                    onChange={(e) => setAttendanceRequired(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-forest"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">
+                      Attendance Needed for this Session
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      {attendanceRequired
+                        ? `Enabled — assigned teacher(s) can mark attendance ONLY for their team students and ONLY during ${startTime}–${endTime} IST on ${sessionDate}.`
+                        : "Unchecked — schedule entry only; teachers will not take attendance for this session."}
+                    </div>
+                  </div>
                 </label>
               </div>
 
