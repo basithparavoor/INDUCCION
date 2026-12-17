@@ -59,11 +59,8 @@ export default function ArrivalFeeCounterPage() {
     profile?.role === "camp_director" ||
     profile?.role === "camp_coordinator";
   const isCounterRole = isAdmin || profile?.role === "registration";
-  const hasCounterAccess =
-    isCounterRole ||
-    (profile?.role !== "divisional_head" &&
-      profile?.role !== "sub_user" &&
-      can("attendance", "edit"));
+  const hasCounterAccess = can("counter", "view") || isCounterRole;
+  const canEditCounter = can("counter", "edit") || can("counter", "create") || isCounterRole;
 
   const [students, setStudents] = useState<any[]>([]);
   const [teams, setTeams] = useState<{ id: string; code: string; name: string }[]>([]);
@@ -501,9 +498,11 @@ export default function ArrivalFeeCounterPage() {
           <button type="button" onClick={loadData} disabled={loading} className="btn-secondary">
             <RefreshCw size={15} className={loading ? "animate-spin" : ""} /> Refresh
           </button>
-          <button type="button" onClick={openSpotRegister} className="btn">
-            <UserPlus size={15} /> Register New Student
-          </button>
+          {canEditCounter && (
+            <button type="button" onClick={openSpotRegister} className="btn">
+              <UserPlus size={15} /> Register New Student
+            </button>
+          )}
         </div>
       </div>
 

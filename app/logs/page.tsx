@@ -114,15 +114,9 @@ function summarizeAuditDetails(row: AuditLogRow): string {
 }
 
 export default function LogsPage() {
-  const { profile } = useAuth();
-  const canViewLogs = [
-    "super_admin",
-    "camp_director",
-    "camp_coordinator",
-    "hr_assistant",
-    "hod_tma",
-    "joint_director",
-  ].includes(profile?.role || "");
+  const { can } = useAuth();
+  const canViewLogs = can("logs", "view");
+  const canExportLogs = can("logs", "export");
 
   const [tab, setTab] = useState<"online" | "logins" | "audit" | "timestamps">("online");
   const [users, setUsers] = useState<ProfileActivity[]>([]);
@@ -373,25 +367,32 @@ export default function LogsPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => handleExport("csv")}
-            className="btn-secondary"
-          >
-            <Download size={15} /> CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => handleExport("pdf")}
-            className="btn-secondary"
-          >
-            <FileText size={15} /> PDF
-          </button>
+        {canExportLogs && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleExport("csv")}
+              className="btn-secondary"
+            >
+              <Download size={15} /> CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExport("pdf")}
+              className="btn-secondary"
+            >
+              <FileText size={15} /> PDF
+            </button>
+            <button type="button" onClick={loadAll} disabled={loading} className="btn">
+              <RefreshCw size={15} className={loading ? "animate-spin" : ""} /> Refresh
+            </button>
+          </div>
+        )}
+        {!canExportLogs && (
           <button type="button" onClick={loadAll} disabled={loading} className="btn">
             <RefreshCw size={15} className={loading ? "animate-spin" : ""} /> Refresh
           </button>
-        </div>
+        )}
       </div>
 
       {/* KPI Cards */}

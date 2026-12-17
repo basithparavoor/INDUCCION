@@ -80,6 +80,7 @@ type AttendanceSessionGroup = {
 
 export default function MyScheduleAndDutiesPage() {
   const { profile, can } = useAuth();
+  const canViewMySchedule = can("my_schedule", "view");
   const canViewAllSchedule = can("schedule", "view");
   const canEditAttendance = can("attendance", "edit");
 
@@ -278,6 +279,18 @@ export default function MyScheduleAndDutiesPage() {
     { key: "status", label: "Status" },
     { key: "marked_at", label: "Marked Time (IST)" },
   ];
+
+  if (!canViewMySchedule) {
+    return (
+      <div className="card p-10 text-center">
+        <Lock size={28} className="mx-auto text-slate-400" />
+        <h2 className="mt-3 text-lg font-bold text-slate-900">Restricted Access</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Your account does not have permission to view My Duties &amp; Classes. Ask an administrator in Users &amp; Roles to enable it.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

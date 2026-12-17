@@ -2,7 +2,9 @@ import type { Role } from "./types";
 
 export type ModuleKey =
   | "dashboard"
+  | "my_schedule"
   | "students"
+  | "counter"
   | "attendance"
   | "teams"
   | "schedule"
@@ -11,7 +13,8 @@ export type ModuleKey =
   | "exams"
   | "dormitories"
   | "reports"
-  | "users";
+  | "users"
+  | "logs";
 
 export type ActionKey = "view" | "create" | "edit" | "delete" | "export";
 
@@ -50,7 +53,9 @@ export const ALL_ROLES: RoleDefinition[] = [
 
 export const PERMISSION_MODULES: { key: ModuleKey; label: string }[] = [
   { key: "dashboard", label: "Dashboard" },
+  { key: "my_schedule", label: "My Duties & Classes" },
   { key: "students", label: "Students" },
+  { key: "counter", label: "Arrival & Fee Counter" },
   { key: "divisions", label: "Divisions & Zones" },
   { key: "attendance", label: "Attendance" },
   { key: "teams", label: "Teams & Volunteers" },
@@ -60,6 +65,7 @@ export const PERMISSION_MODULES: { key: ModuleKey; label: string }[] = [
   { key: "staff", label: "Staff & Duties" },
   { key: "reports", label: "Reports" },
   { key: "users", label: "Users & Roles" },
+  { key: "logs", label: "Activity & Audit Logs" },
 ];
 
 export const PERMISSION_ACTIONS: { key: ActionKey; label: string }[] = [
@@ -97,7 +103,9 @@ const none = (): ModulePermission => ({
 export function buildAllPermissions(): PermissionMatrix {
   return {
     dashboard: full(),
+    my_schedule: full(),
     students: full(),
+    counter: full(),
     divisions: full(),
     attendance: full(),
     teams: full(),
@@ -107,6 +115,7 @@ export function buildAllPermissions(): PermissionMatrix {
     staff: full(),
     reports: full(),
     users: full(),
+    logs: full(),
   };
 }
 
@@ -115,7 +124,9 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
 
   const base: PermissionMatrix = {
     dashboard: readOnly(false),
+    my_schedule: readOnly(true),
     students: readOnly(true),
+    counter: none(),
     divisions: none(),
     attendance: readOnly(true),
     teams: readOnly(true),
@@ -125,14 +136,17 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
     staff: readOnly(true),
     reports: readOnly(true),
     users: none(),
+    logs: none(),
   };
 
   switch (role) {
     case "camp_director":
       return {
         ...base,
+        my_schedule: full(),
         students: full(),
-        divisions: readOnly(true),
+        counter: full(),
+        divisions: full(),
         attendance: full(),
         teams: full(),
         schedule: full(),
@@ -140,35 +154,43 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         dormitories: full(),
         staff: full(),
         users: readOnly(false),
+        logs: readOnly(true),
       };
     case "joint_director":
       return {
         ...base,
         dashboard: readOnly(true),
         divisions: readOnly(true),
+        logs: readOnly(true),
       };
     case "hr_assistant":
       return {
         ...base,
         dashboard: readOnly(true),
         divisions: readOnly(true),
+        logs: readOnly(true),
       };
     case "camp_coordinator":
       return {
         ...base,
+        my_schedule: full(),
         students: full(),
-        divisions: readOnly(true),
+        counter: full(),
+        divisions: full(),
         attendance: full(),
         teams: full(),
         schedule: full(),
         exams: full(),
         dormitories: full(),
         staff: full(),
+        logs: readOnly(true),
       };
     case "divisional_head":
       return {
         dashboard: readOnly(false),
+        my_schedule: none(),
         students: full(),
+        counter: none(),
         divisions: readOnly(true),
         attendance: none(),
         teams: none(),
@@ -178,11 +200,14 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         staff: none(),
         reports: readOnly(true),
         users: none(),
+        logs: none(),
       };
     case "sub_user":
       return {
         dashboard: readOnly(false),
+        my_schedule: none(),
         students: full(),
+        counter: none(),
         divisions: none(),
         attendance: none(),
         teams: none(),
@@ -192,11 +217,13 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         staff: none(),
         reports: readOnly(true),
         users: none(),
+        logs: none(),
       };
     case "registration":
       return {
         ...base,
         students: { view: true, create: true, edit: true, delete: false, export: true },
+        counter: { view: true, create: true, edit: true, delete: false, export: true },
         attendance: { view: true, create: true, edit: true, delete: false, export: true },
         teams: readOnly(false),
       };
