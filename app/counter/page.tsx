@@ -1,13 +1,19 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { FeeReceiptModal } from "@/components/FeeReceipt";
 import { IdCardsModal } from "@/components/StudentIdCard";
 import { ExamMarksModal } from "@/components/ExamMarksModal";
+import { QrCameraScannerModal, type QrScanStatusMessage } from "@/components/QrCameraScanner";
+import { announceScanResult, unlockScanAudio } from "@/lib/scan-audio";
 import {
   QrCode,
+  Camera,
+  Volume2,
+  VolumeX,
+  Zap,
   Search,
   CheckCircle2,
   AlertCircle,
@@ -75,6 +81,11 @@ export default function ArrivalFeeCounterPage() {
 
   // Scanner & Filters
   const [qrInput, setQrInput] = useState("");
+  const qrInputRef = useRef<HTMLInputElement | null>(null);
+  const [scanAudioVoice, setScanAudioVoice] = useState(true);
+  const [fastAutoCheckIn, setFastAutoCheckIn] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [camScanFeedback, setCamScanFeedback] = useState<QrScanStatusMessage>(null);
   const [search, setSearch] = useState("");
   const [arrivalFilter, setArrivalFilter] = useState<"all" | "arrived" | "not_arrived">("all");
   const [feeFilter, setFeeFilter] = useState<"all" | "paid" | "unpaid">("all");
@@ -152,6 +163,19 @@ export default function ArrivalFeeCounterPage() {
   useEffect(() => {
     if (hasCounterAccess) loadData();
   }, [hasCounterAccess]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const q = params.get("search") || params.get("scan");
+    if (q) setSearch(q);
+    const onCounterJump = (e: Event) => {
+      const detail = (e as CustomEvent<{ search?: string }>).detail;
+      if (detail?.search !== undefined) setSearch(detail.search);
+    };
+    window.addEventListener("induccion:counter-jump", onCounterJump);
+    return () => window.removeEventListener("induccion:counter-jump", onCounterJump);
+  }, []);
 
   const teamMap = useMemo(
     () => new Map(teams.map((t) => [t.id, `${t.code} — ${t.name}`])),
@@ -265,9 +289,9 @@ export default function ArrivalFeeCounterPage() {
     setFPaymentMode(st.fee_payment_mode || "Cash");
   };
 
-  const handleQrScan = (e: React.FormEvent) => {
-    e.preventDefault();
-    const code = qrInput.trim().toLowerCase();
+  const processCounterQrCode = async (rawCode: string, fromCamera = false) => {
+    const trimmed = rawCode.trim();
+    const code = trimmed.toLowerCase();
     if (!code) return;
     const match = students.find(
       (st) =>
@@ -276,15 +300,100 @@ export default function ArrivalFeeCounterPage() {
         st.full_name?.toLowerCase() === code
     );
     if (!match) {
-      setFeedback({
-        type: "err",
-        text: `No student found for "${qrInput.trim()}". Use manual search below.`,
+      const msg = `No student found for "${trimmed}". Use manual search below.`;
+      setFeedback({ type: "err", text: msg });
+      setCamScanFeedback({ type: "err", text: msg });
+      announceScanResult({
+        kind: "err",
+        speech: "Student not found",
+        audioEnabled: scanAudioVoice,
+        voiceEnabled: scanAudioVoice,
       });
       return;
     }
+
+    const missingRequired = extraFields.some(
+      (f) => f.required && !String(match.arrival_data?.[f.key] || "").trim()
+    );
+    const feeBlocked = campFeeRequired && campFeeAmount > 0 && !match.fee_paid && !isAdmin;
+
+    if (fastAutoCheckIn && canEditCounter) {
+      if (match.arrived) {
+        const seatLabel = match.dorm_seat_no
+          ? `${dormMap.get(match.dormitory_id) || "Dorm"} · ${match.dorm_seat_no}`
+          : "";
+        const msg = `${match.full_name} (${match.registration_no || ""}) already checked in${seatLabel ? ` · ${seatLabel}` : ""}.`;
+        setFeedback({ type: "ok", text: msg });
+        setCamScanFeedback({ type: "dup", studentName: match.full_name, text: msg });
+        announceScanResult({
+          kind: "dup",
+          speech: `${match.full_name}. Already arrived`,
+          audioEnabled: scanAudioVoice,
+          voiceEnabled: scanAudioVoice,
+        });
+        setQrInput("");
+        return;
+      }
+
+      if (!missingRequired && !feeBlocked) {
+        const { data, error } = await supabase.rpc("process_counter_checkin", {
+          p_student_id: match.id,
+          p_student_updates: {},
+          p_arrival_data: match.arrival_data || {},
+          p_mark_arrived: true,
+          p_fee_paid: Boolean(match.fee_paid),
+          p_fee_amount: match.fee_amount ?? null,
+          p_fee_payment_mode: match.fee_payment_mode ?? null,
+        });
+        if (error) {
+          setFeedback({ type: "err", text: error.message });
+          setCamScanFeedback({ type: "err", studentName: match.full_name, text: error.message });
+          announceScanResult({
+            kind: "err",
+            speech: `${match.full_name}. Error`,
+            audioEnabled: scanAudioVoice,
+            voiceEnabled: scanAudioVoice,
+          });
+          return;
+        }
+        const updated = data || { ...match, arrived: true };
+        setStudents((prev) => prev.map((x) => (x.id === match.id ? { ...x, ...updated } : x)));
+        const dormRoom = updated.dormitory_id ? dormMap.get(updated.dormitory_id) || "" : "";
+        const seatText = updated.dorm_seat_no ? ` · ${dormRoom ? `${dormRoom} ` : ""}(${updated.dorm_seat_no})` : "";
+        const okMsg = `${updated.full_name} marked Arrived${seatText}.`;
+        setFeedback({ type: "ok", text: okMsg });
+        setCamScanFeedback({ type: "ok", studentName: updated.full_name, text: okMsg });
+        announceScanResult({
+          kind: "ok",
+          speech: `${updated.full_name}. Arrived${updated.dorm_seat_no ? `, seat ${updated.dorm_seat_no}` : ""}`,
+          audioEnabled: scanAudioVoice,
+          voiceEnabled: scanAudioVoice,
+        });
+        setQrInput("");
+        return;
+      }
+    }
+
+    // Standard mode (or needs fee/extra fields): announce student name & open check-in modal
+    announceScanResult({
+      kind: match.arrived ? "dup" : "ok",
+      speech: match.arrived
+        ? `${match.full_name}. Already arrived`
+        : `${match.full_name}${missingRequired || feeBlocked ? ". Details required" : ""}`,
+      audioEnabled: scanAudioVoice,
+      voiceEnabled: scanAudioVoice,
+    });
     setQrInput("");
     setFeedback(null);
+    if (fromCamera) setCameraOpen(false);
     openCheckInModal(match);
+  };
+
+  const handleQrScan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    unlockScanAudio();
+    await processCounterQrCode(qrInput, false);
+    qrInputRef.current?.focus();
   };
 
   const submitCheckIn = async (e: React.FormEvent) => {
@@ -569,7 +678,7 @@ export default function ArrivalFeeCounterPage() {
       )}
 
       {/* QR Instant Check-In Bar */}
-      <div className="card p-5">
+      <div className="card p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-mint-soft text-forest shrink-0">
@@ -580,22 +689,70 @@ export default function ArrivalFeeCounterPage() {
                 Quick QR / Registration ID Check-In
               </h2>
               <p className="text-xs text-slate-500">
-                Scan student pass QR or type ID (e.g. IND26-B0001 / IND26-G0001) to open arrival details &amp; fee check-in
+                Scan student pass QR or type ID (e.g. IND26-B0001 / IND26-G0001) to check in &amp; read student name aloud
               </p>
             </div>
           </div>
 
-          <form onSubmit={handleQrScan} className="flex flex-1 max-w-md gap-2">
+          <form onSubmit={handleQrScan} className="flex flex-1 flex-wrap sm:flex-nowrap max-w-2xl gap-2">
             <input
-              className="input font-mono"
+              ref={qrInputRef}
+              className="input font-mono min-w-0 flex-1"
               value={qrInput}
               onChange={(e) => setQrInput(e.target.value)}
               placeholder="Scan QR or type IND26-B0001..."
             />
             <button type="submit" className="btn whitespace-nowrap">
-              Open Student
+              {fastAutoCheckIn ? "Scan & Check In" : "Open Student"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                unlockScanAudio();
+                setCamScanFeedback(null);
+                setCameraOpen(true);
+              }}
+              className="btn-secondary whitespace-nowrap"
+              title="Open phone/webcam QR scanner"
+            >
+              <Camera size={15} /> Scan Camera
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                unlockScanAudio();
+                setScanAudioVoice((v) => !v);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition whitespace-nowrap ${
+                scanAudioVoice
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                  : "border-slate-200 bg-slate-50 text-slate-500"
+              }`}
+              title="Toggle beep & read student name aloud"
+            >
+              {scanAudioVoice ? <Volume2 size={15} /> : <VolumeX size={15} />}
+              <span className="hidden sm:inline">{scanAudioVoice ? "Voice ON" : "Muted"}</span>
             </button>
           </form>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#edf2ef] pt-2.5 text-xs">
+          <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={fastAutoCheckIn}
+              onChange={(e) => {
+                unlockScanAudio();
+                setFastAutoCheckIn(e.target.checked);
+              }}
+              className="h-4 w-4 rounded accent-forest"
+            />
+            <Zap size={13} className="text-forest" />
+            Fast Auto-Advance Check-In (mark Arrived immediately without modal when required fields &amp; fee are clear)
+          </label>
+          <span className="text-[11px] text-slate-400">
+            Audio beep + spoken student name plays automatically on each scan
+          </span>
         </div>
       </div>
 
@@ -1497,6 +1654,25 @@ export default function ArrivalFeeCounterPage() {
         <ExamMarksModal
           onClose={() => setExamModalOpen(false)}
           onSaved={loadData}
+        />
+      )}
+
+      {cameraOpen && (
+        <QrCameraScannerModal
+          title="Counter QR Check-In Scanner"
+          subtitle={
+            fastAutoCheckIn
+              ? "Auto-Advance ON: marks eligible students Arrived automatically & speaks name."
+              : "Scans ID card QR, announces student name aloud & opens Check-In details."
+          }
+          statusMessage={camScanFeedback}
+          audioVoiceEnabled={scanAudioVoice}
+          onToggleAudioVoice={setScanAudioVoice}
+          autoAdvanceDefault={fastAutoCheckIn}
+          onScan={async (code) => {
+            await processCounterQrCode(code, true);
+          }}
+          onClose={() => setCameraOpen(false)}
         />
       )}
     </div>

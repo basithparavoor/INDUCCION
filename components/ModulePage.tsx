@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import type { ModuleKey } from "@/lib/permissions";
@@ -187,9 +187,45 @@ export default function ModulePage({
     setLoading(false);
   };
 
+  const appliedDeepLinkRef = useRef<string>("");
+
   useEffect(() => {
     load();
   }, [table, refreshKey]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const applyFromLocation = () => {
+      const qs = window.location.search;
+      if (!qs || qs === appliedDeepLinkRef.current) return;
+      const params = new URLSearchParams(qs);
+      const q = params.get("search");
+      const viewId = params.get("view");
+      if (q) setSearch(q);
+      if (viewId && rows.length) {
+        const hit = rows.find((r) => r.id === viewId);
+        if (hit) {
+          setViewingRow(hit);
+          appliedDeepLinkRef.current = qs;
+        }
+      } else if (q) {
+        appliedDeepLinkRef.current = qs;
+      }
+    };
+    applyFromLocation();
+
+    const onJump = (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string; search?: string }>).detail;
+      if (!detail) return;
+      if (detail.search !== undefined) setSearch(detail.search);
+      if (detail.id) {
+        const hit = rows.find((r) => r.id === detail.id);
+        if (hit) setViewingRow(hit);
+      }
+    };
+    window.addEventListener("induccion:student-jump", onJump);
+    return () => window.removeEventListener("induccion:student-jump", onJump);
+  }, [rows]);
 
   const visibleColumns = useMemo(
     () => columns.filter((c) => visibleKeys.includes(c.key)),

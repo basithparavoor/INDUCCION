@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { supabase } from "@/lib/supabase";
 import {
   SHORTCUT_DEFINITIONS,
   formatKeyEvent,
@@ -22,7 +24,41 @@ import {
   PanelLeft,
   LogOut,
   Check,
+  User,
+  Receipt,
+  Loader2,
 } from "lucide-react";
+
+type QuickStudentHit = {
+  id: string;
+  registration_no: string | null;
+  full_name: string;
+  class_grade: string | null;
+  gender: string | null;
+  division: string | null;
+  zone: string | null;
+  parent_phone: string | null;
+  emergency_phone: string | null;
+  arrived: boolean | null;
+  dorm_seat_no: string | null;
+  is_sick: boolean | null;
+  result_published: boolean | null;
+};
+
+type PaletteEntry =
+  | {
+      kind: "student";
+      key: string;
+      student: QuickStudentHit;
+    }
+  | {
+      kind: "command";
+      key: string;
+      id: ShortcutActionId | "logout";
+      label: string;
+      category: string;
+      keys?: string;
+    };
 
 export default function ShortcutsModal({
   mode,
@@ -41,17 +77,85 @@ export default function ShortcutsModal({
   onConfigChange: (next: ShortcutsConfig) => void;
   onRunAction: (id: ShortcutActionId | "logout") => void;
 }) {
+  const router = useRouter();
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
   const [recordingId, setRecordingId] = useState<ShortcutActionId | null>(null);
+  const [studentHits, setStudentHits] = useState<QuickStudentHit[]>([]);
+  const [searchingStudents, setSearchingStudents] = useState(false);
+
+  const canViewStudents = can("students", "view");
+  const canViewCounter = can("counter", "view");
 
   useEffect(() => {
     if (mode) {
       setQuery("");
       setActiveIdx(0);
       setRecordingId(null);
+      setStudentHits([]);
     }
   }, [mode]);
+
+  // Global live Student Quick-Search when typing 2+ characters
+  useEffect(() => {
+    if (mode !== "palette" || !canViewStudents) {
+      setStudentHits([]);
+      setSearchingStudents(false);
+      return;
+    }
+    const raw = query.trim();
+    if (raw.length < 2) {
+      setStudentHits([]);
+      setSearchingStudents(false);
+      return;
+    }
+    const safe = raw.replace(/[,()]/g, " ").trim();
+    if (!safe) {
+      setStudentHits([]);
+      setSearchingStudents(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchingStudents(true);
+    const timer = setTimeout(async () => {
+      const { data, error } = await supabase
+        .from("students")
+        .select(
+          "id,registration_no,full_name,class_grade,gender,division,zone,parent_phone,emergency_phone,arrived,dorm_seat_no,is_sick,result_published"
+        )
+        .or(
+          `full_name.ilike.%${safe}%,registration_no.ilike.%${safe}%,parent_phone.ilike.%${safe}%,emergency_phone.ilike.%${safe}%,division.ilike.%${safe}%,zone.ilike.%${safe}%`
+        )
+        .order("full_name")
+        .limit(8);
+      if (cancelled) return;
+      if (!error && data) {
+        setStudentHits(data as QuickStudentHit[]);
+      } else {
+        setStudentHits([]);
+      }
+      setSearchingStudents(false);
+    }, 170);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [mode, query, canViewStudents]);
+
+  const jumpToStudent = (s: QuickStudentHit, dest: "students" | "counter" = "students") => {
+    const q = s.registration_no || s.full_name;
+    if (dest === "counter") {
+      router.push(`/counter?search=${encodeURIComponent(q)}`);
+      window.dispatchEvent(new CustomEvent("induccion:counter-jump", { detail: { search: q } }));
+    } else {
+      router.push(`/students?search=${encodeURIComponent(q)}&view=${encodeURIComponent(s.id)}`);
+      window.dispatchEvent(
+        new CustomEvent("induccion:student-jump", { detail: { id: s.id, search: q } })
+      );
+    }
+    onClose();
+  };
 
   useEffect(() => {
     if (!recordingId) return;
@@ -81,23 +185,22 @@ export default function ShortcutsModal({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [recordingId, config, onConfigChange]);
 
-  const paletteItems = useMemo(() => {
+  const paletteItems = useMemo<PaletteEntry[]>(() => {
     const allowedDefs = SHORTCUT_DEFINITIONS.filter((d) =>
       d.mod ? can(d.mod, "view") : d.id !== "open_palette"
     );
-    const list: {
-      id: ShortcutActionId | "logout";
-      label: string;
-      category: string;
-      keys?: string;
-    }[] = allowedDefs.map((d) => ({
+    const cmdList: Extract<PaletteEntry, { kind: "command" }>[] = allowedDefs.map((d) => ({
+      kind: "command",
+      key: `cmd-${d.id}`,
       id: d.id,
       label: d.label,
       category: d.category,
       keys: config.bindings[d.id] || "",
     }));
 
-    list.push({
+    cmdList.push({
+      kind: "command",
+      key: "cmd-logout",
       id: "logout",
       label: "Sign out of workspace",
       category: "Workspace",
@@ -105,13 +208,24 @@ export default function ShortcutsModal({
     });
 
     const q = query.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
-      (item) =>
-        item.label.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q)
+    const filteredCmds = !q
+      ? cmdList
+      : cmdList.filter(
+          (item) =>
+            item.label.toLowerCase().includes(q) ||
+            item.category.toLowerCase().includes(q)
+        );
+
+    const studentEntries: Extract<PaletteEntry, { kind: "student" }>[] = studentHits.map(
+      (s) => ({
+        kind: "student",
+        key: `stu-${s.id}`,
+        student: s,
+      })
     );
-  }, [query, can, config.bindings]);
+
+    return [...studentEntries, ...filteredCmds];
+  }, [query, can, config.bindings, studentHits]);
 
   useEffect(() => {
     if (mode !== "palette") return;
@@ -126,8 +240,13 @@ export default function ShortcutsModal({
         );
       } else if (e.key === "Enter" && paletteItems[activeIdx]) {
         e.preventDefault();
-        onRunAction(paletteItems[activeIdx].id);
-        onClose();
+        const selected = paletteItems[activeIdx];
+        if (selected.kind === "student") {
+          jumpToStudent(selected.student, "students");
+        } else {
+          onRunAction(selected.id);
+          onClose();
+        }
       } else if (e.key === "Escape") {
         e.preventDefault();
         onClose();
@@ -224,9 +343,16 @@ export default function ShortcutsModal({
                   setQuery(e.target.value);
                   setActiveIdx(0);
                 }}
-                placeholder="Jump to a page or run a workspace command..."
+                placeholder={
+                  canViewStudents
+                    ? "Search student name, Reg ID, mobile — or jump to a page/command..."
+                    : "Jump to a page or run a workspace command..."
+                }
                 className="w-full bg-transparent text-sm text-slate-900 placeholder:text-slate-400 outline-none"
               />
+              {searchingStudents && (
+                <Loader2 size={15} className="animate-spin text-forest shrink-0" />
+              )}
               <kbd className="hidden sm:inline-block rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-500">
                 ESC
               </kbd>
@@ -234,52 +360,124 @@ export default function ShortcutsModal({
 
             <div className="max-h-96 overflow-y-auto p-2.5 space-y-1">
               {paletteItems.length ? (
-                paletteItems.map((item, idx) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onMouseEnter={() => setActiveIdx(idx)}
-                    onClick={() => {
-                      onRunAction(item.id);
-                      onClose();
-                    }}
-                    className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left transition ${
-                      idx === activeIdx
-                        ? "bg-mint-soft text-forest"
-                        : "text-slate-700 hover:bg-slate-50"
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      {item.id === "toggle_dark" ? (
-                        config.darkMode ? (
-                          <Sun size={15} className="text-gold" />
-                        ) : (
-                          <Moon size={15} className="text-slate-400" />
-                        )
-                      ) : item.id === "toggle_sidebar" ? (
-                        <PanelLeft size={15} className="text-slate-400" />
-                      ) : item.id === "logout" ? (
-                        <LogOut size={15} className="text-red-500" />
-                      ) : (
-                        <ArrowRight size={15} className="text-emerald-600" />
-                      )}
-                      <div>
-                        <div className="text-sm font-semibold">{item.label}</div>
-                        <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
-                          {item.category}
+                paletteItems.map((item, idx) =>
+                  item.kind === "student" ? (
+                    <div
+                      key={item.key}
+                      onMouseEnter={() => setActiveIdx(idx)}
+                      onClick={() => jumpToStudent(item.student, "students")}
+                      role="button"
+                      tabIndex={0}
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-left cursor-pointer transition ${
+                        idx === activeIdx
+                          ? "bg-mint-soft text-forest"
+                          : "text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-forest">
+                          <User size={15} />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-sm font-bold text-slate-900">
+                              {item.student.full_name}
+                            </span>
+                            {item.student.registration_no && (
+                              <span className="rounded bg-white border border-slate-200 px-1.5 py-0.5 font-mono text-[10px] font-bold text-forest">
+                                {item.student.registration_no}
+                              </span>
+                            )}
+                            {item.student.arrived && (
+                              <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                                Arrived
+                              </span>
+                            )}
+                            {item.student.is_sick && (
+                              <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
+                                Sick
+                              </span>
+                            )}
+                          </div>
+                          <div className="truncate text-[11px] text-slate-500">
+                            {[
+                              item.student.class_grade,
+                              item.student.gender,
+                              item.student.division,
+                              item.student.zone,
+                              item.student.parent_phone,
+                              item.student.dorm_seat_no ? `Seat ${item.student.dorm_seat_no}` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ") || "Student Record"}
+                          </div>
                         </div>
                       </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {canViewCounter && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              jumpToStudent(item.student, "counter");
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#d6e2dc] bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-forest hover:text-forest"
+                          >
+                            <Receipt size={11} /> Counter
+                          </button>
+                        )}
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-forest px-2 py-1 text-[11px] font-semibold text-white">
+                          View <ArrowRight size={11} />
+                        </span>
+                      </div>
                     </div>
-                    {item.keys && (
-                      <kbd className="rounded-lg border border-[#d6e2dc] bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 shadow-sm">
-                        {item.keys}
-                      </kbd>
-                    )}
-                  </button>
-                ))
+                  ) : (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onMouseEnter={() => setActiveIdx(idx)}
+                      onClick={() => {
+                        onRunAction(item.id);
+                        onClose();
+                      }}
+                      className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left transition ${
+                        idx === activeIdx
+                          ? "bg-mint-soft text-forest"
+                          : "text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        {item.id === "toggle_dark" ? (
+                          config.darkMode ? (
+                            <Sun size={15} className="text-gold" />
+                          ) : (
+                            <Moon size={15} className="text-slate-400" />
+                          )
+                        ) : item.id === "toggle_sidebar" ? (
+                          <PanelLeft size={15} className="text-slate-400" />
+                        ) : item.id === "logout" ? (
+                          <LogOut size={15} className="text-red-500" />
+                        ) : (
+                          <ArrowRight size={15} className="text-emerald-600" />
+                        )}
+                        <div>
+                          <div className="text-sm font-semibold">{item.label}</div>
+                          <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                            {item.category}
+                          </div>
+                        </div>
+                      </div>
+                      {item.keys && (
+                        <kbd className="rounded-lg border border-[#d6e2dc] bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 shadow-sm">
+                          {item.keys}
+                        </kbd>
+                      )}
+                    </button>
+                  )
+                )
               ) : (
                 <div className="py-10 text-center text-sm text-slate-400">
-                  No matching pages or commands.
+                  No matching students, pages, or commands.
                 </div>
               )}
             </div>

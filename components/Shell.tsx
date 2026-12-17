@@ -497,11 +497,11 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setModalMode("palette")}
-              title="Quick Command Palette"
+              title="Search Students & Quick Jump (Ctrl+K)"
               className="inline-flex items-center gap-2 rounded-full border border-[#dce6e0] bg-[#f7faf8] px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-forest hover:bg-mint-soft"
             >
               <Command size={13} className="text-forest" />
-              <span className="hidden sm:inline">Quick Jump</span>
+              <span className="hidden sm:inline">Search / Jump</span>
               <kbd className="hidden md:inline-block rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-500 border border-slate-200">
                 {config.bindings.open_palette || "Ctrl+K"}
               </kbd>

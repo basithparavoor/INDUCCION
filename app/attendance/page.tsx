@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { exportRowsToCsv, exportRowsToPdf } from "@/lib/export";
-import { QrCameraScannerModal } from "@/components/QrCameraScanner";
+import { QrCameraScannerModal, type QrScanStatusMessage } from "@/components/QrCameraScanner";
+import { announceScanResult, unlockScanAudio } from "@/lib/scan-audio";
 import {
   ClipboardCheck,
   QrCode,
@@ -24,6 +25,8 @@ import {
   Lock,
   BookOpen,
   Check,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 
 const presets = [
@@ -143,11 +146,10 @@ export default function Attendance() {
     null
   );
   const [qr, setQr] = useState("");
+  const qrInputRef = useRef<HTMLInputElement | null>(null);
+  const [scanAudioVoice, setScanAudioVoice] = useState(true);
   const [cameraOpen, setCameraOpen] = useState(false);
-  const [camScanFeedback, setCamScanFeedback] = useState<{
-    type: "ok" | "err";
-    text: string;
-  } | null>(null);
+  const [camScanFeedback, setCamScanFeedback] = useState<QrScanStatusMessage>(null);
   const [bulkMarking, setBulkMarking] = useState(false);
   const [search, setSearch] = useState("");
   const [attStatusFilter, setAttStatusFilter] = useState("all");
@@ -509,6 +511,7 @@ export default function Attendance() {
       const msg = "Only Admin or Registration Counter staff can mark camp arrival.";
       setFeedback({ type: "err", text: msg });
       setCamScanFeedback({ type: "err", text: msg });
+      announceScanResult({ kind: "err", speech: "Unauthorized", audioEnabled: scanAudioVoice, voiceEnabled: scanAudioVoice });
       return false;
     }
 
@@ -520,6 +523,7 @@ export default function Attendance() {
         : "You do not have an assigned team/period for general attendance.";
       setFeedback({ type: "err", text: msg });
       setCamScanFeedback({ type: "err", text: msg });
+      announceScanResult({ kind: "err", speech: "Window locked", audioEnabled: scanAudioVoice, voiceEnabled: scanAudioVoice });
       return false;
     }
 
@@ -531,26 +535,41 @@ export default function Attendance() {
       const msg = `No student found for ID "${code}".`;
       setFeedback({ type: "err", text: msg });
       setCamScanFeedback({ type: "err", text: msg });
+      announceScanResult({ kind: "err", speech: "Student not found", audioEnabled: scanAudioVoice, voiceEnabled: scanAudioVoice });
       return false;
     }
     if (mode === "arrival") {
-      await toggleArrival(s.id, true, s.full_name);
+      const alreadyArrived = Boolean(s.arrived);
+      if (!alreadyArrived) {
+        await toggleArrival(s.id, true, s.full_name);
+      }
       setCamScanFeedback({
-        type: "ok",
-        text: `${s.full_name} (${s.registration_no || code}) marked Arrived.`,
+        type: alreadyArrived ? "dup" : "ok",
+        studentName: s.full_name,
+        text: alreadyArrived
+          ? `${s.full_name} (${s.registration_no || code}) is already Arrived.`
+          : `${s.full_name} (${s.registration_no || code}) marked Arrived.`,
+      });
+      announceScanResult({
+        kind: alreadyArrived ? "dup" : "ok",
+        speech: alreadyArrived ? `${s.full_name}. Already arrived` : `${s.full_name}. Arrived`,
+        audioEnabled: scanAudioVoice,
+        voiceEnabled: scanAudioVoice,
       });
       return true;
     }
     if (!s.arrived) {
       const msg = `${s.full_name} (${s.registration_no || code}) has not been marked Arrived at camp yet.`;
       setFeedback({ type: "err", text: msg });
-      setCamScanFeedback({ type: "err", text: msg });
+      setCamScanFeedback({ type: "err", studentName: s.full_name, text: msg });
+      announceScanResult({ kind: "err", speech: `${s.full_name}. Not arrived`, audioEnabled: scanAudioVoice, voiceEnabled: scanAudioVoice });
       return false;
     }
     if (s.is_sick) {
       const msg = `${s.full_name} (${s.registration_no || code}) is marked SICK (${s.sick_reason || "Medical rest"}) — cannot mark attendance.`;
       setFeedback({ type: "err", text: msg });
-      setCamScanFeedback({ type: "err", text: msg });
+      setCamScanFeedback({ type: "err", studentName: s.full_name, text: msg });
+      announceScanResult({ kind: "err", speech: `${s.full_name}. Marked sick`, audioEnabled: scanAudioVoice, voiceEnabled: scanAudioVoice });
       return false;
     }
     if (!sessionRoster.some((r) => r.id === s.id)) {
@@ -558,21 +577,38 @@ export default function Attendance() {
         selectedPeriodTeam ? selectedPeriodTeam.name : "your assigned team/period"
       }).`;
       setFeedback({ type: "err", text: msg });
-      setCamScanFeedback({ type: "err", text: msg });
+      setCamScanFeedback({ type: "err", studentName: s.full_name, text: msg });
+      announceScanResult({ kind: "err", speech: `${s.full_name}. Wrong roster`, audioEnabled: scanAudioVoice, voiceEnabled: scanAudioVoice });
       return false;
     }
-    await mark(s.id, "present", s.full_name);
+    const alreadyPresent = status[s.id] === "present";
+    if (!alreadyPresent) {
+      await mark(s.id, "present", s.full_name);
+    }
     setCamScanFeedback({
-      type: "ok",
-      text: `${s.full_name} (${s.registration_no || code}) → Present`,
+      type: alreadyPresent ? "dup" : "ok",
+      studentName: s.full_name,
+      text: alreadyPresent
+        ? `${s.full_name} (${s.registration_no || code}) already marked Present.`
+        : `${s.full_name} (${s.registration_no || code}) → Present`,
+    });
+    announceScanResult({
+      kind: alreadyPresent ? "dup" : "ok",
+      speech: alreadyPresent ? `${s.full_name}. Already marked` : `${s.full_name}. Present`,
+      audioEnabled: scanAudioVoice,
+      voiceEnabled: scanAudioVoice,
     });
     return true;
   };
 
   const scan = async (e: React.FormEvent) => {
     e.preventDefault();
+    unlockScanAudio();
     const ok = await processQrCode(qr);
-    if (ok) setQr("");
+    if (ok) {
+      setQr("");
+    }
+    qrInputRef.current?.focus();
   };
 
   const markUnmarkedPresent = async () => {
@@ -1387,6 +1423,7 @@ export default function Attendance() {
               </div>
               <form onSubmit={scan} className="mt-4 flex flex-wrap sm:flex-nowrap gap-2.5">
                 <input
+                  ref={qrInputRef}
                   className="input font-mono min-w-0 flex-1"
                   value={qr}
                   onChange={(e) => setQr(e.target.value)}
@@ -1410,6 +1447,7 @@ export default function Attendance() {
                     mode === "arrival" ? !canManageArrival : !canMarkSelectedPeriod
                   }
                   onClick={() => {
+                    unlockScanAudio();
                     setCamScanFeedback(null);
                     setCameraOpen(true);
                   }}
@@ -1417,6 +1455,22 @@ export default function Attendance() {
                   title="Scan student ID QR code using device camera"
                 >
                   <Camera size={16} /> Scan Phone QR
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    unlockScanAudio();
+                    setScanAudioVoice((v) => !v);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition whitespace-nowrap ${
+                    scanAudioVoice
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : "border-slate-200 bg-slate-50 text-slate-500"
+                  }`}
+                  title="Toggle beep & read student name aloud on QR scan"
+                >
+                  {scanAudioVoice ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                  <span className="hidden sm:inline">{scanAudioVoice ? "Voice ON" : "Muted"}</span>
                 </button>
               </form>
             </div>
@@ -2305,6 +2359,8 @@ export default function Attendance() {
               : "Only arrived students assigned to you will be marked Present."
           }
           statusMessage={camScanFeedback}
+          audioVoiceEnabled={scanAudioVoice}
+          onToggleAudioVoice={setScanAudioVoice}
           onScan={async (code) => {
             await processQrCode(code);
           }}

@@ -1,11 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import { HallTicketsModal } from "@/components/HallTicket";
+import { exportHallDoorChartsPdf, exportVivaDeskLabelsPdf } from "@/components/ExamPrintables";
+import { QrCameraScannerModal, type QrScanStatusMessage } from "@/components/QrCameraScanner";
+import { announceScanResult, unlockScanAudio } from "@/lib/scan-audio";
 import {
   GraduationCap,
   Building2,
@@ -19,6 +22,10 @@ import {
   Save,
   Download,
   FileText,
+  Printer,
+  Camera,
+  Volume2,
+  VolumeX,
   X,
   CheckCircle2,
   AlertCircle,
@@ -117,6 +124,10 @@ export default function FinalExamsAndVivaPage() {
   // Hall Attendance / Invigilator View
   const [selectedHallId, setSelectedHallId] = useState<string>("");
   const [hallQr, setHallQr] = useState("");
+  const hallQrRef = useRef<HTMLInputElement | null>(null);
+  const [hallCameraOpen, setHallCameraOpen] = useState(false);
+  const [hallCamFeedback, setHallCamFeedback] = useState<QrScanStatusMessage>(null);
+  const [hallAudioVoice, setHallAudioVoice] = useState(true);
 
   // Hall CRUD Modal
   const [hallModalOpen, setHallModalOpen] = useState(false);
@@ -445,34 +456,78 @@ export default function FinalExamsAndVivaPage() {
     }
   };
 
-  const scanHallQr = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedHallId) return;
-    const code = hallQr.trim().toLowerCase();
-    if (!code) return;
+  const processHallQrCode = async (rawCode: string): Promise<boolean> => {
+    if (!selectedHallId) return false;
+    const trimmed = rawCode.trim();
+    const code = trimmed.toLowerCase();
+    if (!code) return false;
     const st = students.find(
       (s) =>
         s.registration_no?.toLowerCase() === code ||
         s.id?.toLowerCase() === code
     );
     if (!st) {
-      setFeedback({ type: "err", text: `No student found for "${hallQr.trim()}".` });
-      return;
+      const msg = `No student found for "${trimmed}".`;
+      setFeedback({ type: "err", text: msg });
+      setHallCamFeedback({ type: "err", text: msg });
+      announceScanResult({
+        kind: "err",
+        speech: "Student not found",
+        audioEnabled: hallAudioVoice,
+        voiceEnabled: hallAudioVoice,
+      });
+      return false;
     }
     if (st.exam_hall_id !== selectedHallId) {
       const assignedHall = st.exam_hall_id ? hallMap.get(st.exam_hall_id) : null;
-      setFeedback({
-        type: "err",
-        text: `${st.full_name} is ${
-          assignedHall
-            ? `assigned to ${assignedHall.hall_code} (${assignedHall.hall_name}), not this hall`
-            : "not assigned to this exam hall"
-        }.`,
+      const msg = `${st.full_name} is ${
+        assignedHall
+          ? `assigned to ${assignedHall.hall_code} (${assignedHall.hall_name}), not this hall`
+          : "not assigned to this exam hall"
+      }.`;
+      setFeedback({ type: "err", text: msg });
+      setHallCamFeedback({ type: "err", studentName: st.full_name, text: msg });
+      announceScanResult({
+        kind: "err",
+        speech: `${st.full_name}. ${assignedHall ? `Wrong hall, ${assignedHall.hall_code}` : "Not in hall"}`,
+        audioEnabled: hallAudioVoice,
+        voiceEnabled: hallAudioVoice,
       });
-      return;
+      return false;
     }
-    await markHallAttendance(st.id, selectedHallId, "present", st.full_name);
-    setHallQr("");
+    const alreadyPresent = st.written_exam_attendance === "present";
+    if (!alreadyPresent) {
+      await markHallAttendance(st.id, selectedHallId, "present", st.full_name);
+    } else {
+      setFeedback({
+        type: "ok",
+        text: `${st.full_name} (${st.hall_seat_no || st.registration_no || ""}) already marked present.`,
+      });
+    }
+    setHallCamFeedback({
+      type: alreadyPresent ? "dup" : "ok",
+      studentName: st.full_name,
+      text: alreadyPresent
+        ? `${st.full_name} (${st.hall_seat_no || st.registration_no}) already marked present.`
+        : `${st.full_name} (${st.hall_seat_no || st.registration_no}) → Present`,
+    });
+    announceScanResult({
+      kind: alreadyPresent ? "dup" : "ok",
+      speech: alreadyPresent
+        ? `${st.full_name}. Already marked`
+        : `${st.full_name}${st.hall_seat_no ? `, seat ${st.hall_seat_no}` : ""}. Present`,
+      audioEnabled: hallAudioVoice,
+      voiceEnabled: hallAudioVoice,
+    });
+    return true;
+  };
+
+  const scanHallQr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    unlockScanAudio();
+    const ok = await processHallQrCode(hallQr);
+    if (ok) setHallQr("");
+    hallQrRef.current?.focus();
   };
 
   // Hall CRUD
@@ -1221,6 +1276,17 @@ export default function FinalExamsAndVivaPage() {
             </div>
             {isExamAdmin && (
               <div className="flex flex-wrap gap-2">
+                {myHalls.length > 0 && canExport && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportHallDoorChartsPdf(myHalls, students, teamMap, writtenTitle)
+                    }
+                    className="btn-secondary text-xs"
+                  >
+                    <Printer size={14} /> Print All Door Charts
+                  </button>
+                )}
                 <Link href="/users" className="btn-secondary text-xs">
                   <UserCog size={14} /> Manage Invigilator Users
                 </Link>
@@ -1324,6 +1390,16 @@ export default function FinalExamsAndVivaPage() {
                     >
                       <Ticket size={13} /> Tickets
                     </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        exportHallDoorChartsPdf([h], students, teamMap, writtenTitle)
+                      }
+                      className="btn-secondary py-2 text-xs"
+                      title="Download printable Exam Hall Door Chart PDF"
+                    >
+                      <Printer size={13} /> Door Chart
+                    </button>
                   </div>
                 </div>
               );
@@ -1354,6 +1430,7 @@ export default function FinalExamsAndVivaPage() {
                   <div className="flex items-center gap-2 rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-1.5">
                     <QrCode size={14} className="text-forest" />
                     <input
+                      ref={hallQrRef}
                       value={hallQr}
                       onChange={(e) => setHallQr(e.target.value)}
                       placeholder="Scan Hall Ticket QR (IND26-xxxxx)"
@@ -1362,6 +1439,32 @@ export default function FinalExamsAndVivaPage() {
                   </div>
                   <button type="submit" className="btn py-2 text-xs">
                     Mark Present
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockScanAudio();
+                      setHallCamFeedback(null);
+                      setHallCameraOpen(true);
+                    }}
+                    className="btn-secondary py-2 text-xs"
+                  >
+                    <Camera size={14} /> Scan Phone QR
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockScanAudio();
+                      setHallAudioVoice((v) => !v);
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
+                      hallAudioVoice
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                        : "border-slate-200 bg-slate-50 text-slate-500"
+                    }`}
+                    title="Toggle beep & read student name aloud"
+                  >
+                    {hallAudioVoice ? <Volume2 size={14} /> : <VolumeX size={14} />}
                   </button>
                 </form>
               </div>
@@ -1496,6 +1599,28 @@ export default function FinalExamsAndVivaPage() {
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
+              {desks.length > 0 && canExport && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportVivaDeskLabelsPdf(desks, students, profileMap, teamMap, vivaTitle, false)
+                    }
+                    className="btn-secondary text-xs"
+                  >
+                    <Printer size={14} /> Print All Desk Labels
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportVivaDeskLabelsPdf(desks, students, profileMap, teamMap, vivaTitle, true)
+                    }
+                    className="btn-secondary text-xs"
+                  >
+                    <FileText size={14} /> Labels &amp; Rosters PDF
+                  </button>
+                </>
+              )}
               <Link href="/users" className="btn-secondary text-xs">
                 <UserCog size={14} /> Create Desk Accounts
               </Link>
@@ -1575,13 +1700,23 @@ export default function FinalExamsAndVivaPage() {
                     </div>
                   </div>
 
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
                       onClick={() => openAssignModal("desk", d)}
                       className="btn-secondary flex-1 py-2 text-xs"
                     >
-                      <Users size={13} /> Assign Students
+                      <Users size={13} /> Assign
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        exportVivaDeskLabelsPdf([d], students, profileMap, teamMap, vivaTitle, true)
+                      }
+                      className="btn-secondary py-2 text-xs"
+                      title="Download Desk Signboard Label & Candidate Roster PDF"
+                    >
+                      <Printer size={13} /> Label &amp; Roster
                     </button>
                     <button
                       type="button"
@@ -2332,6 +2467,20 @@ export default function FinalExamsAndVivaPage() {
           writtenTitle={writtenTitle}
           vivaTitle={vivaTitle}
           onClose={() => setTicketStudents(null)}
+        />
+      )}
+
+      {hallCameraOpen && activeHall && (
+        <QrCameraScannerModal
+          title={`Exam Hall QR · ${activeHall.hall_code}`}
+          subtitle={`Scan Hall Ticket QR for ${activeHall.hall_name}`}
+          statusMessage={hallCamFeedback}
+          audioVoiceEnabled={hallAudioVoice}
+          onToggleAudioVoice={setHallAudioVoice}
+          onScan={async (code) => {
+            await processHallQrCode(code);
+          }}
+          onClose={() => setHallCameraOpen(false)}
         />
       )}
     </div>
