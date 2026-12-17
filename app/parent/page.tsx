@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { StudentIdCardPreview } from "@/components/StudentIdCard";
+import { exportCourseCertificatesPdf } from "@/components/CourseCertificate";
 import {
   Award,
   Bell,
@@ -11,6 +12,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  Download,
   HeartPulse,
   LogOut,
   MapPin,
@@ -210,6 +212,26 @@ export default function ParentPortalPage() {
                       </p>
                       <div className="text-[11px] font-mono text-slate-400">
                         Published on {fmtIst(st.result_published_at)} IST
+                      </div>
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            exportCourseCertificatesPdf([
+                              {
+                                ...st,
+                                team_id: data?.team?.id || st.team_id,
+                              },
+                            ], {
+                              teamMap: data?.team
+                                ? new Map([[data.team.id, `${data.team.code} — ${data.team.name}`]])
+                                : new Map(),
+                            })
+                          }
+                          className="btn text-xs"
+                        >
+                          <Download size={14} /> Download Certificate (A4 Landscape)
+                        </button>
                       </div>
                     </>
                   ) : (

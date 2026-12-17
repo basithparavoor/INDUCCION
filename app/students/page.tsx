@@ -7,6 +7,7 @@ import ModulePage, {
   type ModuleFilter,
 } from "@/components/ModulePage";
 import { IdCardsModal, exportStudentFormsPdf } from "@/components/StudentIdCard";
+import { CertificatesModal, exportCourseCertificatesPdf } from "@/components/CourseCertificate";
 import { ExamMarksModal } from "@/components/ExamMarksModal";
 import { StudentTimelinePanel } from "@/components/StudentTimelinePanel";
 import { supabase } from "@/lib/supabase";
@@ -216,6 +217,14 @@ export default function Students() {
 
   // Result Publishing Modal
   const [publishOpen, setPublishOpen] = useState(false);
+  const [certModalData, setCertModalData] = useState<{
+    filtered: any[];
+    selected: any[];
+  } | null>(null);
+  const certTeamMap = useMemo(
+    () => new Map(teams.map((t) => [t.id, `${t.code} — ${t.name}`])),
+    [teams]
+  );
   const [publishTargetIds, setPublishTargetIds] = useState<string[]>([]);
   const [publishTargetLabel, setPublishTargetLabel] = useState("");
   const [pubAction, setPubAction] = useState<"publish" | "unpublish">("publish");
@@ -996,7 +1005,30 @@ export default function Students() {
         onFieldChange={handleFieldChange}
         onExportSinglePdf={(row) => exportStudentForms([row])}
         renderViewExtra={(row) => (
-          <StudentTimelinePanel student={row} userNames={registrarNames} />
+          <div className="space-y-4">
+            {isCentralAdmin && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#d6e2dc] bg-[#f8faf9] px-4 py-3">
+                <div>
+                  <div className="text-xs font-bold text-slate-900">
+                    Course Completion Certificate
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    A4 Landscape PDF with INDUCCION 5.0 logo &amp; QR verification link
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportCourseCertificatesPdf([row], { teamMap: certTeamMap })
+                  }
+                  className="btn py-1.5 text-xs"
+                >
+                  <Award size={14} /> Download Certificate
+                </button>
+              </div>
+            )}
+            <StudentTimelinePanel student={row} userNames={registrarNames} />
+          </div>
         )}
         renderRowsSummary={(allRows, filteredRows, selectedRows) => {
           const excludedCount = Math.max(0, allRows.length - filteredRows.length);
@@ -1116,6 +1148,22 @@ export default function Students() {
               <IdCard size={15} />
               ID Cards ({selectedRows.length || filteredRows.length})
             </button>
+            {isCentralAdmin && (
+              <button
+                type="button"
+                disabled={!filteredRows.length}
+                onClick={() =>
+                  setCertModalData({
+                    filtered: filteredRows,
+                    selected: selectedRows,
+                  })
+                }
+                className="btn-secondary"
+              >
+                <Award size={15} />
+                Certificates ({selectedRows.length || filteredRows.length})
+              </button>
+            )}
           </>
         )}
         renderBulkActions={(selectedRows, reload, clearSelection) => (
@@ -1213,6 +1261,17 @@ export default function Students() {
             >
               <IdCard size={13} /> ID Cards ({selectedRows.length})
             </button>
+            {isCentralAdmin && (
+              <button
+                type="button"
+                onClick={() =>
+                  exportCourseCertificatesPdf(selectedRows, { teamMap: certTeamMap })
+                }
+                className="btn-secondary py-1.5 text-xs"
+              >
+                <Award size={13} /> Certificates PDF ({selectedRows.length})
+              </button>
+            )}
           </>
         )}
         renderRowActions={(row, reload) => (
@@ -1236,6 +1295,18 @@ export default function Students() {
             >
               <IdCard size={15} />
             </button>
+            {isCentralAdmin && (
+              <button
+                type="button"
+                title="Download Course Completion Certificate (A4 Landscape with QR)"
+                onClick={() =>
+                  exportCourseCertificatesPdf([row], { teamMap: certTeamMap })
+                }
+                className="rounded-lg p-1.5 text-amber-700 hover:bg-amber-50"
+              >
+                <Award size={15} />
+              </button>
+            )}
             {isCentralAdmin && row.id && (
               <>
                 <button
@@ -1913,6 +1984,18 @@ export default function Students() {
             </div>
           </div>
         </div>
+      )}
+
+      {certModalData && (
+        <CertificatesModal
+          initialStudents={
+            certModalData.selected.length ? certModalData.selected : certModalData.filtered
+          }
+          allFilteredStudents={certModalData.filtered}
+          selectedStudents={certModalData.selected}
+          teamMap={certTeamMap}
+          onClose={() => setCertModalData(null)}
+        />
       )}
     </>
   );

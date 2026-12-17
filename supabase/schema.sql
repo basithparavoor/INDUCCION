@@ -1483,3 +1483,78 @@ create table if not exists public.student_notices (
   created_by_name text,
   created_at timestamptz not null default now()
 );
+
+
+-- Public QR Certificate Verification RPC
+create or replace function public.verify_student_certificate(p_lookup text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_clean text := trim(coalesce(p_lookup, ''));
+  v_reg_clean text;
+  v_st record;
+begin
+  if v_clean = '' then
+    return jsonb_build_object('valid', false, 'reason', 'Missing certificate lookup code');
+  end if;
+
+  v_reg_clean := regexp_replace(upper(v_clean), '^CERT-', '');
+
+  select
+    s.id,
+    s.full_name,
+    s.registration_no,
+    s.class_grade,
+    s.gender,
+    s.division,
+    s.zone,
+    s.institution,
+    s.arrived,
+    s.result_published,
+    s.result_published_at,
+    s.eligibility_status,
+    s.eligibility_remarks,
+    t.code as team_code,
+    t.name as team_name
+  into v_st
+  from public.students s
+  left join public.teams t on t.id = s.team_id
+  where s.archived = false
+    and (
+      upper(coalesce(s.registration_no, '')) = v_reg_clean
+      or s.id::text = v_clean
+    )
+  limit 1;
+
+  if not found then
+    return jsonb_build_object('valid', false, 'reason', 'No active certificate record matches this ID.');
+  end if;
+
+  return jsonb_build_object(
+    'valid', true,
+    'certificate_code', 'CERT-' || coalesce(nullif(v_st.registration_no, ''), left(v_st.id::text, 8)),
+    'student_name', v_st.full_name,
+    'registration_no', v_st.registration_no,
+    'class_grade', v_st.class_grade,
+    'gender', v_st.gender,
+    'division', v_st.division,
+    'zone', v_st.zone,
+    'institution', v_st.institution,
+    'team_code', v_st.team_code,
+    'team_name', v_st.team_name,
+    'arrived', v_st.arrived,
+    'result_published', coalesce(v_st.result_published, false),
+    'result_published_at', v_st.result_published_at,
+    'eligibility_status', coalesce(v_st.eligibility_status, 'pending'),
+    'eligibility_remarks', v_st.eligibility_remarks,
+    'camp_name', 'INDUCCION 5.0',
+    'camp_dates', '21–24 December 2026',
+    'host_institution', 'Thaiba Garden College of Integrated Studies'
+  );
+end;
+$$;
+
+grant execute on function public.verify_student_certificate(text) to anon, authenticated;
