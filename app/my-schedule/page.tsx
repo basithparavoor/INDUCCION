@@ -90,6 +90,7 @@ export default function MyScheduleAndDutiesPage() {
   const [allPeriods, setAllPeriods] = useState<any[]>([]);
   const [periods, setPeriods] = useState<any[]>([]);
   const [counterSessions, setCounterSessions] = useState<any[]>([]);
+  const [monitorSessions, setMonitorSessions] = useState<any[]>([]);
   const [counterDesks, setCounterDesks] = useState<any[]>([]);
   const [halls, setHalls] = useState<any[]>([]);
   const [desks, setDesks] = useState<any[]>([]);
@@ -115,6 +116,7 @@ export default function MyScheduleAndDutiesPage() {
       { data: dk },
       { data: att },
       { data: cs },
+      { data: ms },
       { data: cd, error: cdErr },
     ] = await Promise.all([
       supabase
@@ -152,6 +154,12 @@ export default function MyScheduleAndDutiesPage() {
         .eq("session_kind", "counter_staff")
         .order("session_date", { ascending: true })
         .order("start_time", { ascending: true }),
+      supabase
+        .from("sessions")
+        .select("id,title,session_date,start_time,end_time,venue,lead_name,notes,joint_teacher_ids,session_kind")
+        .eq("session_kind", "non_teaching")
+        .order("session_date", { ascending: true })
+        .order("start_time", { ascending: true }),
       supabase.from("counter_desks").select("*").order("counter_code"),
     ]);
 
@@ -173,11 +181,17 @@ export default function MyScheduleAndDutiesPage() {
       return profile.role === "registration" || canUseCounter;
     });
 
+    const myMonitorSessions = (ms || []).filter((s: any) => {
+      const assignedIds = Array.isArray(s.joint_teacher_ids) ? s.joint_teacher_ids : [];
+      return assignedIds.includes(profile.id);
+    });
+
     setDuties(dt || []);
     setTeams(allTeams);
     setAllPeriods(per || []);
     setPeriods(assignedPeriods);
     setCounterSessions(myCounterSessions);
+    setMonitorSessions(myMonitorSessions);
     setCounterDesks(!cdErr && Array.isArray(cd) ? cd : []);
     setHalls(hl || []);
     setDesks(dk || []);
@@ -435,6 +449,47 @@ export default function MyScheduleAndDutiesPage() {
                     Go to Counter →
                   </Link>
                 )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Monitoring Duties for Meal / Prayer / Break */}
+      {monitorSessions.length > 0 && (
+        <div className="card overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8eeea] px-6 py-4">
+            <div className="flex items-center gap-2.5">
+              <Clock size={18} className="text-sky-700" />
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Meal, Prayer &amp; Break Monitoring Duties ({monitorSessions.length})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Non-teaching camp blocks where you are assigned as monitoring teacher
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="divide-y divide-[#eef2ef]">
+            {monitorSessions.map((ms) => (
+              <div
+                key={ms.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-6 py-4"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-sm text-slate-900">{ms.title}</span>
+                    <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-800">
+                      Monitoring Teacher
+                    </span>
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500 font-mono">
+                    {ms.session_date} · {String(ms.start_time || "").slice(0, 5)}–
+                    {String(ms.end_time || "").slice(0, 5)} IST
+                    {ms.venue ? ` · Area: ${ms.venue}` : ""}
+                  </div>
+                </div>
               </div>
             ))}
           </div>

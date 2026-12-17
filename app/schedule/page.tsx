@@ -274,6 +274,13 @@ export default function Schedule() {
     }
 
     if (kind === "non_teaching") {
+      const tIds = (saved.joint_teacher_ids || []).filter(Boolean);
+      const computedNames = tIds
+        .map((id) => allUsersMap.get(id)?.full_name)
+        .filter(Boolean)
+        .join(", ");
+      const finalLead = computedNames || saved.lead_name || null;
+
       if (!attReq) {
         if (existing.length > 0) {
           await supabase
@@ -300,9 +307,9 @@ export default function Schedule() {
         start_time: sStart,
         end_time: sEnd,
         venue: saved.venue || null,
-        teacher_id: null,
-        teacher_ids: [],
-        teacher_name: null,
+        teacher_id: tIds[0] || null,
+        teacher_ids: tIds,
+        teacher_name: finalLead,
         allow_team_mentor: true,
         attendance_required: true,
         enforce_time_window: true,
@@ -534,8 +541,8 @@ export default function Schedule() {
             session_kind: "non_teaching",
             attendance_required: attendanceRequired,
             venue: venue.trim() || null,
-            joint_teacher_ids: [],
-            lead_name: null,
+            joint_teacher_ids: jointTeacherIds,
+            lead_name: leadNameOverride.trim() || teacherNames || null,
             notes: notes.trim() || null,
           }
         : {
@@ -734,7 +741,7 @@ export default function Schedule() {
         if (k === "counter_staff") {
           return v && v !== "Counter Staff" ? `Counter Staff (${v})` : "Counter Staff";
         }
-        if (k === "non_teaching") return "—";
+        if (k === "non_teaching") return v ? `Monitor: ${v}` : "Non-teaching (Optional)";
         return k === "joint" ? v || "—" : "Per-team teachers in Periods";
       },
     },
@@ -1071,8 +1078,14 @@ export default function Schedule() {
                     </div>
                   </div>
                 ) : getSessionKind(s) === "non_teaching" ? (
-                  <div className="rounded-xl bg-[#f8faf9] px-3 py-2 text-xs text-slate-600">
-                    {s.venue ? `Venue: ${s.venue}` : "General camp schedule block"}
+                  <div className="rounded-xl bg-[#f8faf9] px-3 py-2 text-xs text-slate-600 space-y-0.5">
+                    <div>{s.venue ? `Venue: ${s.venue}` : "General camp schedule block"}</div>
+                    {s.lead_name && (
+                      <div>
+                        Monitoring Teacher(s):{" "}
+                        <strong className="text-forest">{s.lead_name}</strong>
+                      </div>
+                    )}
                   </div>
                 ) : s.is_joint ? (
                   <div className="rounded-xl bg-[#f8faf9] p-3 text-xs space-y-1">
@@ -1216,7 +1229,14 @@ export default function Schedule() {
                           </div>
                         </div>
                       ) : getSessionKind(s) === "non_teaching" ? (
-                        <span className="text-slate-400">Non-teaching block</span>
+                        s.lead_name ? (
+                          <div>
+                            <div className="font-semibold text-forest">{s.lead_name}</div>
+                            <div className="text-[11px] text-slate-400">Monitoring Teacher(s)</div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">Non-teaching block</span>
+                        )
                       ) : s.is_joint ? (
                         <span className="font-medium">{s.lead_name || "Unassigned"}</span>
                       ) : (
@@ -1552,6 +1572,60 @@ export default function Schedule() {
                         placeholder="e.g. Dining Hall / Masjid / Campus Ground"
                       />
                     </label>
+
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <span className="text-xs font-semibold text-slate-700">
+                          Monitoring Teacher(s) — Optional ({jointTeacherIds.length} selected)
+                        </span>
+                        <input
+                          type="text"
+                          value={teacherSearch}
+                          onChange={(e) => setTeacherSearch(e.target.value)}
+                          placeholder="Filter teachers..."
+                          className="rounded-full border border-[#d6e0da] bg-white px-3 py-1 text-[11px] outline-none w-36"
+                        />
+                      </div>
+
+                      <div className="max-h-36 overflow-y-auto rounded-xl border border-[#dce4df] bg-white divide-y divide-[#eef2ef]">
+                        {filteredJointTeachers.map((u) => {
+                          const checked = jointTeacherIds.includes(u.id);
+                          return (
+                            <button
+                              key={u.id}
+                              type="button"
+                              onClick={() => toggleJointTeacher(u.id)}
+                              className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition ${
+                                checked ? "bg-mint-soft text-forest font-semibold" : "hover:bg-slate-50 text-slate-700"
+                              }`}
+                            >
+                              <span>
+                                {u.full_name}{" "}
+                                <span className="text-[10px] opacity-70 capitalize">
+                                  ({u.role.replaceAll("_", " ")})
+                                </span>
+                              </span>
+                              {checked && <Check size={14} className="text-forest shrink-0" />}
+                            </button>
+                          );
+                        })}
+                        {!filteredJointTeachers.length && (
+                          <div className="p-3 text-center text-xs text-slate-400">
+                            No matching teacher/staff accounts.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Monitoring In-Charge Label (optional)
+                      <input
+                        className="input mt-1.5"
+                        value={leadNameOverride}
+                        onChange={(e) => setLeadNameOverride(e.target.value)}
+                        placeholder="Auto-filled from selected teachers or leave blank"
+                      />
+                    </label>
                   </div>
                 )}
 
@@ -1754,6 +1828,20 @@ export default function Schedule() {
                           : "Counter Staff (Before Teaming)"}
                       </strong>
                     </div>
+                  </>
+                )}
+                {getSessionKind(viewingSession) === "non_teaching" && (
+                  <>
+                    <div className="flex items-center gap-1.5">
+                      <MapPin size={13} className="text-slate-500" />
+                      Venue: <strong>{viewingSession.venue || "All Areas"}</strong>
+                    </div>
+                    {viewingSession.lead_name && (
+                      <div>
+                        Monitoring Teacher(s):{" "}
+                        <strong className="text-forest">{viewingSession.lead_name}</strong>
+                      </div>
+                    )}
                   </>
                 )}
                 {viewingSession.is_joint && (
