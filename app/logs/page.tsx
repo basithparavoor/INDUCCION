@@ -570,7 +570,61 @@ export default function LogsPage() {
       {/* Tab 1: Online Now & User Last Login/Logout */}
       {tab === "online" && (
         <div className="card overflow-hidden">
-          <div className="overflow-x-auto">
+          {/* Mobile Cards */}
+          <div className="md:hidden divide-y divide-[#eef2ef]">
+            {pagedOnlineUsers.map((u) => {
+              const online = isOnlineNow(u.last_seen_at);
+              return (
+                <div key={u.id} className="p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm text-slate-900 break-words">
+                        {u.full_name}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-500 break-all">
+                        {u.email}
+                      </div>
+                      <div className="mt-0.5 text-[11px] font-semibold capitalize text-forest">
+                        {u.role.replaceAll("_", " ")}
+                      </div>
+                    </div>
+                    {online ? (
+                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-xs font-bold text-emerald-700">
+                        <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                        Online
+                      </span>
+                    ) : (
+                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-500">
+                        <span className="h-2 w-2 rounded-full bg-slate-400" />
+                        Offline
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#f8faf9] p-2.5 text-[11px]">
+                    <div>
+                      <span className="block text-[10px] uppercase text-slate-400">Last Login</span>
+                      <span className="font-mono text-slate-700">{fmtTs(u.last_login_at)}</span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] uppercase text-slate-400">Last Logout</span>
+                      <span className="font-mono text-slate-600">{fmtTs(u.last_logout_at)}</span>
+                    </div>
+                    <div className="col-span-2">
+                      <span className="block text-[10px] uppercase text-slate-400">Last Active Ping</span>
+                      <span className="font-mono text-slate-600">{fmtTs(u.last_seen_at)}</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            {!filteredUsers.length && (
+              <div className="py-10 text-center text-sm text-slate-400">
+                No matching accounts found.
+              </div>
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="table w-full">
               <thead>
                 <tr>
@@ -629,7 +683,50 @@ export default function LogsPage() {
       {/* Tab 2: Login & Logout History */}
       {tab === "logins" && (
         <div className="card overflow-hidden">
-          <div className="overflow-x-auto">
+          {/* Mobile Cards */}
+          <div className="md:hidden divide-y divide-[#eef2ef]">
+            {pagedLogins.map((r) => (
+              <div key={r.id} className="p-4 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-bold text-sm text-slate-900 break-words">
+                      {r.user_name || "—"}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 break-all">
+                      {r.user_email}
+                    </div>
+                  </div>
+                  {r.event_type === "login" ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                      <LogIn size={12} /> Login
+                    </span>
+                  ) : (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                      <LogOut size={12} /> Logout
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span className="capitalize font-semibold text-forest">
+                    {(r.user_role || "").replaceAll("_", " ")}
+                  </span>
+                  <span className="font-mono">{fmtTs(r.created_at)}</span>
+                </div>
+                {r.user_agent && (
+                  <div className="rounded-lg bg-[#f8faf9] px-2.5 py-1.5 text-[10px] text-slate-500 break-all">
+                    {r.user_agent}
+                  </div>
+                )}
+              </div>
+            ))}
+            {!filteredLogins.length && (
+              <div className="py-10 text-center text-sm text-slate-400">
+                No login or logout events recorded yet.
+              </div>
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="table w-full">
               <thead>
                 <tr>
@@ -692,7 +789,69 @@ export default function LogsPage() {
       {/* Tab 3: Full Audit & Edit Logs */}
       {tab === "audit" && (
         <div className="card overflow-hidden">
-          <div className="overflow-x-auto">
+          {/* Mobile Cards */}
+          <div className="md:hidden divide-y divide-[#eef2ef]">
+            {pagedAudit.map((a) => {
+              const actor =
+                a.details?.actor_name ||
+                userMap.get(a.actor_id || "")?.full_name ||
+                "System";
+              const actorRole = a.details?.actor_role || "";
+              return (
+                <div key={a.id} className="p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                          a.action === "INSERT"
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : a.action === "UPDATE"
+                            ? "bg-amber-50 text-amber-800 border border-amber-200"
+                            : "bg-red-50 text-red-700 border border-red-200"
+                        }`}
+                      >
+                        {a.action}
+                      </span>
+                      <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                        {a.table_name}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[10px] text-slate-400">
+                      {fmtTs(a.created_at)}
+                    </span>
+                  </div>
+
+                  <div>
+                    <div className="font-bold text-sm text-slate-900 break-words">
+                      {a.details?.label || "Record"}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                      {a.details?.registration_no && (
+                        <span className="font-mono font-semibold text-forest">
+                          {a.details.registration_no}
+                        </span>
+                      )}
+                      <span>
+                        By <strong className="text-slate-700">{actor}</strong>
+                        {actorRole ? ` (${actorRole.replaceAll("_", " ")})` : ""}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl bg-[#f8faf9] p-2.5 text-xs text-slate-600 break-words">
+                    {summarizeAuditDetails(a)}
+                  </div>
+                </div>
+              );
+            })}
+            {!filteredAudit.length && (
+              <div className="py-10 text-center text-sm text-slate-400">
+                No audit events recorded yet. Every registration, edit, delete, and attendance change from now on is logged automatically.
+              </div>
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="table w-full">
               <thead>
                 <tr>
@@ -788,7 +947,54 @@ export default function LogsPage() {
                 Exact timestamps for registration, edits, fee check-in, and camp arrival
               </p>
             </div>
-            <div className="overflow-x-auto">
+            {/* Mobile Cards */}
+            <div className="md:hidden divide-y divide-[#eef2ef]">
+              {pagedTimestamps.map((s) => (
+                <div key={s.id} className="p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-sm text-slate-900">{s.full_name}</div>
+                    <span className="rounded bg-mint-soft px-2 py-0.5 font-mono text-xs font-bold text-forest">
+                      {s.registration_no || "—"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#f8faf9] p-2.5 text-[11px]">
+                    <div>
+                      <span className="block text-[10px] uppercase text-slate-400">Registered At</span>
+                      <span className="font-mono text-slate-700">{fmtTs(s.created_at)}</span>
+                      <span className="block text-[10px] text-slate-400">
+                        {s.registered_by ? userMap.get(s.registered_by)?.full_name || "Staff" : "—"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] uppercase text-slate-400">Last Edited</span>
+                      <span className="font-mono text-slate-700">{fmtTs(s.updated_at)}</span>
+                      <span className="block text-[10px] text-slate-400">
+                        {s.updated_by ? userMap.get(s.updated_by)?.full_name || "Staff" : "—"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] uppercase text-slate-400">Camp Check-In</span>
+                      <span className="font-mono text-slate-700">
+                        {s.arrived ? fmtTs(s.arrived_at) : "Not Arrived"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] uppercase text-slate-400">Fee Check-In</span>
+                      <span className="font-mono text-slate-700">
+                        {s.fee_paid ? fmtTs(s.fee_paid_at) : "Pending"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+              {!filteredTimestamps.length && (
+                <div className="py-8 text-center text-sm text-slate-400">
+                  No student records found.
+                </div>
+              )}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="table w-full">
                 <thead>
                   <tr>
@@ -856,7 +1062,45 @@ export default function LogsPage() {
                 Exact time each student&apos;s period/session attendance was marked or updated
               </p>
             </div>
-            <div className="overflow-x-auto">
+            {/* Mobile Cards */}
+            <div className="md:hidden divide-y divide-[#eef2ef]">
+              {pagedAttLogs.map((a) => (
+                <div key={a.id} className="p-4 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm text-slate-900">
+                        {a.students?.full_name || "—"}
+                      </div>
+                      <div className="font-mono text-[11px] text-forest">
+                        {a.students?.registration_no || "—"}
+                      </div>
+                    </div>
+                    <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-xs font-semibold capitalize text-forest shrink-0">
+                      {a.status}
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-[#f8faf9] p-2.5 text-xs space-y-1">
+                    <div className="font-medium text-slate-700">
+                      {a.session_label}{" "}
+                      <span className="font-mono text-slate-400">({a.attendance_date})</span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <span>
+                        By {a.marked_by ? userMap.get(a.marked_by)?.full_name || "Staff" : "—"}
+                      </span>
+                      <span className="font-mono">{fmtTs(a.updated_at || a.created_at)}</span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+              {!filteredAttLogs.length && (
+                <div className="py-8 text-center text-sm text-slate-400">
+                  No attendance marks recorded yet.
+                </div>
+              )}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="table w-full">
                 <thead>
                   <tr>

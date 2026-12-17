@@ -946,65 +946,36 @@ export default function ModulePage({
                       selected ? "bg-mint-soft/50" : "bg-white"
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        <input
-                          type="checkbox"
-                          aria-label="Select row"
-                          checked={Boolean(selected)}
-                          onChange={() => r.id && toggleSelectRow(r.id)}
-                          className="mt-1 h-4 w-4 shrink-0 rounded border-slate-300 accent-forest"
-                        />
-                        <div
-                          onClick={() => setViewingRow(r)}
-                          className="min-w-0 cursor-pointer"
-                        >
-                          <div className="font-bold text-slate-900 text-sm break-words">
+                    {/* Top Row: Checkbox + Full-width Title & Badge (never squeezed by action buttons) */}
+                    <div className="flex items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        aria-label="Select row"
+                        checked={Boolean(selected)}
+                        onChange={() => r.id && toggleSelectRow(r.id)}
+                        className="mt-1 h-4 w-4 shrink-0 rounded border-slate-300 accent-forest"
+                      />
+                      <div
+                        onClick={() => setViewingRow(r)}
+                        className="min-w-0 flex-1 cursor-pointer"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                          <div className="font-bold text-slate-900 text-[15px] leading-snug break-words">
                             {primaryCol ? renderCell(primaryCol, r) : "Record"}
                           </div>
                           {badgeCol && (
-                            <div className="mt-1">{renderCell(badgeCol, r)}</div>
+                            <div className="shrink-0 whitespace-nowrap">
+                              {renderCell(badgeCol, r)}
+                            </div>
                           )}
                         </div>
-                      </div>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        {renderRowActions?.(r, load)}
-                        <button
-                          type="button"
-                          title="View"
-                          onClick={() => setViewingRow(r)}
-                          className="rounded-lg p-1.5 text-slate-500 hover:bg-mint-soft hover:text-forest"
-                        >
-                          <Eye size={15} />
-                        </button>
-                        {fields.length > 0 && canEdit && (
-                          <button
-                            type="button"
-                            title="Edit"
-                            onClick={() => openEdit(r)}
-                            className="rounded-lg p-1.5 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
-                          >
-                            <Pencil size={15} />
-                          </button>
-                        )}
-                        {canDelete && r.id && (
-                          <button
-                            type="button"
-                            title="Delete"
-                            onClick={() => setDeleteTargets([r.id])}
-                            className="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600"
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        )}
                       </div>
                     </div>
 
                     {detailCols.length > 0 && (
                       <div
                         onClick={() => setViewingRow(r)}
-                        className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-xl border border-[#edf2ef] bg-[#f8faf9] p-3 cursor-pointer"
+                        className="grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-xl border border-[#edf2ef] bg-[#f8faf9] p-3 cursor-pointer"
                       >
                         {detailCols.map((c) => (
                           <div key={c.key} className="min-w-0">
@@ -1018,6 +989,43 @@ export default function ModulePage({
                         ))}
                       </div>
                     )}
+
+                    {/* Clean Full-Width Wrapped Action Bar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#eef2ef] pt-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5 [&>button]:border [&>button]:border-[#e3eae6] [&>button]:bg-[#f8faf9] [&>button]:p-2 [&>button]:rounded-xl">
+                        {renderRowActions?.(r, load)}
+                      </div>
+                      <div className="flex items-center gap-1.5 ml-auto">
+                        <button
+                          type="button"
+                          title="View"
+                          onClick={() => setViewingRow(r)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-[#dce4df] bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-mint-soft hover:text-forest"
+                        >
+                          <Eye size={14} /> View
+                        </button>
+                        {fields.length > 0 && canEdit && (
+                          <button
+                            type="button"
+                            title="Edit"
+                            onClick={() => openEdit(r)}
+                            className="inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                          >
+                            <Pencil size={13} /> Edit
+                          </button>
+                        )}
+                        {canDelete && r.id && (
+                          <button
+                            type="button"
+                            title="Delete"
+                            onClick={() => setDeleteTargets([r.id])}
+                            className="rounded-xl border border-red-200 bg-red-50/70 p-1.5 text-red-600 hover:bg-red-100"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 );
               })}
