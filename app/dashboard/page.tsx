@@ -32,6 +32,7 @@ import {
 } from "recharts";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
+import { PublishedResultsPanel } from "@/components/PublishedResultsPanel";
 
 const statusStyle: Record<string, string> = {
   approved: "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -606,6 +607,12 @@ export default function Dashboard() {
             </table>
           </div>
         </div>
+
+        {/* Published Camp Results for Division & Zone Sub-Users */}
+        <PublishedResultsPanel
+          title={`Published Camp Results · ${profile?.division || "My Division"}`}
+          subtitle="Final exam eligibility & scores for students in your division and sub-user zones once published by Admin"
+        />
       </div>
     );
   }
@@ -764,6 +771,12 @@ export default function Dashboard() {
             </table>
           </div>
         </div>
+
+        {/* Published Camp Results for Added Students in This Zone */}
+        <PublishedResultsPanel
+          title={`Published Camp Results · ${profile?.zone || "My Zone"}`}
+          subtitle="View final eligibility & scores for students you and your zone registered once published by Admin"
+        />
       </div>
     );
   }

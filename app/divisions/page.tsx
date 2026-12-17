@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
+import { PublishedResultsPanel } from "@/components/PublishedResultsPanel";
 import {
   MapPin,
   Users,
@@ -1516,6 +1517,13 @@ export default function DivisionsPage() {
           </table>
         </div>
       </div>
+
+      {isDivHead && (
+        <PublishedResultsPanel
+          title={`Published Camp Results · ${myDivision || "My Division"}`}
+          subtitle="Results and eligibility of students added by you and your zone sub-users once published by Admin"
+        />
+      )}
 
       {/* Add / Edit Division Modal (Multi-Head Assignment) */}
       {divModalOpen && (

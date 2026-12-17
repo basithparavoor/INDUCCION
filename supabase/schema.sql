@@ -1558,3 +1558,86 @@ end;
 $$;
 
 grant execute on function public.verify_student_certificate(text) to anon, authenticated;
+
+
+-- Allow Divisional Heads & Zone Sub-Users to view published results of their added students even after registration window closes
+drop policy if exists "staff read students" on public.students;
+create policy "staff read students" on public.students
+  for select to authenticated
+  using (
+    public.can_read_camp()
+    and (public.is_student_window_open() or coalesce(result_published, false) = true)
+    and public.can_access_student(division, zone, registered_by)
+  );
+
+create or replace function public.get_my_published_student_results()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_camp record;
+  v_rows jsonb;
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication required';
+  end if;
+
+  select written_exam_max_marks, viva_exam_max_marks, written_exam_title, viva_exam_title
+  into v_camp
+  from public.camps
+  where code = 'INDUCCION-2026'
+  limit 1;
+
+  select coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'id', s.id,
+        'registration_no', s.registration_no,
+        'full_name', s.full_name,
+        'gender', s.gender,
+        'class_grade', s.class_grade,
+        'division', s.division,
+        'zone', s.zone,
+        'institution', s.institution,
+        'parent_name', s.parent_name,
+        'parent_phone', s.parent_phone,
+        'registered_by', s.registered_by,
+        'registered_by_name', reg.full_name,
+        'team_code', t.code,
+        'team_name', t.name,
+        'arrived', coalesce(s.arrived, false),
+        'written_exam_marks', s.written_exam_marks,
+        'written_exam_max_marks', coalesce(v_camp.written_exam_max_marks, 100),
+        'viva_marks', s.viva_marks,
+        'viva_exam_max_marks', coalesce(v_camp.viva_exam_max_marks, 50),
+        'result_published', s.result_published,
+        'result_published_at', s.result_published_at,
+        'eligibility_status', coalesce(s.eligibility_status, 'pending'),
+        'eligibility_remarks', s.eligibility_remarks
+      )
+      order by
+        case coalesce(s.eligibility_status, 'pending')
+          when 'eligible' then 1
+          when 'waitlisted' then 2
+          when 'not_eligible' then 3
+          else 4
+        end,
+        s.full_name asc
+    ),
+    '[]'::jsonb
+  )
+  into v_rows
+  from public.students s
+  left join public.teams t on t.id = s.team_id
+  left join public.profiles reg on reg.id = s.registered_by
+  where coalesce(s.archived, false) = false
+    and coalesce(s.result_published, false) = true
+    and public.can_access_student(s.division, s.zone, s.registered_by);
+
+  return v_rows;
+end;
+$$;
+
+grant execute on function public.get_my_published_student_results() to authenticated;

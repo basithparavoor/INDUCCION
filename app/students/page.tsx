@@ -679,13 +679,45 @@ export default function Students() {
             format: (v: any) => (v ? String(v).replaceAll("_", " ") : "pending"),
           },
         ]
-      : isDivHead
+      : isDivHead || isSubUser
       ? [
-          { key: "zone", label: "Zone" },
+          ...(isDivHead
+            ? [
+                { key: "zone", label: "Zone" },
+              ]
+            : []),
           {
             key: "registered_by",
             label: "Registered By",
+            defaultVisible: isDivHead,
             format: (v: any) => (v ? registrarNames.get(v) || v : ""),
+          },
+          {
+            key: "result_published",
+            label: "Result",
+            defaultVisible: true,
+            format: (v: any) => (v ? "Published" : "Pending"),
+          },
+          {
+            key: "eligibility_status",
+            label: "Eligibility",
+            defaultVisible: true,
+            format: (v: any, r: any) =>
+              r?.result_published ? String(v || "pending").replaceAll("_", " ") : "—",
+          },
+          {
+            key: "written_exam_marks",
+            label: "Written Marks",
+            defaultVisible: false,
+            format: (v: any, r: any) =>
+              r?.result_published && v !== null && v !== undefined ? String(v) : "—",
+          },
+          {
+            key: "viva_marks",
+            label: "Viva Marks",
+            defaultVisible: false,
+            format: (v: any, r: any) =>
+              r?.result_published && v !== null && v !== undefined ? String(v) : "—",
           },
         ]
       : []),
@@ -919,6 +951,46 @@ export default function Students() {
           },
         ]
       : []),
+    ...(isDivHead || isSubUser
+      ? [
+          {
+            key: "registered_scope",
+            label: "Added By",
+            options: [
+              { value: "mine", label: "Added By Me" },
+              { value: "team", label: "Others in Division/Zone" },
+            ],
+            match: (r: any, val: string) =>
+              val === "mine"
+                ? r.registered_by === profile?.id
+                : r.registered_by !== profile?.id,
+          },
+          {
+            key: "result_published",
+            label: "Camp Results",
+            options: [
+              { value: "published", label: "Result Published" },
+              { value: "pending", label: "Not Published Yet" },
+            ],
+            match: (r: any, val: string) =>
+              val === "published" ? Boolean(r.result_published) : !r.result_published,
+          },
+          {
+            key: "eligibility_status",
+            label: "Eligibility",
+            options: [
+              { value: "eligible", label: "Eligible / Selected" },
+              { value: "waitlisted", label: "Waitlisted" },
+              { value: "not_eligible", label: "Not Eligible" },
+              { value: "pending", label: "Pending" },
+            ],
+            match: (r: any, val: string) =>
+              r.result_published
+                ? (r.eligibility_status || "pending") === val
+                : val === "pending",
+          },
+        ]
+      : []),
     ...(isCentralAdmin && teams.length
       ? [
           {
@@ -1006,6 +1078,35 @@ export default function Students() {
         onExportSinglePdf={(row) => exportStudentForms([row])}
         renderViewExtra={(row) => (
           <div className="space-y-4">
+            {row.result_published && (
+              <div className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50/80 via-white to-white p-4 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-forest">
+                    <Award size={15} /> Published Camp Result
+                  </div>
+                  <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold uppercase text-emerald-800">
+                    {String(row.eligibility_status || "published").replaceAll("_", " ")}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="rounded-xl border border-[#e3eae6] bg-white px-3 py-2">
+                    <span className="block text-[10px] uppercase text-slate-400">Written Exam</span>
+                    <span className="font-mono font-bold text-slate-900">
+                      {row.written_exam_marks ?? "—"}
+                    </span>
+                  </div>
+                  <div className="rounded-xl border border-[#e3eae6] bg-white px-3 py-2">
+                    <span className="block text-[10px] uppercase text-slate-400">Viva Score</span>
+                    <span className="font-mono font-bold text-slate-900">
+                      {row.viva_marks ?? "—"}
+                    </span>
+                  </div>
+                </div>
+                {row.eligibility_remarks && (
+                  <p className="text-xs text-slate-600">{row.eligibility_remarks}</p>
+                )}
+              </div>
+            )}
             {isCentralAdmin && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#d6e2dc] bg-[#f8faf9] px-4 py-3">
                 <div>
@@ -1076,11 +1177,25 @@ export default function Students() {
                 <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600">
                   <span>Boys: <strong className="text-slate-900">{boysCount}</strong></span>
                   <span>· Girls: <strong className="text-slate-900">{girlsCount}</strong></span>
-                  {isCentralAdmin && (
+                  {isCentralAdmin ? (
                     <>
                       <span>· Arrived: <strong className="text-emerald-700">{arrivedCnt}</strong></span>
                       <span>· Not Arrived: <strong className="text-slate-700">{filteredRows.length - arrivedCnt}</strong></span>
                       <span>· Results Published: <strong className="text-forest">{publishedCnt}</strong></span>
+                    </>
+                  ) : (
+                    <>
+                      <span>· Results Published: <strong className="text-forest">{publishedCnt}</strong></span>
+                      <span>
+                        · Eligible:{" "}
+                        <strong className="text-emerald-700">
+                          {
+                            filteredRows.filter(
+                              (r) => r.result_published && r.eligibility_status === "eligible"
+                            ).length
+                          }
+                        </strong>
+                      </span>
                     </>
                   )}
                 </div>
