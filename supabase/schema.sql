@@ -1641,3 +1641,274 @@ end;
 $$;
 
 grant execute on function public.get_my_published_student_results() to authenticated;
+
+
+-- TGCIS Campuses, Final Exam Pass Marking & Post-Result Campus Allotment
+create table if not exists public.tgcis_campuses (
+  id uuid primary key default gen_random_uuid(),
+  camp_id uuid references public.camps(id) on delete cascade default public.default_camp_id(),
+  campus_code text not null unique,
+  campus_name text not null,
+  location text,
+  max_capacity integer not null default 50 check (max_capacity >= 0),
+  gender_policy text not null default 'all' check (gender_policy in ('all','MALE','FEMALE')),
+  in_charge_name text,
+  in_charge_phone text,
+  notes text,
+  active boolean not null default true,
+  display_order integer not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.tgcis_campuses enable row level security;
+
+drop policy if exists "staff read tgcis_campuses" on public.tgcis_campuses;
+create policy "staff read tgcis_campuses" on public.tgcis_campuses
+  for select to authenticated using (public.can_read_camp());
+
+drop policy if exists "admin manage tgcis_campuses" on public.tgcis_campuses;
+create policy "admin manage tgcis_campuses" on public.tgcis_campuses
+  for all to authenticated
+  using (
+    exists (
+      select 1 from public.profiles p
+      where p.id = auth.uid() and p.active = true
+        and (
+          p.role::text in ('super_admin','camp_director','camp_coordinator','academic')
+          or public.has_module_access('campuses','edit')
+        )
+    )
+  )
+  with check (
+    exists (
+      select 1 from public.profiles p
+      where p.id = auth.uid() and p.active = true
+        and (
+          p.role::text in ('super_admin','camp_director','camp_coordinator','academic')
+          or public.has_module_access('campuses','edit')
+        )
+    )
+  );
+
+grant select, insert, update, delete on public.tgcis_campuses to authenticated;
+grant all on public.tgcis_campuses to service_role;
+
+alter table public.students
+  add column if not exists final_pass_status text not null default 'pending' check (final_pass_status in ('pending','passed','failed')),
+  add column if not exists final_passed_at timestamptz,
+  add column if not exists final_passed_by uuid references public.profiles(id) on delete set null,
+  add column if not exists assigned_campus_id uuid references public.tgcis_campuses(id) on delete set null,
+  add column if not exists campus_assigned_at timestamptz,
+  add column if not exists campus_assigned_by uuid references public.profiles(id) on delete set null;
+
+drop function if exists public.save_written_exam_marks(uuid, numeric, text);
+create or replace function public.save_written_exam_marks(
+  p_student_id uuid,
+  p_marks numeric,
+  p_remarks text default null,
+  p_pass_status text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_clean_pass text := nullif(lower(trim(coalesce(p_pass_status, ''))), '');
+begin
+  if not (
+    public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[])
+    or public.has_module_access('exams','edit')
+  ) then
+    raise exception 'Permission denied to save written exam marks';
+  end if;
+
+  if v_clean_pass is not null and v_clean_pass not in ('pending','passed','failed') then
+    raise exception 'Invalid pass status: %', v_clean_pass;
+  end if;
+
+  update public.students
+  set
+    written_exam_marks = p_marks,
+    written_exam_remarks = nullif(trim(p_remarks), ''),
+    written_exam_graded_at = now(),
+    written_exam_graded_by = auth.uid(),
+    final_pass_status = coalesce(v_clean_pass, final_pass_status),
+    final_passed_at = case when v_clean_pass is not null then now() else final_passed_at end,
+    final_passed_by = case when v_clean_pass is not null then auth.uid() else final_passed_by end
+  where id = p_student_id;
+end;
+$$;
+
+drop function if exists public.save_viva_marks(uuid, numeric, numeric, text);
+create or replace function public.save_viva_marks(
+  p_student_id uuid,
+  p_judge1_marks numeric,
+  p_judge2_marks numeric,
+  p_remarks text default null,
+  p_pass_status text default null
+)
+returns numeric
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_final numeric;
+  v_clean_pass text := nullif(lower(trim(coalesce(p_pass_status, ''))), '');
+begin
+  if not (
+    public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[])
+    or public.has_module_access('exams','edit')
+    or exists (
+      select 1 from public.students s
+      join public.viva_desks vd on vd.id = s.viva_desk_id
+      where s.id = p_student_id and vd.desk_user_id = auth.uid()
+    )
+  ) then
+    raise exception 'Permission denied: only Admin or the assigned Viva Desk account can score this student';
+  end if;
+
+  if v_clean_pass is not null and v_clean_pass not in ('pending','passed','failed') then
+    raise exception 'Invalid pass status: %', v_clean_pass;
+  end if;
+
+  if p_judge1_marks is not null and p_judge2_marks is not null then
+    v_final := round((p_judge1_marks + p_judge2_marks) / 2.0, 2);
+  else
+    v_final := coalesce(p_judge1_marks, p_judge2_marks);
+  end if;
+
+  update public.students
+  set
+    viva_judge1_marks = p_judge1_marks,
+    viva_judge2_marks = p_judge2_marks,
+    viva_marks = v_final,
+    viva_remarks = nullif(trim(p_remarks), ''),
+    viva_graded_at = now(),
+    viva_graded_by = auth.uid(),
+    final_pass_status = coalesce(v_clean_pass, final_pass_status),
+    final_passed_at = case when v_clean_pass is not null then now() else final_passed_at end,
+    final_passed_by = case when v_clean_pass is not null then auth.uid() else final_passed_by end
+  where id = p_student_id;
+
+  return v_final;
+end;
+$$;
+
+create or replace function public.admin_set_final_pass_status(
+  p_student_ids uuid[],
+  p_pass_status text
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_clean text := lower(trim(coalesce(p_pass_status, 'pending')));
+  v_cnt integer := 0;
+begin
+  if v_clean not in ('pending','passed','failed') then
+    raise exception 'Invalid final pass status: %', v_clean;
+  end if;
+
+  if not (
+    public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[])
+    or public.has_module_access('exams','edit')
+  ) then
+    raise exception 'Permission denied to update pass status';
+  end if;
+
+  update public.students
+  set
+    final_pass_status = v_clean,
+    final_passed_at = now(),
+    final_passed_by = auth.uid()
+  where id = any(coalesce(p_student_ids, '{}'::uuid[]));
+
+  get diagnostics v_cnt = row_count;
+  return v_cnt;
+end;
+$$;
+
+create or replace function public.admin_assign_students_to_campus(
+  p_campus_id uuid,
+  p_student_ids uuid[]
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_campus public.tgcis_campuses%rowtype;
+  v_existing integer := 0;
+  v_incoming integer := 0;
+  v_bad_gender integer := 0;
+  v_cnt integer := 0;
+begin
+  if not (
+    public.has_role(array['super_admin','camp_director','camp_coordinator','academic']::public.app_role[])
+    or public.has_module_access('campuses','edit')
+  ) then
+    raise exception 'Permission denied to assign students to TGCIS campuses';
+  end if;
+
+  if p_campus_id is null then
+    update public.students
+    set
+      assigned_campus_id = null,
+      campus_assigned_at = null,
+      campus_assigned_by = null
+    where id = any(coalesce(p_student_ids, '{}'::uuid[]));
+    get diagnostics v_cnt = row_count;
+    return v_cnt;
+  end if;
+
+  select * into v_campus from public.tgcis_campuses where id = p_campus_id for update;
+  if not found then
+    raise exception 'TGCIS Campus not found';
+  end if;
+
+  if v_campus.gender_policy <> 'all' then
+    select count(*) into v_bad_gender
+    from public.students
+    where id = any(coalesce(p_student_ids, '{}'::uuid[]))
+      and upper(coalesce(gender, '')) <> upper(v_campus.gender_policy);
+    if v_bad_gender > 0 then
+      raise exception 'Campus % only accommodates % students (% mismatch).', v_campus.campus_name, v_campus.gender_policy, v_bad_gender;
+    end if;
+  end if;
+
+  select count(*) into v_existing
+  from public.students
+  where assigned_campus_id = p_campus_id
+    and coalesce(archived, false) = false
+    and not (id = any(coalesce(p_student_ids, '{}'::uuid[])));
+
+  select count(distinct x) into v_incoming
+  from unnest(coalesce(p_student_ids, '{}'::uuid[])) as x;
+
+  if v_existing + v_incoming > v_campus.max_capacity then
+    raise exception 'Campus capacity exceeded for % (% / % seats available).',
+      v_campus.campus_name, greatest(0, v_campus.max_capacity - v_existing), v_campus.max_capacity;
+  end if;
+
+  update public.students
+  set
+    assigned_campus_id = p_campus_id,
+    campus_assigned_at = now(),
+    campus_assigned_by = auth.uid()
+  where id = any(coalesce(p_student_ids, '{}'::uuid[]));
+
+  get diagnostics v_cnt = row_count;
+  return v_cnt;
+end;
+$$;
+
+grant execute on function public.save_written_exam_marks(uuid, numeric, text, text) to authenticated;
+grant execute on function public.save_viva_marks(uuid, numeric, numeric, text, text) to authenticated;
+grant execute on function public.admin_set_final_pass_status(uuid[], text) to authenticated;
+grant execute on function public.admin_assign_students_to_campus(uuid, uuid[]) to authenticated;

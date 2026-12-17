@@ -109,16 +109,17 @@ export default function FinalExamsAndVivaPage() {
   const [search, setSearch] = useState("");
   const [hallFilter, setHallFilter] = useState("all");
   const [deskFilter, setDeskFilter] = useState("all");
+  const [passFilter, setPassFilter] = useState("all");
   const [arrivedOnly, setArrivedOnly] = useState(true);
   const [writtenDrafts, setWrittenDrafts] = useState<
-    Record<string, { marks: string; remarks: string }>
+    Record<string, { marks: string; remarks: string; passStatus: string }>
   >({});
   const [savingStudentId, setSavingStudentId] = useState<string | null>(null);
 
   // Viva Desk Drafts
   const [selectedDeskId, setSelectedDeskId] = useState<string>("all");
   const [vivaDrafts, setVivaDrafts] = useState<
-    Record<string, { j1: string; j2: string; remarks: string }>
+    Record<string, { j1: string; j2: string; remarks: string; passStatus: string }>
   >({});
 
   // Hall Attendance / Invigilator View
@@ -207,8 +208,8 @@ export default function FinalExamsAndVivaPage() {
       setVivaTitle(camp.viva_exam_title || "Final Viva Voce");
     }
 
-    const wDrafts: Record<string, { marks: string; remarks: string }> = {};
-    const vDrafts: Record<string, { j1: string; j2: string; remarks: string }> = {};
+    const wDrafts: Record<string, { marks: string; remarks: string; passStatus: string }> = {};
+    const vDrafts: Record<string, { j1: string; j2: string; remarks: string; passStatus: string }> = {};
     stList.forEach((s: any) => {
       wDrafts[s.id] = {
         marks:
@@ -216,6 +217,7 @@ export default function FinalExamsAndVivaPage() {
             ? String(s.written_exam_marks)
             : "",
         remarks: s.written_exam_remarks || "",
+        passStatus: s.final_pass_status || "pending",
       };
       vDrafts[s.id] = {
         j1:
@@ -227,6 +229,7 @@ export default function FinalExamsAndVivaPage() {
             ? String(s.viva_judge2_marks)
             : "",
         remarks: s.viva_remarks || "",
+        passStatus: s.final_pass_status || "pending",
       };
     });
     setWrittenDrafts(wDrafts);
@@ -300,6 +303,9 @@ export default function FinalExamsAndVivaPage() {
           return false;
         }
       }
+      if (passFilter !== "all" && (s.final_pass_status || "pending") !== passFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         s.full_name?.toLowerCase().includes(q) ||
@@ -308,7 +314,7 @@ export default function FinalExamsAndVivaPage() {
         s.division?.toLowerCase().includes(q)
       );
     });
-  }, [students, arrivedOnly, hallFilter, deskFilter, search]);
+  }, [students, arrivedOnly, hallFilter, deskFilter, passFilter, search]);
 
   // Students for Active Viva Desk Sheet
   const vivaStudents = useMemo(() => {
@@ -383,12 +389,16 @@ export default function FinalExamsAndVivaPage() {
       p_student_id: st.id,
       p_marks: val,
       p_remarks: d.remarks.trim() || null,
+      p_pass_status: d.passStatus || "pending",
     });
     setSavingStudentId(null);
     if (error) {
       setFeedback({ type: "err", text: error.message });
     } else {
-      setFeedback({ type: "ok", text: `Saved written mark for ${st.full_name}.` });
+      setFeedback({
+        type: "ok",
+        text: `Saved written mark & status (${d.passStatus || "pending"}) for ${st.full_name}.`,
+      });
       await load();
     }
   };
@@ -415,6 +425,7 @@ export default function FinalExamsAndVivaPage() {
       p_judge1_marks: j1,
       p_judge2_marks: j2,
       p_remarks: d.remarks.trim() || null,
+      p_pass_status: d.passStatus || "pending",
     });
     setSavingStudentId(null);
     if (error) {
@@ -422,7 +433,24 @@ export default function FinalExamsAndVivaPage() {
     } else {
       setFeedback({
         type: "ok",
-        text: `Saved Viva marks for ${st.full_name} (Final Avg: ${data ?? "—"} / ${vivaMaxMarks}).`,
+        text: `Saved Viva marks (${d.passStatus || "pending"}) for ${st.full_name} (Final Avg: ${data ?? "—"} / ${vivaMaxMarks}).`,
+      });
+      await load();
+    }
+  };
+
+  const quickSetPassStatus = async (ids: string[], nextStatus: "passed" | "failed" | "pending", label?: string) => {
+    if (!ids.length) return;
+    const { error } = await supabase.rpc("admin_set_final_pass_status", {
+      p_student_ids: ids,
+      p_pass_status: nextStatus,
+    });
+    if (error) {
+      setFeedback({ type: "err", text: error.message });
+    } else {
+      setFeedback({
+        type: "ok",
+        text: label || `Marked ${ids.length} student(s) as ${nextStatus.toUpperCase()}.`,
       });
       await load();
     }
@@ -777,6 +805,7 @@ export default function FinalExamsAndVivaPage() {
     { key: "viva_j2", label: `Judge 2 (/${vivaMaxMarks})` },
     { key: "viva_avg", label: `Viva Avg (/${vivaMaxMarks})` },
     { key: "grand_total", label: `Total (/${writtenMaxMarks + vivaMaxMarks})` },
+    { key: "final_pass_status", label: "Pass Status" },
   ];
 
   const exportRows = filteredStudents.map((s) => {
@@ -797,6 +826,7 @@ export default function FinalExamsAndVivaPage() {
       viva_j2: s.viva_judge2_marks ?? "",
       viva_avg: v !== null ? String(v) : "",
       grand_total: String(tot),
+      final_pass_status: String(s.final_pass_status || "pending").toUpperCase(),
     };
   });
 
@@ -824,6 +854,11 @@ export default function FinalExamsAndVivaPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isExamAdmin && (
+            <Link href="/campuses" className="btn-secondary">
+              <Building2 size={15} /> TGCIS Campuses &amp; Allotment
+            </Link>
+          )}
           {isExamAdmin && canExport && (
             <>
               <button
@@ -1005,6 +1040,17 @@ export default function FinalExamsAndVivaPage() {
                 <option value="__missing__">No Desk Assigned</option>
               </select>
 
+              <select
+                value={passFilter}
+                onChange={(e) => setPassFilter(e.target.value)}
+                className="input w-auto text-xs font-semibold"
+              >
+                <option value="all">All Pass Status</option>
+                <option value="passed">Passed Only</option>
+                <option value="failed">Failed</option>
+                <option value="pending">Pending</option>
+              </select>
+
               <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer px-2">
                 <input
                   type="checkbox"
@@ -1016,21 +1062,42 @@ export default function FinalExamsAndVivaPage() {
               </label>
             </div>
 
-            <button
-              type="button"
-              disabled={!filteredStudents.length}
-              onClick={() => setTicketStudents(filteredStudents)}
-              className="btn-secondary text-xs"
-            >
-              <Ticket size={14} /> Hall Tickets ({filteredStudents.length})
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {isExamAdmin && filteredStudents.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    quickSetPassStatus(
+                      filteredStudents.map((s) => s.id),
+                      "passed",
+                      `Marked ${filteredStudents.length} filtered student(s) as PASSED.`
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                >
+                  <CheckCircle2 size={14} /> Mark Filtered Passed ({filteredStudents.length})
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={!filteredStudents.length}
+                onClick={() => setTicketStudents(filteredStudents)}
+                className="btn-secondary text-xs"
+              >
+                <Ticket size={14} /> Hall Tickets ({filteredStudents.length})
+              </button>
+            </div>
           </div>
 
           <div className="card overflow-hidden">
             {/* Mobile Cards */}
             <div className="md:hidden divide-y divide-[#eef2ef]">
               {filteredStudents.map((s) => {
-                const draft = writtenDrafts[s.id] || { marks: "", remarks: "" };
+                const draft = writtenDrafts[s.id] || {
+                  marks: "",
+                  remarks: "",
+                  passStatus: s.final_pass_status || "pending",
+                };
                 const h = s.exam_hall_id ? hallMap.get(s.exam_hall_id) : null;
                 const d = s.viva_desk_id ? deskMap.get(s.viva_desk_id) : null;
                 const wVal = s.written_exam_marks !== null && s.written_exam_marks !== undefined ? Number(s.written_exam_marks) : 0;
@@ -1112,6 +1179,20 @@ export default function FinalExamsAndVivaPage() {
                           }))
                         }
                       />
+                      <select
+                        value={draft.passStatus}
+                        onChange={(e) =>
+                          setWrittenDrafts((prev) => ({
+                            ...prev,
+                            [s.id]: { ...draft, passStatus: e.target.value },
+                          }))
+                        }
+                        className="input w-24 py-1.5 text-xs font-semibold"
+                      >
+                        <option value="pending">Pending</option>
+                        <option value="passed">Passed</option>
+                        <option value="failed">Failed</option>
+                      </select>
                       <button
                         type="button"
                         disabled={savingStudentId === s.id}
@@ -1142,12 +1223,17 @@ export default function FinalExamsAndVivaPage() {
                     <th>Written Mark (/{writtenMaxMarks})</th>
                     <th>Viva Avg (/{vivaMaxMarks})</th>
                     <th>Total (/{writtenMaxMarks + vivaMaxMarks})</th>
+                    <th>Pass Status</th>
                     <th className="text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredStudents.map((s) => {
-                    const draft = writtenDrafts[s.id] || { marks: "", remarks: "" };
+                    const draft = writtenDrafts[s.id] || {
+                      marks: "",
+                      remarks: "",
+                      passStatus: s.final_pass_status || "pending",
+                    };
                     const h = s.exam_hall_id ? hallMap.get(s.exam_hall_id) : null;
                     const d = s.viva_desk_id ? deskMap.get(s.viva_desk_id) : null;
                     const wVal = s.written_exam_marks !== null && s.written_exam_marks !== undefined ? Number(s.written_exam_marks) : null;
@@ -1225,6 +1311,28 @@ export default function FinalExamsAndVivaPage() {
                           )}
                         </td>
                         <td className="font-mono font-extrabold text-forest">{total}</td>
+                        <td>
+                          <select
+                            value={draft.passStatus}
+                            onChange={(e) =>
+                              setWrittenDrafts((prev) => ({
+                                ...prev,
+                                [s.id]: { ...draft, passStatus: e.target.value },
+                              }))
+                            }
+                            className={`rounded-xl border px-2.5 py-1.5 text-xs font-bold outline-none ${
+                              draft.passStatus === "passed"
+                                ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                                : draft.passStatus === "failed"
+                                ? "border-red-300 bg-red-50 text-red-700"
+                                : "border-[#dce4df] bg-white text-slate-700"
+                            }`}
+                          >
+                            <option value="pending">Pending</option>
+                            <option value="passed">Passed</option>
+                            <option value="failed">Failed</option>
+                          </select>
+                        </td>
                         <td>
                           <div className="flex items-center justify-end gap-1.5">
                             <button
@@ -1805,7 +1913,12 @@ export default function FinalExamsAndVivaPage() {
             <div className="md:hidden divide-y divide-[#eef2ef]">
               {vivaStudents.map((s) => {
                 const desk = s.viva_desk_id ? deskMap.get(s.viva_desk_id) : null;
-                const d = vivaDrafts[s.id] || { j1: "", j2: "", remarks: "" };
+                const d = vivaDrafts[s.id] || {
+                  j1: "",
+                  j2: "",
+                  remarks: "",
+                  passStatus: s.final_pass_status || "pending",
+                };
                 const avgLive =
                   d.j1.trim() !== "" && d.j2.trim() !== ""
                     ? ((Number(d.j1) + Number(d.j2)) / 2).toFixed(2)
@@ -1857,7 +1970,7 @@ export default function FinalExamsAndVivaPage() {
                       </label>
                     </div>
 
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       <input
                         className="input py-1.5 text-xs flex-1"
                         placeholder="Viva remarks (optional)"
@@ -1869,6 +1982,20 @@ export default function FinalExamsAndVivaPage() {
                           }))
                         }
                       />
+                      <select
+                        value={d.passStatus}
+                        onChange={(e) =>
+                          setVivaDrafts((prev) => ({
+                            ...prev,
+                            [s.id]: { ...d, passStatus: e.target.value },
+                          }))
+                        }
+                        className="input w-24 py-1.5 text-xs font-semibold"
+                      >
+                        <option value="pending">Pending</option>
+                        <option value="passed">Passed</option>
+                        <option value="failed">Failed</option>
+                      </select>
                       <button
                         type="button"
                         disabled={savingStudentId === s.id}
@@ -1898,6 +2025,7 @@ export default function FinalExamsAndVivaPage() {
                     <th>Judge 1 (/{vivaMaxMarks})</th>
                     <th>Judge 2 (/{vivaMaxMarks})</th>
                     <th>Viva Avg</th>
+                    <th>Pass Status</th>
                     <th>Remarks</th>
                     <th className="text-right">Action</th>
                   </tr>
@@ -1905,7 +2033,12 @@ export default function FinalExamsAndVivaPage() {
                 <tbody>
                   {vivaStudents.map((s) => {
                     const desk = s.viva_desk_id ? deskMap.get(s.viva_desk_id) : null;
-                    const d = vivaDrafts[s.id] || { j1: "", j2: "", remarks: "" };
+                    const d = vivaDrafts[s.id] || {
+                      j1: "",
+                      j2: "",
+                      remarks: "",
+                      passStatus: s.final_pass_status || "pending",
+                    };
                     const avgLive =
                       d.j1.trim() !== "" && d.j2.trim() !== ""
                         ? ((Number(d.j1) + Number(d.j2)) / 2).toFixed(2)
@@ -1961,6 +2094,28 @@ export default function FinalExamsAndVivaPage() {
                           />
                         </td>
                         <td className="font-mono font-extrabold text-forest">{avgLive}</td>
+                        <td>
+                          <select
+                            value={d.passStatus}
+                            onChange={(e) =>
+                              setVivaDrafts((prev) => ({
+                                ...prev,
+                                [s.id]: { ...d, passStatus: e.target.value },
+                              }))
+                            }
+                            className={`rounded-xl border px-2.5 py-1.5 text-xs font-bold outline-none ${
+                              d.passStatus === "passed"
+                                ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                                : d.passStatus === "failed"
+                                ? "border-red-300 bg-red-50 text-red-700"
+                                : "border-[#dce4df] bg-white text-slate-700"
+                            }`}
+                          >
+                            <option value="pending">Pending</option>
+                            <option value="passed">Passed</option>
+                            <option value="failed">Failed</option>
+                          </select>
+                        </td>
                         <td>
                           <input
                             className="input w-36 py-1.5 text-xs"

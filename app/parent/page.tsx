@@ -213,6 +213,19 @@ export default function ParentPortalPage() {
                       <div className="text-[11px] font-mono text-slate-400">
                         Published on {fmtIst(st.result_published_at)} IST
                       </div>
+                      {st.assigned_campus_name && (
+                        <div className="mt-2 inline-flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-white px-3.5 py-2 text-xs font-semibold text-forest">
+                          <Building2 size={14} />
+                          Allotted TGCIS Campus:{" "}
+                          <strong className="text-slate-900">
+                            {st.assigned_campus_code ? `${st.assigned_campus_code} — ` : ""}
+                            {st.assigned_campus_name}
+                          </strong>
+                          {st.assigned_campus_location && (
+                            <span className="text-slate-500">({st.assigned_campus_location})</span>
+                          )}
+                        </div>
+                      )}
                       <div className="pt-2">
                         <button
                           type="button"

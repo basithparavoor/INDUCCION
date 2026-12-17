@@ -38,6 +38,10 @@ type PublishedStudentResult = {
   result_published_at: string | null;
   eligibility_status: string;
   eligibility_remarks: string | null;
+  final_pass_status?: string | null;
+  assigned_campus_code?: string | null;
+  assigned_campus_name?: string | null;
+  assigned_campus_location?: string | null;
 };
 
 const ELIG_BADGES: Record<string, string> = {
@@ -139,6 +143,11 @@ export function PublishedResultsPanel({
       key: "eligibility_status",
       label: "Result / Eligibility",
       format: (v) => String(v || "pending").replaceAll("_", " ").toUpperCase(),
+    },
+    {
+      key: "assigned_campus_name",
+      label: "TGCIS Campus",
+      format: (v, r) => (v ? `${r.assigned_campus_code || ""} · ${v}` : "—"),
     },
     { key: "eligibility_remarks", label: "Remarks" },
   ];
@@ -365,6 +374,7 @@ export function PublishedResultsPanel({
                   <th>Written</th>
                   <th>Viva</th>
                   <th>Eligibility</th>
+                  <th>TGCIS Campus</th>
                   <th>Remarks</th>
                 </tr>
               </thead>
@@ -411,6 +421,11 @@ export function PublishedResultsPanel({
                       >
                         {String(r.eligibility_status || "pending").replaceAll("_", " ")}
                       </span>
+                    </td>
+                    <td className="text-xs font-semibold text-forest">
+                      {r.assigned_campus_name
+                        ? `${r.assigned_campus_code ? `${r.assigned_campus_code} · ` : ""}${r.assigned_campus_name}`
+                        : "—"}
                     </td>
                     <td className="text-xs text-slate-600 max-w-xs truncate">
                       {r.eligibility_remarks || "—"}

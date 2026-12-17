@@ -29,6 +29,7 @@ import {
   Clock3,
   Activity,
   HeartPulse,
+  Building2,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -70,6 +71,7 @@ const navGroups: {
       { label: "Divisions & Zones", href: "/divisions", mod: "divisions", icon: MapPin },
       { label: "Attendance", href: "/attendance", mod: "attendance", icon: ClipboardCheck },
       { label: "Final Exams & Viva", href: "/exams", mod: "exams", icon: GraduationCap },
+      { label: "TGCIS Campuses", href: "/campuses", mod: "campuses", icon: Building2 },
       { label: "Teams & Volunteers", href: "/teams", mod: "teams", icon: UsersRound },
     ],
   },
@@ -105,6 +107,7 @@ const pageTitles: Record<string, { title: string; subtitle: string }> = {
   "/divisions": { title: "Divisions & Zones", subtitle: "Division, zone & sub-user registration counts" },
   "/attendance": { title: "Attendance Desk", subtitle: "QR scan & session register" },
   "/exams": { title: "Final Exams & Viva", subtitle: "Exam halls, hall tickets, viva desks & final marks" },
+  "/campuses": { title: "TGCIS Campuses & Allotment", subtitle: "Manage campuses, max seats, passed students & per-campus lists" },
   "/teams": { title: "Teams & Houses", subtitle: "Team structure & mentorship" },
   "/schedule": { title: "Programme Schedule", subtitle: "Sessions, venues & leads" },
   "/dormitories": { title: "Dormitories & Seats", subtitle: "Rooms, seat numbering & arrival auto-allocation" },

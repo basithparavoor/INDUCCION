@@ -11,6 +11,7 @@ export type ModuleKey =
   | "staff"
   | "divisions"
   | "exams"
+  | "campuses"
   | "dormitories"
   | "medical"
   | "reports"
@@ -62,6 +63,7 @@ export const PERMISSION_MODULES: { key: ModuleKey; label: string }[] = [
   { key: "teams", label: "Teams & Volunteers" },
   { key: "schedule", label: "Programme" },
   { key: "exams", label: "Final Exams & Viva" },
+  { key: "campuses", label: "TGCIS Campuses" },
   { key: "dormitories", label: "Dormitories & Seats" },
   { key: "medical", label: "Sick Bay & Health" },
   { key: "staff", label: "Staff & Duties" },
@@ -113,6 +115,7 @@ export function buildAllPermissions(): PermissionMatrix {
     teams: full(),
     schedule: full(),
     exams: full(),
+    campuses: full(),
     dormitories: full(),
     medical: full(),
     staff: full(),
@@ -135,6 +138,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
     teams: readOnly(true),
     schedule: readOnly(true),
     exams: none(),
+    campuses: none(),
     dormitories: none(),
     medical: readOnly(true),
     staff: readOnly(true),
@@ -155,6 +159,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         teams: full(),
         schedule: full(),
         exams: full(),
+        campuses: full(),
         dormitories: full(),
         medical: full(),
         staff: full(),
@@ -166,6 +171,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         ...base,
         dashboard: readOnly(true),
         divisions: readOnly(true),
+        campuses: readOnly(true),
         logs: readOnly(true),
       };
     case "hr_assistant":
@@ -173,6 +179,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         ...base,
         dashboard: readOnly(true),
         divisions: readOnly(true),
+        campuses: readOnly(true),
         logs: readOnly(true),
       };
     case "camp_coordinator":
@@ -186,6 +193,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         teams: full(),
         schedule: full(),
         exams: full(),
+        campuses: full(),
         dormitories: full(),
         medical: full(),
         staff: full(),
@@ -202,6 +210,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         teams: none(),
         schedule: none(),
         exams: none(),
+        campuses: none(),
         dormitories: none(),
         medical: none(),
         staff: none(),
@@ -220,6 +229,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         teams: none(),
         schedule: none(),
         exams: none(),
+        campuses: none(),
         dormitories: none(),
         medical: none(),
         staff: none(),
@@ -240,6 +250,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         ...base,
         schedule: full(),
         exams: full(),
+        campuses: full(),
         attendance: { view: true, create: true, edit: true, delete: false, export: true },
       };
     case "invigilator":

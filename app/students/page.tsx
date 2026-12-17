@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import ModulePage, {
   type ModuleColumn,
@@ -31,6 +32,7 @@ import {
   Award,
   Send,
   Trash2,
+  Building2,
 } from "lucide-react";
 
 function calcAge(dob: string | null | undefined): string {
@@ -194,6 +196,7 @@ export default function Students() {
 
   const [teams, setTeams] = useState<{ id: string; name: string; code: string }[]>([]);
   const [dorms, setDorms] = useState<{ id: string; room_name: string }[]>([]);
+  const [campuses, setCampuses] = useState<{ id: string; campus_code: string; campus_name: string }[]>([]);
   const [registrarNames, setRegistrarNames] = useState<Map<string, string>>(new Map());
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -224,6 +227,10 @@ export default function Students() {
   const certTeamMap = useMemo(
     () => new Map(teams.map((t) => [t.id, `${t.code} — ${t.name}`])),
     [teams]
+  );
+  const campusMap = useMemo(
+    () => new Map(campuses.map((c) => [c.id, `${c.campus_code} — ${c.campus_name}`])),
+    [campuses]
   );
   const [publishTargetIds, setPublishTargetIds] = useState<string[]>([]);
   const [publishTargetLabel, setPublishTargetLabel] = useState("");
@@ -264,6 +271,12 @@ export default function Students() {
       .select("id,room_name")
       .order("display_order")
       .then(({ data }) => setDorms(data || []));
+
+    supabase
+      .from("tgcis_campuses")
+      .select("id,campus_code,campus_name")
+      .order("display_order")
+      .then(({ data }) => setCampuses(data || []));
 
     supabase
       .from("profiles")
@@ -678,6 +691,18 @@ export default function Students() {
             defaultVisible: false,
             format: (v: any) => (v ? String(v).replaceAll("_", " ") : "pending"),
           },
+          {
+            key: "final_pass_status",
+            label: "Final Pass",
+            defaultVisible: false,
+            format: (v: any) => (v ? String(v).toUpperCase() : "PENDING"),
+          },
+          {
+            key: "assigned_campus_id",
+            label: "TGCIS Campus",
+            defaultVisible: false,
+            format: (v: any) => (v ? campusMap.get(v) || "Assigned" : "—"),
+          },
         ]
       : isDivHead || isSubUser
       ? [
@@ -949,6 +974,32 @@ export default function Students() {
             match: (r: any, val: string) =>
               (r.eligibility_status || "pending") === val,
           },
+          {
+            key: "final_pass_status",
+            label: "Pass Status",
+            options: [
+              { value: "passed", label: "Passed" },
+              { value: "failed", label: "Failed" },
+              { value: "pending", label: "Pending" },
+            ],
+            match: (r: any, val: string) =>
+              (r.final_pass_status || "pending") === val,
+          },
+          ...(campuses.length
+            ? [
+                {
+                  key: "assigned_campus_id",
+                  label: "TGCIS Campus",
+                  options: [
+                    ...campuses.map((c) => ({
+                      value: c.id,
+                      label: `${c.campus_code} · ${c.campus_name}`,
+                    })),
+                    { value: "__missing__", label: "Not Allotted" },
+                  ],
+                },
+              ]
+            : []),
         ]
       : []),
     ...(isDivHead || isSubUser
@@ -1244,6 +1295,9 @@ export default function Students() {
                 >
                   <Archive size={15} /> Archive Not Arrived
                 </button>
+                <Link href="/campuses" className="btn-secondary">
+                  <Building2 size={15} /> TGCIS Campuses
+                </Link>
               </>
             )}
             <button
