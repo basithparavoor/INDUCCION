@@ -92,6 +92,7 @@ async function verifyCaller(req: NextRequest) {
     callerName: callerProfile.full_name || "Admin",
     role: callerProfile.role,
     canManage,
+    userClient,
   };
 }
 
@@ -112,19 +113,17 @@ function isNoticeVisibleToUser(n: StaffNotice, callerId: string, callerRole: str
 }
 
 export async function GET(req: NextRequest) {
-  const admin = getAdminClient();
-  if (!admin) {
-    return NextResponse.json({ error: "SUPABASE_SERVICE_ROLE_KEY is missing." }, { status: 500 });
-  }
-
   const auth = await verifyCaller(req);
   if ("error" in auth) return auth.error;
+
+  const admin = getAdminClient();
+  const db = admin || auth.userClient;
 
   const { searchParams } = new URL(req.url);
   const forUserId = String(searchParams.get("forUserId") || "").trim();
   const forUserRole = String(searchParams.get("forUserRole") || "").trim();
 
-  const store = await readStaffNoticesStore(admin);
+  const store = await readStaffNoticesStore(admin, auth.userClient);
   const visible =
     auth.canManage && !forUserId
       ? store.notices
@@ -135,13 +134,13 @@ export async function GET(req: NextRequest) {
   const [signed, staffRows] = await Promise.all([
     signNotices(admin, visible),
     auth.canManage
-      ? admin
+      ? db
           .from("profiles")
           .select("id,full_name,email,role")
           .eq("active", true)
           .not("role", "in", "(divisional_head,sub_user)")
           .order("full_name")
-          .then((r) => r.data || [])
+          .then((r: any) => r.data || [])
       : Promise.resolve([]),
   ]);
 
@@ -154,11 +153,6 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const admin = getAdminClient();
-  if (!admin) {
-    return NextResponse.json({ error: "SUPABASE_SERVICE_ROLE_KEY is missing." }, { status: 500 });
-  }
-
   const auth = await verifyCaller(req);
   if ("error" in auth) return auth.error;
 
@@ -169,8 +163,18 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const admin = getAdminClient();
   const contentType = req.headers.get("content-type") || "";
   if (contentType.includes("multipart/form-data")) {
+    if (!admin) {
+      return NextResponse.json(
+        {
+          error:
+            "File uploads require SUPABASE_SERVICE_ROLE_KEY in Vercel Environment Variables. You can paste a Google Drive link in the meantime.",
+        },
+        { status: 400 }
+      );
+    }
     const form = await req.formData();
     const file = form.get("file");
     const customTitle = String(form.get("title") || "").trim();
@@ -225,7 +229,7 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json();
   const action = String(body.action || "");
-  const store = await readStaffNoticesStore(admin);
+  const store = await readStaffNoticesStore(admin, auth.userClient);
 
   if (action === "save_notice") {
     const incoming = body.notice || {};
@@ -316,7 +320,7 @@ export async function POST(req: NextRequest) {
     if (existingIdx >= 0) nextList[existingIdx] = nextNotice;
     else nextList.unshift(nextNotice);
 
-    const saved = await writeStaffNoticesStore(admin, { notices: nextList });
+    const saved = await writeStaffNoticesStore(admin, { notices: nextList }, auth.userClient);
     const signed = await signNotices(admin, saved.notices);
     return NextResponse.json({ ok: true, notices: signed });
   }
@@ -324,7 +328,7 @@ export async function POST(req: NextRequest) {
   if (action === "delete_notice") {
     const noticeId = String(body.noticeId || "");
     const target = store.notices.find((n) => n.id === noticeId);
-    if (target) {
+    if (target && admin) {
       const storagePaths = target.attachments
         .filter((a) => a.sourceType === "upload" && a.storagePath)
         .map((a) => a.storagePath as string);
@@ -333,7 +337,7 @@ export async function POST(req: NextRequest) {
       }
     }
     const nextList = store.notices.filter((n) => n.id !== noticeId);
-    const saved = await writeStaffNoticesStore(admin, { notices: nextList });
+    const saved = await writeStaffNoticesStore(admin, { notices: nextList }, auth.userClient);
     const signed = await signNotices(admin, saved.notices);
     return NextResponse.json({ ok: true, notices: signed });
   }

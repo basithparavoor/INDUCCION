@@ -61,7 +61,7 @@ async function verifyCaller(req: NextRequest) {
     };
   }
 
-  return { callerId: userData.user.id };
+  return { callerId: userData.user.id, userClient };
 }
 
 function isSchemaColumnError(err: { message?: string; code?: string } | null | undefined) {
@@ -128,16 +128,10 @@ async function applyStudentSlots(
 }
 
 export async function POST(req: NextRequest) {
-  const admin = getAdminClient();
-  if (!admin) {
-    return NextResponse.json(
-      { error: "Server missing SUPABASE_SERVICE_ROLE_KEY." },
-      { status: 500 }
-    );
-  }
-
   const auth = await verifyCaller(req);
-  if (auth.error) return auth.error;
+  if ("error" in auth && auth.error) return auth.error;
+
+  const admin = getAdminClient() || auth.userClient;
 
   const body = await req.json();
   const action = String(body.action || "");

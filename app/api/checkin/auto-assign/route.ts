@@ -89,20 +89,14 @@ async function verifyCaller(req: NextRequest) {
     }
   }
 
-  return { callerId: callerProfile.id };
+  return { callerId: callerProfile.id, userClient };
 }
 
 export async function POST(req: NextRequest) {
-  const admin = getAdminClient();
-  if (!admin) {
-    return NextResponse.json(
-      { error: "SUPABASE_SERVICE_ROLE_KEY is missing." },
-      { status: 500 }
-    );
-  }
-
   const auth = await verifyCaller(req);
-  if ("error" in auth) return auth.error;
+  if ("error" in auth && auth.error) return auth.error;
+
+  const admin = getAdminClient() || auth.userClient;
 
   const body = await req.json().catch(() => ({}));
   const rawIds: string[] = Array.isArray(body.studentIds)

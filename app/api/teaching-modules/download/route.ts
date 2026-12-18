@@ -41,10 +41,10 @@ function extractFilenameFromHeader(header: string | null): string | null {
 export async function GET(req: NextRequest) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  const admin = getAdminClient();
-  if (!url || !anonKey || !admin) {
+  if (!url || !anonKey) {
     return NextResponse.json({ error: "Server configuration missing." }, { status: 500 });
   }
+  const admin = getAdminClient();
 
   const authHeader = req.headers.get("authorization") || "";
   const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
@@ -71,11 +71,11 @@ export async function GET(req: NextRequest) {
 
   let att = undefined;
   if (source === "notice") {
-    const noticeStore = await readStaffNoticesStore(admin);
+    const noticeStore = await readStaffNoticesStore(admin, userClient);
     const notice = noticeStore.notices.find((n) => n.id === moduleId);
     att = notice?.attachments.find((a) => a.id === attId);
   } else {
-    const store = await readModulesStore(admin);
+    const store = await readModulesStore(admin, userClient);
     const mod = store.modules.find((m) => m.id === moduleId);
     att = mod?.attachments.find((a) => a.id === attId);
   }
@@ -85,7 +85,8 @@ export async function GET(req: NextRequest) {
 
   // Uploaded file in Supabase storage
   if (att.sourceType === "upload" && att.storagePath) {
-    const { data, error } = await admin.storage.from(BUCKET).download(att.storagePath);
+    const storageDb = admin || userClient;
+    const { data, error } = await storageDb.storage.from(BUCKET).download(att.storagePath);
     if (error || !data) {
       return NextResponse.json({ error: error?.message || "Download failed." }, { status: 400 });
     }

@@ -340,7 +340,6 @@ export default function Schedule() {
       { data: tms },
       { data: profs },
       { data: pers },
-      { data: cds, error: cdErr },
       { data: stRows },
       { data: hallRows },
       { data: deskRows },
@@ -363,7 +362,6 @@ export default function Schedule() {
       supabase
         .from("camp_periods")
         .select("id,session_id,team_id,teacher_id,teacher_ids,teacher_name,venue,subject,is_joint,allow_team_mentor"),
-      supabase.from("counter_desks").select("*").order("counter_code"),
       supabase
         .from("students")
         .select("id,full_name,registration_no,gender,team_id,arrived,archived")
@@ -409,8 +407,22 @@ export default function Schedule() {
     setPeriods((pers as PeriodSummary[]) || []);
     setExamHalls((hallRows as ExamHallSummary[]) || []);
     setVivaDesks((deskRows as VivaDeskSummary[]) || []);
-    if (!cdErr && Array.isArray(cds) && cds.length > 0) {
-      setCounterDesks(cds as CounterDeskRow[]);
+    let loadedDesks: CounterDeskRow[] = [];
+    if (authSess?.access_token) {
+      try {
+        const cdRes = await fetch("/api/counter-desks", {
+          headers: { Authorization: `Bearer ${authSess.access_token}` },
+        });
+        if (cdRes.ok) {
+          const cdJson = await cdRes.json();
+          if (Array.isArray(cdJson.desks)) loadedDesks = cdJson.desks;
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+    if (loadedDesks.length > 0) {
+      setCounterDesks(loadedDesks);
     } else {
       setCounterDesks([
         {
@@ -1131,23 +1143,26 @@ export default function Schedule() {
     }
 
     if (sessionKind === "counter_staff" && editCounterDesks.length > 0) {
-      for (const dk of editCounterDesks) {
-        const dkPayload = {
-          counter_code: dk.counter_code,
-          counter_name: dk.counter_name.trim() || dk.counter_code,
-          account_user_id: dk.account_user_id || null,
-          staff_1_name: (dk.staff_1_name || "").trim() || null,
-          staff_2_name: (dk.staff_2_name || "").trim() || null,
-          venue: venue.trim() || dk.venue || "MAIN GATE",
-          notes: "2 staffs sharing 1 counter account · Open walk-in queue for all students",
-        };
-        if (dk.id) {
-          await supabase.from("counter_desks").update(dkPayload).eq("id", dk.id);
-        } else {
-          await supabase
-            .from("counter_desks")
-            .upsert(dkPayload, { onConflict: "camp_id,counter_code" });
+      try {
+        const {
+          data: { session: s },
+        } = await supabase.auth.getSession();
+        if (s?.access_token) {
+          const normalizedDesks = editCounterDesks.map((dk) => ({
+            ...dk,
+            venue: venue.trim() || dk.venue || "MAIN GATE",
+          }));
+          await fetch("/api/counter-desks", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${s.access_token}`,
+            },
+            body: JSON.stringify({ desks: normalizedDesks }),
+          });
         }
+      } catch {
+        // Ignore counter desk sync errors
       }
     }
 

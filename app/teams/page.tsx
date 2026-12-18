@@ -156,7 +156,11 @@ export default function Teams() {
         });
       });
       setTeams(sortedTeams);
-      if (sortedTeams.length > 0 && sortedTeams[0].max_capacity === undefined) {
+      if (
+        sortedTeams.length > 0 &&
+        (sortedTeams[0].max_capacity === undefined ||
+          sortedTeams[0].display_order === undefined)
+      ) {
         setSchemaSupportsCapacity(false);
       } else {
         setSchemaSupportsCapacity(true);
@@ -252,12 +256,18 @@ export default function Teams() {
       display_order: ordNum,
     };
 
+    const payloadToSend = schemaSupportsCapacity ? fullPayload : basePayload;
     let res = editingTeam
-      ? await supabase.from("teams").update(fullPayload).eq("id", editingTeam.id)
-      : await supabase.from("teams").insert(fullPayload);
+      ? await supabase.from("teams").update(payloadToSend).eq("id", editingTeam.id)
+      : await supabase.from("teams").insert(payloadToSend);
 
     // Graceful fallback if DB hasn't run max_capacity/display_order DDL yet
-    if (res.error && /column .* does not exist/i.test(res.error.message)) {
+    if (
+      res.error &&
+      (res.error.code === "PGRST204" ||
+        /column .* does not exist|schema cache/i.test(res.error.message || ""))
+    ) {
+      setSchemaSupportsCapacity(false);
       res = editingTeam
         ? await supabase.from("teams").update(basePayload).eq("id", editingTeam.id)
         : await supabase.from("teams").insert(basePayload);
@@ -310,9 +320,11 @@ export default function Teams() {
     if (error) {
       setFeedback({
         type: "err",
-        text: /column .* does not exist/i.test(error.message)
-          ? "Please run the latest supabase/schema.sql in Supabase SQL Editor first to enable custom per-team capacity."
-          : error.message,
+        text:
+          error.code === "PGRST204" ||
+          /column .* does not exist|schema cache/i.test(error.message || "")
+            ? "Please run the latest supabase/schema.sql in Supabase SQL Editor first to enable custom per-team capacity."
+            : error.message,
       });
       return;
     }

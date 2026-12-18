@@ -97,6 +97,7 @@ async function verifyCaller(req: NextRequest) {
     callerName: callerProfile.full_name || "Admin",
     role: callerProfile.role,
     canManage,
+    userClient,
   };
 }
 
@@ -125,18 +126,13 @@ function isModuleVisibleToUser(
 }
 
 export async function GET(req: NextRequest) {
-  const admin = getAdminClient();
-  if (!admin) {
-    return NextResponse.json(
-      { error: "SUPABASE_SERVICE_ROLE_KEY is missing." },
-      { status: 500 }
-    );
-  }
-
   const auth = await verifyCaller(req);
   if ("error" in auth) return auth.error;
 
-  const store = await readModulesStore(admin);
+  const admin = getAdminClient();
+  const db = admin || auth.userClient;
+
+  const store = await readModulesStore(admin, auth.userClient);
   const visible = auth.canManage
     ? store.modules
     : store.modules.filter((m) => isModuleVisibleToUser(m, auth.callerId, auth.role));
@@ -144,13 +140,13 @@ export async function GET(req: NextRequest) {
   const [modulesWithUrls, staffRows] = await Promise.all([
     signModuleUrls(admin, visible),
     auth.canManage
-      ? admin
+      ? db
           .from("profiles")
           .select("id,full_name,email,role")
           .eq("active", true)
           .not("role", "in", "(divisional_head,sub_user)")
           .order("full_name")
-          .then((r) => r.data || [])
+          .then((r: any) => r.data || [])
       : Promise.resolve([]),
   ]);
 
@@ -163,14 +159,6 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const admin = getAdminClient();
-  if (!admin) {
-    return NextResponse.json(
-      { error: "SUPABASE_SERVICE_ROLE_KEY is missing." },
-      { status: 500 }
-    );
-  }
-
   const auth = await verifyCaller(req);
   if ("error" in auth) return auth.error;
 
@@ -181,10 +169,20 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const admin = getAdminClient();
   const contentType = req.headers.get("content-type") || "";
 
   // File upload via multipart/form-data
   if (contentType.includes("multipart/form-data")) {
+    if (!admin) {
+      return NextResponse.json(
+        {
+          error:
+            "File uploads require SUPABASE_SERVICE_ROLE_KEY in Vercel Environment Variables. You can paste a Google Drive link in the meantime.",
+        },
+        { status: 400 }
+      );
+    }
     const form = await req.formData();
     const file = form.get("file");
     const customTitle = String(form.get("title") || "").trim();
@@ -250,7 +248,7 @@ export async function POST(req: NextRequest) {
   // JSON operations
   const body = await req.json();
   const action = String(body.action || "");
-  const store = await readModulesStore(admin);
+  const store = await readModulesStore(admin, auth.userClient);
 
   if (action === "save_module") {
     const incoming = body.module || {};
@@ -336,7 +334,7 @@ export async function POST(req: NextRequest) {
       nextModules.push(nextMod);
     }
 
-    const saved = await writeModulesStore(admin, { modules: nextModules });
+    const saved = await writeModulesStore(admin, { modules: nextModules }, auth.userClient);
     const modulesWithUrls = await signModuleUrls(admin, saved.modules);
     return NextResponse.json({ ok: true, modules: modulesWithUrls });
   }
@@ -348,7 +346,7 @@ export async function POST(req: NextRequest) {
         ? { ...m, published: !m.published, updatedAt: new Date().toISOString() }
         : m
     );
-    const saved = await writeModulesStore(admin, { modules: nextModules });
+    const saved = await writeModulesStore(admin, { modules: nextModules }, auth.userClient);
     const modulesWithUrls = await signModuleUrls(admin, saved.modules);
     return NextResponse.json({ ok: true, modules: modulesWithUrls });
   }
@@ -356,7 +354,7 @@ export async function POST(req: NextRequest) {
   if (action === "delete_module") {
     const moduleId = String(body.moduleId || "");
     const target = store.modules.find((m) => m.id === moduleId);
-    if (target) {
+    if (target && admin) {
       const storagePaths = target.attachments
         .filter((a) => a.sourceType === "upload" && a.storagePath)
         .map((a) => a.storagePath as string);
@@ -365,14 +363,14 @@ export async function POST(req: NextRequest) {
       }
     }
     const nextModules = store.modules.filter((m) => m.id !== moduleId);
-    const saved = await writeModulesStore(admin, { modules: nextModules });
+    const saved = await writeModulesStore(admin, { modules: nextModules }, auth.userClient);
     const modulesWithUrls = await signModuleUrls(admin, saved.modules);
     return NextResponse.json({ ok: true, modules: modulesWithUrls });
   }
 
   if (action === "delete_file") {
     const storagePath = String(body.storagePath || "");
-    if (storagePath && storagePath.startsWith("modules/")) {
+    if (admin && storagePath && storagePath.startsWith("modules/")) {
       await admin.storage.from(BUCKET).remove([storagePath]);
     }
     return NextResponse.json({ ok: true });

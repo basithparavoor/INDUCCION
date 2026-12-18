@@ -166,10 +166,10 @@ export default function ArrivalFeeCounterPage() {
       { data: tm },
       { data: dm },
       { data: camp },
-      { data: cd, error: cdErr },
       { data: cu },
       { data: divs },
       { data: dz },
+      { data: { session: authSess } },
     ] = await Promise.all([
       supabase
         .from("students")
@@ -183,7 +183,6 @@ export default function ArrivalFeeCounterPage() {
         .select("camp_fee_amount,camp_fee_required,arrival_extra_fields")
         .eq("code", "INDUCCION-2026")
         .maybeSingle(),
-      supabase.from("counter_desks").select("*").order("counter_code"),
       supabase
         .from("profiles")
         .select("id,full_name,email,role,division,zone")
@@ -191,6 +190,7 @@ export default function ArrivalFeeCounterPage() {
         .order("full_name"),
       supabase.from("divisions").select("name").order("name"),
       supabase.from("division_zones").select("division,zone_name").order("zone_name"),
+      supabase.auth.getSession(),
     ]);
 
     const allActive = (st as any[]) || [];
@@ -227,8 +227,22 @@ export default function ArrivalFeeCounterPage() {
           zone: String(p.zone || "").trim(),
         }))
     );
-    if (!cdErr && Array.isArray(cd) && cd.length > 0) {
-      setCounterDesks(cd as CounterDeskRow[]);
+    let loadedDesks: CounterDeskRow[] = [];
+    if (authSess?.access_token) {
+      try {
+        const cdRes = await fetch("/api/counter-desks", {
+          headers: { Authorization: `Bearer ${authSess.access_token}` },
+        });
+        if (cdRes.ok) {
+          const cdJson = await cdRes.json();
+          if (Array.isArray(cdJson.desks)) loadedDesks = cdJson.desks;
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+    if (loadedDesks.length > 0) {
+      setCounterDesks(loadedDesks);
     } else {
       setCounterDesks([
         {
@@ -740,44 +754,36 @@ export default function ArrivalFeeCounterPage() {
   const saveDesksSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingDesks(true);
-    for (const d of editDesks) {
-      const payload = {
-        counter_code: d.counter_code,
-        counter_name: d.counter_name.trim() || d.counter_code,
-        account_user_id: d.account_user_id || null,
-        staff_1_name: (d.staff_1_name || "").trim() || null,
-        staff_2_name: (d.staff_2_name || "").trim() || null,
-        venue: (d.venue || "").trim() || "MAIN GATE",
-        notes: "2 staffs sharing 1 counter account · Open walk-in queue for all students",
-      };
-      if (d.id) {
-        const { error } = await supabase
-          .from("counter_desks")
-          .update(payload)
-          .eq("id", d.id);
-        if (error) {
-          setSavingDesks(false);
-          setFeedback({ type: "err", text: error.message });
-          return;
-        }
-      } else {
-        const { error } = await supabase
-          .from("counter_desks")
-          .upsert(payload, { onConflict: "camp_id,counter_code" });
-        if (error) {
-          setSavingDesks(false);
-          setFeedback({ type: "err", text: error.message });
-          return;
-        }
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const res = await fetch("/api/counter-desks", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(session?.access_token
+            ? { Authorization: `Bearer ${session.access_token}` }
+            : {}),
+        },
+        body: JSON.stringify({ desks: editDesks }),
+      });
+      const json = await res.json();
+      setSavingDesks(false);
+      if (!res.ok) {
+        setFeedback({ type: "err", text: json.error || "Failed to save counters." });
+        return;
       }
+      setDesksOpen(false);
+      setFeedback({
+        type: "ok",
+        text: "Updated the 2 Registration Counters (2 staffs per counter, 1 shared account each).",
+      });
+      await loadData();
+    } catch (err: any) {
+      setSavingDesks(false);
+      setFeedback({ type: "err", text: err?.message || "Failed to save counters." });
     }
-    setSavingDesks(false);
-    setDesksOpen(false);
-    setFeedback({
-      type: "ok",
-      text: "Updated the 2 Registration Counters (2 staffs per counter, 1 shared account each).",
-    });
-    await loadData();
   };
 
   // Admin Counter Setup

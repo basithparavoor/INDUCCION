@@ -6,7 +6,12 @@ import {
   type TeachingClassroomsConfig,
 } from "@/lib/teachingClassrooms";
 
-const BUCKET = "camp-config";
+import {
+  getServiceAdminClient,
+  readConfigJson,
+  writeConfigJson,
+} from "@/lib/serverConfigStore";
+
 const FILE_PATH = "teaching-classrooms.json";
 
 const MANAGE_ROLES = new Set([
@@ -14,16 +19,8 @@ const MANAGE_ROLES = new Set([
   "camp_director",
   "camp_coordinator",
   "academic",
+  "administrative_officer",
 ]);
-
-function getAdminClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !serviceKey) return null;
-  return createClient(url, serviceKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-}
 
 async function verifyCaller(req: NextRequest) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -63,73 +60,50 @@ async function verifyCaller(req: NextRequest) {
     return { error: NextResponse.json({ error: "Inactive account" }, { status: 403 }) };
   }
 
-  return { callerId: callerProfile.id, role: callerProfile.role };
+  return { callerId: callerProfile.id, role: callerProfile.role, userClient };
 }
 
-async function ensureBucket(admin: any) {
-  const { data: buckets } = await admin.storage.listBuckets();
-  const exists = (buckets || []).some((b: any) => b.name === BUCKET);
-  if (!exists) {
-    await admin.storage.createBucket(BUCKET, { public: false });
-  }
+async function readConfig(admin: any, userClient: any): Promise<TeachingClassroomsConfig> {
+  return readConfigJson(
+    {
+      filePath: FILE_PATH,
+      configKey: "teaching-classrooms",
+      admin,
+      userClient,
+    },
+    createEmptyTeachingClassroomsConfig(),
+    normalizeTeachingClassroomsConfig
+  );
 }
 
-async function readConfig(admin: any): Promise<TeachingClassroomsConfig> {
-  await ensureBucket(admin);
-  const { data, error } = await admin.storage.from(BUCKET).download(FILE_PATH);
-  if (error || !data) {
-    return createEmptyTeachingClassroomsConfig();
-  }
-  try {
-    const text = await data.text();
-    return normalizeTeachingClassroomsConfig(JSON.parse(text));
-  } catch {
-    return createEmptyTeachingClassroomsConfig();
-  }
-}
-
-async function writeConfig(admin: any, cfg: TeachingClassroomsConfig) {
-  await ensureBucket(admin);
-  const next: TeachingClassroomsConfig = {
-    ...normalizeTeachingClassroomsConfig(cfg),
-    updated_at: new Date().toISOString(),
-  };
-  const body = JSON.stringify(next, null, 2);
-  const { error } = await admin.storage
-    .from(BUCKET)
-    .upload(FILE_PATH, new Blob([body], { type: "application/json" }), {
-      upsert: true,
-      contentType: "application/json",
-    });
-  if (error) throw new Error(error.message);
-  return next;
+async function writeConfig(admin: any, userClient: any, cfg: TeachingClassroomsConfig) {
+  return writeConfigJson(
+    {
+      filePath: FILE_PATH,
+      configKey: "teaching-classrooms",
+      admin,
+      userClient,
+    },
+    {
+      ...normalizeTeachingClassroomsConfig(cfg),
+      updated_at: new Date().toISOString(),
+    },
+    normalizeTeachingClassroomsConfig
+  );
 }
 
 export async function GET(req: NextRequest) {
-  const admin = getAdminClient();
-  if (!admin) {
-    return NextResponse.json(
-      { error: "Server missing SUPABASE_SERVICE_ROLE_KEY." },
-      { status: 500 }
-    );
-  }
   const auth = await verifyCaller(req);
-  if (auth.error) return auth.error;
+  if ("error" in auth && auth.error) return auth.error;
 
-  const config = await readConfig(admin);
+  const admin = getServiceAdminClient();
+  const config = await readConfig(admin, auth.userClient);
   return NextResponse.json({ ok: true, config });
 }
 
 export async function POST(req: NextRequest) {
-  const admin = getAdminClient();
-  if (!admin) {
-    return NextResponse.json(
-      { error: "Server missing SUPABASE_SERVICE_ROLE_KEY." },
-      { status: 500 }
-    );
-  }
   const auth = await verifyCaller(req);
-  if (auth.error) return auth.error;
+  if ("error" in auth && auth.error) return auth.error;
 
   if (!MANAGE_ROLES.has(auth.role)) {
     return NextResponse.json(
@@ -138,12 +112,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const admin = getServiceAdminClient();
   const body = await req.json();
   const action = String(body.action || "");
-  const current = await readConfig(admin);
+  const current = await readConfig(admin, auth.userClient);
 
   if (action === "save_config") {
-    const next = await writeConfig(admin, body.config);
+    const next = await writeConfig(admin, auth.userClient, body.config);
     return NextResponse.json({ ok: true, config: next });
   }
 
@@ -171,7 +146,7 @@ export async function POST(req: NextRequest) {
       if (cid) nextPeriodMap[pid] = cid;
     });
 
-    const next = await writeConfig(admin, {
+    const next = await writeConfig(admin, auth.userClient, {
       ...current,
       sessionModes: nextSessionModes,
       periodClassroomMap: nextPeriodMap,
@@ -188,7 +163,7 @@ export async function POST(req: NextRequest) {
       if (classroomId) nextPeriodMap[periodId] = classroomId;
       else delete nextPeriodMap[periodId];
     }
-    const next = await writeConfig(admin, {
+    const next = await writeConfig(admin, auth.userClient, {
       ...current,
       periodClassroomMap: nextPeriodMap,
     });
@@ -205,7 +180,7 @@ export async function POST(req: NextRequest) {
       if (studentIds === null) delete nextCustom[periodId];
       else nextCustom[periodId] = studentIds;
     }
-    const next = await writeConfig(admin, {
+    const next = await writeConfig(admin, auth.userClient, {
       ...current,
       customPeriodStudentIds: nextCustom,
     });

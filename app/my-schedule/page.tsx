@@ -191,7 +191,6 @@ export default function MyScheduleAndDutiesPage() {
       { data: att },
       { data: cs },
       { data: ms },
-      { data: cd, error: cdErr },
     ] = await Promise.all([
       supabase
         .from("staff_assignments")
@@ -234,7 +233,6 @@ export default function MyScheduleAndDutiesPage() {
         .in("session_kind", ["non_teaching", "morning_walk", "parents_only", "students_and_parents"])
         .order("session_date", { ascending: true })
         .order("start_time", { ascending: true }),
-      supabase.from("counter_desks").select("*").order("counter_code"),
     ]);
 
     const allTeams = tm || [];
@@ -274,7 +272,6 @@ export default function MyScheduleAndDutiesPage() {
     setMonitorSessions(myMonitorSessions);
     setMorningWalkSessions(myWalkSessions);
     setEventSpeakerSessions(myEventSessions);
-    setCounterDesks(!cdErr && Array.isArray(cd) ? cd : []);
     setHalls(hl || []);
     setDesks(dk || []);
     setMyMarks(att || []);
@@ -283,12 +280,21 @@ export default function MyScheduleAndDutiesPage() {
         data: { session: s },
       } = await supabase.auth.getSession();
       if (s?.access_token) {
-        const tcRes = await fetch("/api/teaching-classrooms", {
-          headers: { Authorization: `Bearer ${s.access_token}` },
-        });
+        const [tcRes, cdRes] = await Promise.all([
+          fetch("/api/teaching-classrooms", {
+            headers: { Authorization: `Bearer ${s.access_token}` },
+          }),
+          fetch("/api/counter-desks", {
+            headers: { Authorization: `Bearer ${s.access_token}` },
+          }),
+        ]);
         if (tcRes.ok) {
           const tcJson = await tcRes.json();
           if (tcJson?.config) setTeachingConfig(tcJson.config);
+        }
+        if (cdRes.ok) {
+          const cdJson = await cdRes.json();
+          setCounterDesks(Array.isArray(cdJson.desks) ? cdJson.desks : []);
         }
       }
     } catch {

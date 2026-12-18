@@ -8,80 +8,81 @@ import {
   type StaffNoticesStore,
   type TeachingModulesStore,
 } from "@/lib/teachingModules";
+import {
+  CONFIG_BUCKET,
+  ensureConfigBucket,
+  readConfigJson,
+  writeConfigJson,
+} from "@/lib/serverConfigStore";
 
-export const CONFIG_BUCKET = "camp-config";
+export { CONFIG_BUCKET, ensureConfigBucket };
 const MODULES_STORE_PATH = "teaching-modules.json";
 const NOTICES_STORE_PATH = "staff-notices.json";
 
-export async function ensureConfigBucket(admin: any) {
-  const { data: buckets } = await admin.storage.listBuckets();
-  if (!(buckets || []).some((b: any) => b.name === CONFIG_BUCKET)) {
-    await admin.storage.createBucket(CONFIG_BUCKET, { public: false });
-  }
-}
-
-export async function readModulesStore(admin: any): Promise<TeachingModulesStore> {
-  await ensureConfigBucket(admin);
-  const { data, error } = await admin.storage.from(CONFIG_BUCKET).download(MODULES_STORE_PATH);
-  if (error || !data) return createEmptyTeachingModulesStore();
-  try {
-    return normalizeTeachingModulesStore(JSON.parse(await data.text()));
-  } catch {
-    return createEmptyTeachingModulesStore();
-  }
-}
-
-export async function writeModulesStore(admin: any, store: TeachingModulesStore) {
-  await ensureConfigBucket(admin);
-  const normalized = normalizeTeachingModulesStore({
-    ...store,
-    updatedAt: new Date().toISOString(),
-  });
-  const payload = JSON.stringify(
-    { ...normalized, updatedAt: new Date().toISOString() },
-    null,
-    2
+export async function readModulesStore(
+  admin: any,
+  userClient?: any
+): Promise<TeachingModulesStore> {
+  return readConfigJson(
+    {
+      filePath: MODULES_STORE_PATH,
+      configKey: "teaching-modules",
+      admin,
+      userClient,
+    },
+    createEmptyTeachingModulesStore(),
+    normalizeTeachingModulesStore
   );
-  const { error } = await admin.storage
-    .from(CONFIG_BUCKET)
-    .upload(MODULES_STORE_PATH, new Blob([payload], { type: "application/json" }), {
-      upsert: true,
-      contentType: "application/json",
-    });
-  if (error) throw new Error(error.message);
-  return normalized;
 }
 
-export async function readStaffNoticesStore(admin: any): Promise<StaffNoticesStore> {
-  await ensureConfigBucket(admin);
-  const { data, error } = await admin.storage.from(CONFIG_BUCKET).download(NOTICES_STORE_PATH);
-  if (error || !data) return createEmptyStaffNoticesStore();
-  try {
-    return normalizeStaffNoticesStore(JSON.parse(await data.text()));
-  } catch {
-    return createEmptyStaffNoticesStore();
-  }
-}
-
-export async function writeStaffNoticesStore(admin: any, store: StaffNoticesStore) {
-  await ensureConfigBucket(admin);
-  const normalized = normalizeStaffNoticesStore({
-    ...store,
-    updatedAt: new Date().toISOString(),
-  });
-  const payload = JSON.stringify(
-    { ...normalized, updatedAt: new Date().toISOString() },
-    null,
-    2
+export async function writeModulesStore(
+  admin: any,
+  store: TeachingModulesStore,
+  userClient?: any
+) {
+  return writeConfigJson(
+    {
+      filePath: MODULES_STORE_PATH,
+      configKey: "teaching-modules",
+      admin,
+      userClient,
+    },
+    { ...store, updatedAt: new Date().toISOString() },
+    normalizeTeachingModulesStore
   );
-  const { error } = await admin.storage
-    .from(CONFIG_BUCKET)
-    .upload(NOTICES_STORE_PATH, new Blob([payload], { type: "application/json" }), {
-      upsert: true,
-      contentType: "application/json",
-    });
-  if (error) throw new Error(error.message);
-  return normalized;
+}
+
+export async function readStaffNoticesStore(
+  admin: any,
+  userClient?: any
+): Promise<StaffNoticesStore> {
+  return readConfigJson(
+    {
+      filePath: NOTICES_STORE_PATH,
+      configKey: "staff-notices",
+      admin,
+      userClient,
+    },
+    createEmptyStaffNoticesStore(),
+    normalizeStaffNoticesStore
+  );
+}
+
+export async function writeStaffNoticesStore(
+  admin: any,
+  store: StaffNoticesStore,
+  userClient?: any
+) {
+  return writeConfigJson(
+    {
+      filePath: NOTICES_STORE_PATH,
+      configKey: "staff-notices",
+      admin,
+      userClient,
+    },
+    { ...store, updatedAt: new Date().toISOString() },
+    normalizeStaffNoticesStore
+  );
 }
 
 export async function signAttachmentList(
