@@ -79,7 +79,10 @@ function uniqueIds(ids: (string | null | undefined)[]): string[] {
 export default function DivisionsPage() {
   const { can, profile } = useAuth();
   const isDivHead = profile?.role === "divisional_head";
+  const isSubUser = profile?.role === "sub_user";
+  const isScopedDivOrZone = isDivHead || isSubUser;
   const myDivision = (profile?.division || "").trim();
+  const myZone = (profile?.zone || "").trim();
   const canView = can("divisions", "view");
   const canExport = can("divisions", "export");
   const canManageZones =
@@ -133,7 +136,7 @@ export default function DivisionsPage() {
     setLoading(true);
     const [{ data: agg }, { data: profs }, { data: divs }, { data: dz }, { data: rawStudents }] =
       await Promise.all([
-        isDivHead
+        isScopedDivOrZone
           ? Promise.resolve({ data: [] as any[] })
           : supabase.rpc("get_registration_analytics"),
         supabase
@@ -149,7 +152,7 @@ export default function DivisionsPage() {
           .from("division_zones")
           .select("id,division,head_id,head_ids,zone_name")
           .order("zone_name", { ascending: true }),
-        isDivHead
+        isScopedDivOrZone
           ? supabase
               .from("students")
               .select("id,division,zone,status,registered_by")
@@ -157,7 +160,7 @@ export default function DivisionsPage() {
       ]);
 
     const profRows = (profs as ProfileRow[]) || [];
-    if (isDivHead) {
+    if (isScopedDivOrZone) {
       const subIds = new Set<string>(
         profRows
           .filter(
@@ -983,33 +986,80 @@ export default function DivisionsPage() {
       )}
 
       {/* KPI Strip */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {[
-          {
-            label: "Total Registrations",
-            val: totalStudents,
-            icon: Users,
-            accent: "bg-emerald-50 text-forest border-emerald-100",
-          },
-          {
-            label: "Divisions",
-            val: divisionSummary.length,
-            icon: Building2,
-            accent: "bg-amber-50 text-amber-800 border-amber-100",
-          },
-          {
-            label: "Active Zones",
-            val: zoneSummary.length,
-            icon: MapPin,
-            accent: "bg-sky-50 text-sky-800 border-sky-100",
-          },
-          {
-            label: "Heads / Sub-Users",
-            val: `${headCount} / ${subCount}`,
-            icon: UserCheck,
-            accent: "bg-mint-soft text-forest border-emerald-100",
-          },
-        ].map(({ label, val, icon: Icon, accent }) => (
+      <div
+        className={`grid gap-4 sm:grid-cols-2 ${
+          isDivHead
+            ? "xl:grid-cols-3"
+            : isSubUser
+            ? "xl:grid-cols-2"
+            : "xl:grid-cols-4"
+        }`}
+      >
+        {(isDivHead
+          ? [
+              {
+                label: "Division Registrations",
+                val: totalStudents,
+                icon: Users,
+                accent: "bg-emerald-50 text-forest border-emerald-100",
+              },
+              {
+                label: "My Total Zones",
+                val: zoneSummary.filter(
+                  (z) => z.zone !== "Division Direct" && z.zone !== "Unassigned"
+                ).length,
+                icon: MapPin,
+                accent: "bg-sky-50 text-sky-800 border-sky-100",
+              },
+              {
+                label: "Zone Sub-Users",
+                val: subCount,
+                icon: UserCheck,
+                accent: "bg-mint-soft text-forest border-emerald-100",
+              },
+            ]
+          : isSubUser
+          ? [
+              {
+                label: "Zone Registrations",
+                val: totalStudents,
+                icon: Users,
+                accent: "bg-emerald-50 text-forest border-emerald-100",
+              },
+              {
+                label: "Assigned Zone",
+                val: myZone || "My Zone",
+                icon: MapPin,
+                accent: "bg-sky-50 text-sky-800 border-sky-100",
+              },
+            ]
+          : [
+              {
+                label: "Total Registrations",
+                val: totalStudents,
+                icon: Users,
+                accent: "bg-emerald-50 text-forest border-emerald-100",
+              },
+              {
+                label: "Divisions",
+                val: divisionSummary.length,
+                icon: Building2,
+                accent: "bg-amber-50 text-amber-800 border-amber-100",
+              },
+              {
+                label: "Active Zones",
+                val: zoneSummary.length,
+                icon: MapPin,
+                accent: "bg-sky-50 text-sky-800 border-sky-100",
+              },
+              {
+                label: "Heads / Sub-Users",
+                val: `${headCount} / ${subCount}`,
+                icon: UserCheck,
+                accent: "bg-mint-soft text-forest border-emerald-100",
+              },
+            ]
+        ).map(({ label, val, icon: Icon, accent }) => (
           <div key={label} className="card p-5 flex items-center justify-between">
             <div>
               <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
@@ -1029,7 +1079,7 @@ export default function DivisionsPage() {
       </div>
 
       {/* Chart + Division Table */}
-      {!isDivHead ? (
+      {!isScopedDivOrZone ? (
         <div className="grid gap-6 xl:grid-cols-5">
           <div className="card p-6 xl:col-span-2">
             <h2 className="text-base font-bold text-slate-900">

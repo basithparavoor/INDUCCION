@@ -67,6 +67,7 @@ export default function Dashboard() {
   const [statusChart, setStatusChart] = useState<{ name: string; count: number }[]>([]);
   const [analytics, setAnalytics] = useState<any[]>([]);
   const [subUsers, setSubUsers] = useState<any[]>([]);
+  const [divZonesList, setDivZonesList] = useState<any[]>([]);
   const [allRegProfiles, setAllRegProfiles] = useState<any[]>([]);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(true);
@@ -78,7 +79,7 @@ export default function Dashboard() {
       setLoading(true);
 
       if (isDivHead) {
-        const [{ data: subs }, { data: allStudents }] = await Promise.all([
+        const [{ data: subs }, { data: allStudents }, { data: dzRows }] = await Promise.all([
           supabase
             .from("profiles")
             .select("id,full_name,staff_code,zone,division,parent_user_id,active")
@@ -90,6 +91,10 @@ export default function Dashboard() {
               "id,full_name,registration_no,class_grade,division,zone,status,registered_by,created_at"
             )
             .order("created_at", { ascending: false }),
+          supabase
+            .from("division_zones")
+            .select("id,division,zone_name")
+            .order("zone_name", { ascending: true }),
         ]);
 
         const myDiv = (profile?.division || "").trim().toLowerCase();
@@ -97,6 +102,9 @@ export default function Dashboard() {
           (su: any) =>
             su.parent_user_id === profile?.id ||
             (myDiv && (su.division || "").trim().toLowerCase() === myDiv)
+        );
+        const scopedDz = (dzRows || []).filter(
+          (dz: any) => myDiv && (dz.division || "").trim().toLowerCase() === myDiv
         );
         const subIds = new Set<string>(scopedSubs.map((su: any) => su.id));
         const scopedStudents = (allStudents || []).filter((st: any) =>
@@ -106,6 +114,7 @@ export default function Dashboard() {
 
         setAnalytics(scopedAgg);
         setSubUsers(scopedSubs);
+        setDivZonesList(scopedDz);
         setRecent(scopedStudents.slice(0, 6));
         setStats((prev) => ({
           ...prev,
@@ -224,6 +233,9 @@ export default function Dashboard() {
       return zoneMap.get(k)!;
     };
 
+    divZonesList.forEach((dz) => {
+      if (dz.zone_name) ensureZone(dz.zone_name);
+    });
     subUsers.forEach((su) => {
       if (su.zone) ensureZone(su.zone).subUsers.push(su.full_name);
     });
@@ -243,13 +255,14 @@ export default function Dashboard() {
     });
 
     const zones = Array.from(zoneMap.values()).sort((a, b) => b.total - a.total);
+    const configuredZonesCount = zones.filter((z) => z.zone !== "Division Direct").length;
     const subRows = subUsers.map((su) => ({
       ...su,
       count: bySubMap.get(su.id) || 0,
     }));
 
-    return { total, direct, zones, subRows };
-  }, [analytics, subUsers, profile?.id]);
+    return { total, direct, zones, configuredZonesCount, subRows };
+  }, [analytics, subUsers, divZonesList, profile?.id]);
 
   // HR Assistant & Joint Director Derived Analytics
   const execMetrics = useMemo(() => {
@@ -432,9 +445,9 @@ export default function Dashboard() {
               accent: "bg-amber-50 text-amber-800 border-amber-100",
             },
             {
-              label: "Zones Under Division",
-              val: divMetrics.zones.length,
-              note: "Active zones monitored",
+              label: "Total Zones",
+              val: divMetrics.configuredZonesCount,
+              note: `Zones under ${profile?.division || "your division"}`,
               icon: MapPin,
               accent: "bg-sky-50 text-sky-800 border-sky-100",
             },
