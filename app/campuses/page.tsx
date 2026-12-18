@@ -119,7 +119,11 @@ export default function TgcisCampusesPage() {
 
     const cmpList = (cmp as TgcisCampus[]) || [];
     setCampuses(cmpList);
-    setStudents(st || []);
+    setStudents(
+      ((st as any[]) || []).filter(
+        (s) => String(s.gender || "").trim().toUpperCase() !== "FEMALE"
+      )
+    );
     setTeams(tm || []);
     if (cmpList.length && !selectedCampusId) {
       setSelectedCampusId(cmpList[0].id);

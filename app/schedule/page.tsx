@@ -366,7 +366,7 @@ export default function Schedule() {
       supabase.from("counter_desks").select("*").order("counter_code"),
       supabase
         .from("students")
-        .select("id,full_name,registration_no,team_id,arrived,archived")
+        .select("id,full_name,registration_no,gender,team_id,arrived,archived")
         .eq("archived", false)
         .order("full_name"),
       supabase
@@ -393,7 +393,11 @@ export default function Schedule() {
         // Keep default config
       }
     }
-    setStudentsList(stRows || []);
+    setStudentsList(
+      ((stRows as any[]) || []).filter(
+        (s) => String(s.gender || "").trim().toUpperCase() !== "FEMALE"
+      )
+    );
 
     if (error) {
       setFeedback({ type: "err", text: error.message });

@@ -302,7 +302,9 @@ export default function FinalExamsAndVivaPage() {
       }
     }
 
-    setStudents(stList);
+    setStudents(
+      stList.filter((s) => String(s.gender || "").trim().toUpperCase() !== "FEMALE")
+    );
     setHalls(allHalls);
     setDesks(allDesks);
     setTeams(tm || []);

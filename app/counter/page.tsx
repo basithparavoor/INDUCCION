@@ -83,6 +83,7 @@ export default function ArrivalFeeCounterPage() {
   const canEditCounter = can("counter", "edit") || can("counter", "create") || isCounterRole;
 
   const [students, setStudents] = useState<any[]>([]);
+  const [girlRegistry, setGirlRegistry] = useState<any[]>([]);
   const [teams, setTeams] = useState<
     { id: string; code: string; name: string; max_capacity?: number | null; display_order?: number | null }[]
   >([]);
@@ -192,7 +193,13 @@ export default function ArrivalFeeCounterPage() {
       supabase.from("division_zones").select("division,zone_name").order("zone_name"),
     ]);
 
-    setStudents(st || []);
+    const allActive = (st as any[]) || [];
+    setStudents(
+      allActive.filter((s) => String(s.gender || "").trim().toUpperCase() !== "FEMALE")
+    );
+    setGirlRegistry(
+      allActive.filter((s) => String(s.gender || "").trim().toUpperCase() === "FEMALE")
+    );
     const sortedTeams = ((tm as any[]) || []).sort((a, b) => {
       const oa = Number(a.display_order ?? 999);
       const ob = Number(b.display_order ?? 999);
@@ -423,7 +430,7 @@ export default function ArrivalFeeCounterPage() {
     setModalErr(null);
     setFName("");
     setFDob("");
-    setFGender("");
+    setFGender("MALE");
     setFGrade("");
     setFInstitution("");
     setFParentName("");
@@ -490,12 +497,20 @@ export default function ArrivalFeeCounterPage() {
         st.full_name?.toLowerCase() === code
     );
     if (!match) {
-      const msg = `No student found for "${trimmed}". Use manual search below.`;
+      const girlMatch = girlRegistry.find(
+        (st) =>
+          st.registration_no?.toLowerCase() === code ||
+          st.id?.toLowerCase() === code ||
+          st.full_name?.toLowerCase() === code
+      );
+      const msg = girlMatch
+        ? `${girlMatch.full_name} (${girlMatch.registration_no || ""}) is registered under Girls Data Collection only — camp check-in is for Boys only.`
+        : `No student found for "${trimmed}". Use manual search below.`;
       setFeedback({ type: "err", text: msg });
       setCamScanFeedback({ type: "err", text: msg });
       announceScanResult({
         kind: "err",
-        speech: "Student not found",
+        speech: girlMatch ? `${girlMatch.full_name}. Girls data collection only` : "Student not found",
         audioEnabled: scanAudioVoice,
         voiceEnabled: scanAudioVoice,
       });
@@ -594,6 +609,13 @@ export default function ArrivalFeeCounterPage() {
     if (!modalMode) return;
     if (modalMode === "checkin" && !activeStudent) return;
     setModalErr(null);
+
+    if (String(fGender || "").trim().toUpperCase() === "FEMALE" && fMarkArrived) {
+      setModalErr(
+        "Girls are registered for Data Collection only (sent to Girls Campus Principal) and cannot be checked into camp."
+      );
+      return;
+    }
 
     if (fMarkArrived) {
       for (const f of extraFields) {
@@ -1522,8 +1544,7 @@ export default function ArrivalFeeCounterPage() {
                       onChange={(e) => setFGender(e.target.value)}
                     >
                       <option value="">Select…</option>
-                      <option value="MALE">MALE</option>
-                      <option value="FEMALE">FEMALE</option>
+                      <option value="MALE">MALE (Boys Camp)</option>
                     </select>
                   </label>
 

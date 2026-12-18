@@ -118,7 +118,11 @@ export default function DormitoriesPage() {
     ]);
 
     setDorms((dm as Dormitory[]) || []);
-    setStudents(st || []);
+    setStudents(
+      ((st as any[]) || []).filter(
+        (s) => String(s.gender || "").trim().toUpperCase() !== "FEMALE"
+      )
+    );
     setLoading(false);
   };
 

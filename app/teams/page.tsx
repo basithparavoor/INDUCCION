@@ -162,7 +162,11 @@ export default function Teams() {
         setSchemaSupportsCapacity(true);
       }
     }
-    setStudents((st as StudentRow[]) || []);
+    setStudents(
+      ((st as StudentRow[]) || []).filter(
+        (s) => String(s.gender || "").trim().toUpperCase() !== "FEMALE"
+      )
+    );
     setMentors((pr as StaffOption[]) || []);
     setLoading(false);
   };

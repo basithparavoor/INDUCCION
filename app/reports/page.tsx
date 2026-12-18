@@ -206,6 +206,10 @@ export default function Reports() {
 
   const g7Count = filteredStudents.filter((s) => s.class_grade === "7TH").length;
   const g8Count = filteredStudents.filter((s) => s.class_grade === "8TH").length;
+  const girlsDataRows = useMemo(
+    () => filteredStudents.filter((s) => String(s.gender || "").toUpperCase() === "FEMALE"),
+    [filteredStudents]
+  );
 
   const studentCols: ExportColumn[] = [
     { key: "registration_no", label: "Registration ID", format: (v) => (v ? String(v).toUpperCase() : "—") },
@@ -264,6 +268,19 @@ export default function Reports() {
       cols: studentCols,
       base: "induccion-students-report",
     },
+    ...(girlsDataRows.length > 0
+      ? [
+          {
+            title: "Girls Data Collection (Girls Campus Principal)",
+            desc: `Girls-only collected registration list (${girlsDataRows.length} records) ready to hand over to Girls Campus Principal.`,
+            icon: FileSpreadsheet,
+            accent: "bg-purple-50 text-purple-800",
+            rows: girlsDataRows,
+            cols: studentCols,
+            base: "induccion-girls-campus-handover",
+          },
+        ]
+      : []),
     ...(isDivHead
       ? [
           {

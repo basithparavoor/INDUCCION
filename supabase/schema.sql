@@ -2411,7 +2411,7 @@ alter table public.exam_halls add column if not exists seating_rule text not nul
 alter table public.students add column if not exists hall_bench_no integer;
 alter table public.students add column if not exists hall_seat_pos integer;
 
--- Auto-assign both Dormitory Seat & Team when mark_student_arrival marks students arrived
+-- Auto-assign both Dormitory Seat & Team when mark_student_arrival marks students arrived (Boys Camp only)
 create or replace function public.mark_student_arrival(target_ids uuid[], is_arrived boolean default true)
 returns void
 language plpgsql
@@ -2436,12 +2436,14 @@ begin
     arrived = is_arrived,
     arrived_at = case when is_arrived then coalesce(arrived_at, now()) else null end,
     arrived_by = case when is_arrived then auth.uid() else null end
-  where id = any(target_ids);
+  where id = any(target_ids)
+    and upper(coalesce(gender, '')) <> 'FEMALE';
 
   if is_arrived then
     for v_id in
       select id from public.students
       where id = any(target_ids)
+        and upper(coalesce(gender, '')) <> 'FEMALE'
       order by arrived_at asc nulls last, created_at asc
     loop
       perform public.auto_assign_dorm_seat(v_id);
@@ -2451,3 +2453,47 @@ begin
 end;
 $$;
 grant execute on function public.mark_student_arrival(uuid[], boolean) to authenticated;
+
+-- Ensure auto_assign_student_team also skips Female students (data collection only)
+create or replace function public.auto_assign_student_team(p_student_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_student public.students;
+  v_team public.teams;
+  v_count integer;
+begin
+  perform pg_advisory_xact_lock(hashtext('team_auto_assign'));
+
+  select * into v_student from public.students where id = p_student_id;
+  if not found
+    or v_student.team_id is not null
+    or coalesce(v_student.archived, false)
+    or upper(coalesce(v_student.gender, '')) = 'FEMALE' then
+    return;
+  end if;
+
+  for v_team in
+    select *
+    from public.teams t
+    where t.camp_id = coalesce(v_student.camp_id, public.default_camp_id())
+      and coalesce(t.max_capacity, 20) > 0
+    order by coalesce(t.display_order, 1) asc, t.code asc, t.created_at asc
+  loop
+    select count(*) into v_count
+    from public.students s
+    where s.team_id = v_team.id
+      and coalesce(s.archived, false) = false;
+
+    if v_count < coalesce(v_team.max_capacity, 20) then
+      update public.students
+      set team_id = v_team.id
+      where id = p_student_id;
+      return;
+    end if;
+  end loop;
+end;
+$$;

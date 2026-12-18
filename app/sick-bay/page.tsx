@@ -90,7 +90,11 @@ export default function SickBayPage() {
         supabase.from("profiles").select("id,full_name"),
       ]);
 
-    setStudents(st || []);
+    setStudents(
+      ((st as any[]) || []).filter(
+        (s) => String(s.gender || "").trim().toUpperCase() !== "FEMALE"
+      )
+    );
     setTeams(tm || []);
     setDorms(dm || []);
     setLogs(lg || []);

@@ -276,7 +276,11 @@ export default function Attendance() {
       }
     }
 
-    setStudents(st || []);
+    setStudents(
+      ((st as any[]) || []).filter(
+        (s) => String(s.gender || "").trim().toUpperCase() !== "FEMALE"
+      )
+    );
     setTeams((tm as TeamRow[]) || []);
     setTeachers((profs as TeacherProfile[]) || []);
     setPeriods((per as PeriodRow[]) || []);
@@ -678,7 +682,7 @@ export default function Attendance() {
                 ? selectedPeriodTeam.name
                 : "your assigned"
             } roster.`
-          : `No student found for ID "${code}".`;
+          : `No camp participant found for ID "${code}". (Note: Girls are data collection only and excluded from camp.)`;
       setFeedback({ type: "err", text: msg });
       setCamScanFeedback({ type: "err", text: msg });
       announceScanResult({ kind: "err", speech: "Student not found", audioEnabled: scanAudioVoice, voiceEnabled: scanAudioVoice });

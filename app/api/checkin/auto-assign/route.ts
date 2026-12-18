@@ -149,6 +149,7 @@ export async function POST(req: NextRequest) {
 
   const updatedStudents: any[] = [];
   let teamFull = false;
+  let skippedGirls = 0;
 
   for (const sid of rawIds) {
     const { data: initialSt } = await admin
@@ -158,6 +159,11 @@ export async function POST(req: NextRequest) {
       .maybeSingle();
 
     if (!initialSt || initialSt.archived || !initialSt.arrived) continue;
+    // Camp is for Boys only; Girls are data collection only
+    if (String(initialSt.gender || "").trim().toUpperCase() === "FEMALE") {
+      skippedGirls += 1;
+      continue;
+    }
     let current = initialSt;
 
     // 1. Auto-assign Dorm Seat if missing (uses DB RPC if present)

@@ -13,6 +13,7 @@ import { ExamMarksModal } from "@/components/ExamMarksModal";
 import { StudentTimelinePanel } from "@/components/StudentTimelinePanel";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
+import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import { studentBelongsToUserScope } from "@/lib/permissions";
 import { formatDateDmy, formatIstDateTime12h } from "@/lib/dateTime";
 import {
@@ -266,6 +267,13 @@ export default function Students() {
   const [winNote, setWinNote] = useState("");
   const [savingWin, setSavingWin] = useState(false);
   const [winMsg, setWinMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  // Girls Data Collection Handover (Export for Girls Campus Principal + Remove after send)
+  const [girlsModalOpen, setGirlsModalOpen] = useState(false);
+  const [girlsList, setGirlsList] = useState<any[]>([]);
+  const [loadingGirls, setLoadingGirls] = useState(false);
+  const [girlsExportConfirmed, setGirlsExportConfirmed] = useState(false);
+  const [removingGirls, setRemovingGirls] = useState(false);
 
   useEffect(() => {
     supabase
@@ -1225,11 +1233,31 @@ export default function Students() {
   const markArrival = async (
     ids: string[],
     isArrived: boolean,
-    reload: () => Promise<void>
+    reload: () => Promise<void>,
+    rowsContext?: any[]
   ) => {
     if (!ids.length) return;
+    let targetIds = ids;
+    if (isArrived && rowsContext) {
+      const allowedIds = rowsContext
+        .filter((r) => ids.includes(r.id) && String(r.gender || "").toUpperCase() !== "FEMALE")
+        .map((r) => r.id);
+      const skippedCount = ids.length - allowedIds.length;
+      if (skippedCount > 0) {
+        setOpMsg({
+          type: "err",
+          text:
+            allowedIds.length > 0
+              ? `Skipped ${skippedCount} girl record(s) — Girls are for Data Collection only and not added to Boys Camp.`
+              : "Girls are registered for Data Collection only (to be sent to Girls Campus Principal) and cannot be checked into Boys Camp.",
+        });
+      }
+      targetIds = allowedIds;
+      if (!targetIds.length) return;
+    }
+
     const { error } = await supabase.rpc("mark_student_arrival", {
-      target_ids: ids,
+      target_ids: targetIds,
       is_arrived: isArrived,
     });
     if (!error) {
@@ -1245,7 +1273,7 @@ export default function Students() {
                 "Content-Type": "application/json",
                 Authorization: `Bearer ${session.access_token}`,
               },
-              body: JSON.stringify({ studentIds: ids }),
+              body: JSON.stringify({ studentIds: targetIds }),
             });
           }
         } catch {
@@ -1253,6 +1281,70 @@ export default function Students() {
         }
       }
       await reload();
+    }
+  };
+
+  const openGirlsHandoverModal = async () => {
+    setGirlsModalOpen(true);
+    setGirlsExportConfirmed(false);
+    setLoadingGirls(true);
+    const { data } = await supabase
+      .from("students")
+      .select("*")
+      .ilike("gender", "female")
+      .or("archived.is.null,archived.eq.false")
+      .order("division", { ascending: true })
+      .order("full_name", { ascending: true });
+    setGirlsList(data || []);
+    setLoadingGirls(false);
+  };
+
+  const girlsExportCols: ExportColumn[] = [
+    { key: "registration_no", label: "Reg ID", format: (v) => (v ? String(v).toUpperCase() : "—") },
+    { key: "full_name", label: "Student Name", format: (v) => (v ? String(v).toUpperCase() : "—") },
+    { key: "dob", label: "DOB", format: (v) => (v ? formatDateDmy(v).toUpperCase() : "") },
+    { key: "class_grade", label: "Grade", format: (v) => (v ? String(v).toUpperCase() : "") },
+    { key: "institution", label: "School / Institution", format: (v) => (v ? String(v).toUpperCase() : "") },
+    { key: "division", label: "Division", format: (v) => (v ? String(v).toUpperCase() : "") },
+    { key: "zone", label: "Zone", format: (v) => (v ? String(v).toUpperCase() : "") },
+    { key: "parent_name", label: "Parent Name", format: (v) => (v ? String(v).toUpperCase() : "") },
+    { key: "parent_phone", label: "Parent Mobile" },
+    { key: "emergency_phone", label: "Emergency Mobile" },
+    { key: "address", label: "Address", format: (v) => (v ? String(v).toUpperCase() : "") },
+  ];
+
+  const handleGirlsHandoverRemoval = async (mode: "archive" | "delete") => {
+    setRemovingGirls(true);
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const res = await fetch("/api/students/girls-handover", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(session?.access_token
+            ? { Authorization: `Bearer ${session.access_token}` }
+            : {}),
+        },
+        body: JSON.stringify({ mode }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setOpMsg({ type: "err", text: json.error || "Operation failed." });
+      } else {
+        setOpMsg({
+          type: "ok",
+          text:
+            mode === "archive"
+              ? `Archived ${json.count} Girls data record(s) after export.`
+              : `Removed all ${json.count} Girls data record(s) from camp database.`,
+        });
+        setGirlsModalOpen(false);
+        setRefreshKey((k) => k + 1);
+      }
+    } finally {
+      setRemovingGirls(false);
     }
   };
 
@@ -1425,12 +1517,12 @@ export default function Students() {
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600">
-                  <span>Boys: <strong className="text-slate-900">{boysCount}</strong></span>
-                  <span>· Girls: <strong className="text-slate-900">{girlsCount}</strong></span>
+                  <span>Boys (Camp): <strong className="text-slate-900">{boysCount}</strong></span>
+                  <span>· Girls (Data Only): <strong className="text-purple-800">{girlsCount}</strong></span>
                   {isCentralAdmin ? (
                     <>
-                      <span>· Arrived: <strong className="text-emerald-700">{arrivedCnt}</strong></span>
-                      <span>· Not Arrived: <strong className="text-slate-700">{filteredRows.length - arrivedCnt}</strong></span>
+                      <span>· Boys Arrived: <strong className="text-emerald-700">{arrivedCnt}</strong></span>
+                      <span>· Camp Not Arrived: <strong className="text-slate-700">{Math.max(0, boysCount - arrivedCnt)}</strong></span>
                       <span>· Results Published: <strong className="text-forest">{publishedCnt}</strong></span>
                     </>
                   ) : (
@@ -1494,6 +1586,13 @@ export default function Students() {
                 >
                   <Archive size={15} /> Archive Not Arrived
                 </button>
+                <button
+                  type="button"
+                  onClick={openGirlsHandoverModal}
+                  className="btn-secondary border-purple-300 bg-purple-50 text-purple-900 hover:bg-purple-100"
+                >
+                  <FileSpreadsheet size={15} /> Girls Campus Handover
+                </button>
                 <Link href="/campuses" className="btn-secondary">
                   <Building2 size={15} /> TGCIS Campuses
                 </Link>
@@ -1544,7 +1643,8 @@ export default function Students() {
                     await markArrival(
                       selectedRows.map((r) => r.id),
                       true,
-                      reload
+                      reload,
+                      selectedRows
                     );
                     clearSelection();
                   }}
@@ -1677,22 +1777,31 @@ export default function Students() {
             )}
             {isCentralAdmin && row.id && (
               <>
-                <button
-                  type="button"
-                  title={
-                    row.arrived
-                      ? "Arrived at camp (click to undo)"
-                      : "Mark Arrived at Camp"
-                  }
-                  onClick={() => markArrival([row.id], !row.arrived, reload)}
-                  className={`rounded-lg p-1.5 transition ${
-                    row.arrived
-                      ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                      : "text-slate-400 hover:bg-mint-soft hover:text-forest"
-                  }`}
-                >
-                  <UserCheck size={15} />
-                </button>
+                {String(row.gender || "").toUpperCase() === "FEMALE" ? (
+                  <span
+                    title="Girls Data Collection Only — excluded from Boys Camp"
+                    className="rounded-lg bg-purple-50 px-2 py-1 text-[10px] font-bold uppercase text-purple-700"
+                  >
+                    Data Only
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    title={
+                      row.arrived
+                        ? "Arrived at camp (click to undo)"
+                        : "Mark Arrived at Camp"
+                    }
+                    onClick={() => markArrival([row.id], !row.arrived, reload, [row])}
+                    className={`rounded-lg p-1.5 transition ${
+                      row.arrived
+                        ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                        : "text-slate-400 hover:bg-mint-soft hover:text-forest"
+                    }`}
+                  >
+                    <UserCheck size={15} />
+                  </button>
+                )}
                 <button
                   type="button"
                   title={row.archived ? "Restore student" : "Archive student"}
@@ -2068,6 +2177,126 @@ export default function Students() {
           onClose={() => setExamModalOpen(false)}
           onSaved={() => setRefreshKey((k) => k + 1)}
         />
+      )}
+
+      {girlsModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm">
+          <div className="card my-auto flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  Girls Data Collection &amp; Principal Handover
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Girls are collected for data only (not attending this camp) — download and remove after sending
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGirlsModalOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4">
+              <div className="rounded-xl border border-purple-200 bg-purple-50 px-4 py-3 text-xs text-purple-950 space-y-1">
+                <div className="font-bold">
+                  {loadingGirls
+                    ? "Loading Girls records..."
+                    : `${girlsList.length} Active Girls Data Collection Record${girlsList.length === 1 ? "" : "s"}`}
+                </div>
+                <p>
+                  Girls records are automatically excluded from Arrival Check-In, Dormitories, Teams, Attendance, Exam Halls, Viva Desks, and Campuses.
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-[#dce4df] bg-[#f8faf9] p-4 space-y-2.5">
+                <div className="text-xs font-bold text-slate-900">
+                  Step 1 — Download Data for Girls Campus Principal
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={loadingGirls || !girlsList.length}
+                    onClick={() =>
+                      exportRowsToCsv(
+                        girlsList,
+                        girlsExportCols,
+                        `induccion-girls-data-${new Date().toISOString().slice(0, 10)}.csv`
+                      )
+                    }
+                    className="btn-secondary flex-1 text-xs justify-center"
+                  >
+                    <Download size={14} /> Download Girls CSV ({girlsList.length})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loadingGirls || !girlsList.length}
+                    onClick={() =>
+                      exportRowsToPdf(girlsList, girlsExportCols, {
+                        title: "GIRLS DATA COLLECTION — FOR GIRLS CAMPUS PRINCIPAL",
+                        subtitle: `INDUCCION 5.0 · ${girlsList.length} Registered Girls Records`,
+                        filename: `induccion-girls-data-${new Date().toISOString().slice(0, 10)}.pdf`,
+                      })
+                    }
+                    className="btn flex-1 text-xs justify-center"
+                  >
+                    <FileText size={14} /> Download Girls PDF ({girlsList.length})
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-red-200 bg-red-50/70 p-4 space-y-3">
+                <div className="text-xs font-bold text-red-900">
+                  Step 2 — Remove Girls Data After Sending to Girls Campus Principal
+                </div>
+                <label className="flex items-start gap-2.5 cursor-pointer text-xs text-red-900">
+                  <input
+                    type="checkbox"
+                    checked={girlsExportConfirmed}
+                    onChange={(e) => setGirlsExportConfirmed(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-red-300 accent-red-600"
+                  />
+                  <span>
+                    I confirm I have downloaded and forwarded the Girls data to the Girls Campus Principal.
+                  </span>
+                </label>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={!girlsExportConfirmed || removingGirls || !girlsList.length}
+                    onClick={() => handleGirlsHandoverRemoval("archive")}
+                    className="btn-secondary flex-1 text-xs justify-center border-amber-300 text-amber-900 hover:bg-amber-50 disabled:opacity-50"
+                  >
+                    <Archive size={14} />
+                    {removingGirls ? "Working..." : `Archive All Girls (${girlsList.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!girlsExportConfirmed || removingGirls || !girlsList.length}
+                    onClick={() => handleGirlsHandoverRemoval("delete")}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-red-600 px-3 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                  >
+                    <Trash2 size={14} />
+                    {removingGirls ? "Removing..." : `Delete All Girls (${girlsList.length})`}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 justify-end border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setGirlsModalOpen(false)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {archiveConfirmOpen && (
