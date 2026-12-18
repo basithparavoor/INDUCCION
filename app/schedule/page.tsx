@@ -837,13 +837,20 @@ export default function Schedule() {
 
   const filteredJointTeachers = useMemo(() => {
     const q = teacherSearch.trim().toLowerCase();
-    return users.filter((u) => {
-      if (!q) return true;
-      return (
-        u.full_name?.toLowerCase().includes(q) ||
-        u.role?.toLowerCase().includes(q)
-      );
-    });
+    return users
+      .filter((u) => {
+        if (!q) return true;
+        return (
+          u.full_name?.toLowerCase().includes(q) ||
+          u.role?.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const at = a.role === "teacher" ? 0 : 1;
+        const bt = b.role === "teacher" ? 0 : 1;
+        if (at !== bt) return at - bt;
+        return a.full_name.localeCompare(b.full_name);
+      });
   }, [users, teacherSearch]);
 
   const counterStaffCandidates = useMemo(() => {

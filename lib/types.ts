@@ -11,6 +11,7 @@ export type SystemRole =
   | "academic"
   | "invigilator"
   | "viva_desk"
+  | "teacher"
   | "team_mentor"
   | "volunteer_coordinator"
   | "department_supervisor"

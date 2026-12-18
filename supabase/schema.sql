@@ -2301,3 +2301,103 @@ grant execute on function public.admin_auto_assign_pending_teams() to authentica
 grant execute on function public.admin_reassign_student_team(uuid, uuid, boolean) to authenticated;
 grant execute on function public.process_counter_checkin(uuid, jsonb, jsonb, boolean, boolean, numeric, text) to authenticated;
 grant execute on function public.register_counter_student(jsonb, jsonb, boolean, boolean, boolean, numeric, text) to authenticated;
+
+-- =====================================================================
+-- Teacher Role + Overnight Period Attendance Window Support
+-- =====================================================================
+
+do $$
+begin
+  if exists (
+    select 1 from pg_type t
+    join pg_namespace n on n.oid = t.typnamespace
+    where n.nspname = 'public' and t.typname = 'app_role'
+  ) then
+    begin
+      alter type public.app_role add value if not exists 'teacher';
+    exception when others then
+      null;
+    end;
+  end if;
+end $$;
+
+insert into public.role_permissions (role, display_name, description, is_system, permissions)
+values (
+  'teacher',
+  'Teacher',
+  'Teach assigned team/joint classes & take attendance on attendance-required sessions',
+  true,
+  '{
+    "dashboard":{"view":true,"create":false,"edit":false,"delete":false,"export":false},
+    "my_schedule":{"view":true,"create":false,"edit":false,"delete":false,"export":true},
+    "students":{"view":true,"create":false,"edit":false,"delete":false,"export":false},
+    "counter":{"view":false,"create":false,"edit":false,"delete":false,"export":false},
+    "divisions":{"view":false,"create":false,"edit":false,"delete":false,"export":false},
+    "attendance":{"view":true,"create":true,"edit":true,"delete":false,"export":true},
+    "teams":{"view":true,"create":false,"edit":false,"delete":false,"export":false},
+    "schedule":{"view":false,"create":false,"edit":false,"delete":false,"export":false},
+    "exams":{"view":false,"create":false,"edit":false,"delete":false,"export":false},
+    "campuses":{"view":false,"create":false,"edit":false,"delete":false,"export":false},
+    "dormitories":{"view":false,"create":false,"edit":false,"delete":false,"export":false},
+    "medical":{"view":true,"create":false,"edit":false,"delete":false,"export":false},
+    "staff":{"view":false,"create":false,"edit":false,"delete":false,"export":false},
+    "reports":{"view":false,"create":false,"edit":false,"delete":false,"export":false},
+    "users":{"view":false,"create":false,"edit":false,"delete":false,"export":false},
+    "logs":{"view":false,"create":false,"edit":false,"delete":false,"export":false}
+  }'::jsonb
+)
+on conflict (role) do update
+set display_name = excluded.display_name,
+    description = excluded.description,
+    is_system = true;
+
+create or replace function public.can_mark_period_attendance(p_period_id uuid, p_student_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.camp_periods cp
+    join public.students s on s.id = p_student_id
+    join public.profiles me on me.id = auth.uid() and me.active = true
+    left join public.teams t on t.id = s.team_id
+    where cp.id = p_period_id
+      and coalesce(cp.attendance_required, true) = true
+      and (cp.team_id is null or s.team_id = cp.team_id)
+      and (
+        me.role::text in ('super_admin', 'camp_director', 'camp_coordinator')
+        or (
+          (
+            cp.teacher_id = auth.uid()
+            or auth.uid() = any(coalesce(cp.teacher_ids, '{}'::uuid[]))
+            or (cp.allow_team_mentor = true and t.mentor_id = auth.uid())
+          )
+          and (
+            cp.enforce_time_window = false
+            or (
+              cp.end_time >= cp.start_time
+              and (now() at time zone 'Asia/Kolkata')::date = cp.period_date
+              and (now() at time zone 'Asia/Kolkata')::time >= cp.start_time
+              and (now() at time zone 'Asia/Kolkata')::time <= cp.end_time
+            )
+            or (
+              cp.end_time < cp.start_time
+              and (
+                (
+                  (now() at time zone 'Asia/Kolkata')::date = cp.period_date
+                  and (now() at time zone 'Asia/Kolkata')::time >= cp.start_time
+                )
+                or (
+                  (now() at time zone 'Asia/Kolkata')::date = (cp.period_date + interval '1 day')::date
+                  and (now() at time zone 'Asia/Kolkata')::time <= cp.end_time
+                )
+              )
+            )
+          )
+        )
+      )
+  );
+$$;

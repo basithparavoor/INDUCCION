@@ -2215,6 +2215,12 @@ export default function Attendance() {
                         t.role.toLowerCase().includes(q)
                       );
                     })
+                    .sort((a, b) => {
+                      const at = a.role === "teacher" ? 0 : 1;
+                      const bt = b.role === "teacher" ? 0 : 1;
+                      if (at !== bt) return at - bt;
+                      return a.full_name.localeCompare(b.full_name);
+                    })
                     .map((t) => {
                       const checked = pTeacherIds.includes(t.id);
                       return (

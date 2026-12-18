@@ -43,6 +43,7 @@ export const ALL_ROLES: RoleDefinition[] = [
   { value: "academic", label: "Academic", description: "Programme schedule, sessions & exam administration", isSystem: true },
   { value: "invigilator", label: "Exam Invigilator", description: "Exam hall attendance & hall verification for assigned halls", isSystem: true },
   { value: "viva_desk", label: "Viva Desk", description: "Viva desk account for two judges to enter student viva marks", isSystem: true },
+  { value: "teacher", label: "Teacher", description: "Teach assigned team/joint classes & take attendance on attendance-required sessions", isSystem: true },
   { value: "volunteer_coordinator", label: "Volunteer Coordinator", description: "Teams & volunteer allocation", isSystem: true },
   { value: "team_mentor", label: "Team Mentor", description: "Student roster & attendance marking", isSystem: true },
   { value: "department_supervisor", label: "Department Supervisor", description: "Department tasks & attendance marking", isSystem: true },
@@ -264,6 +265,19 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         ...base,
         students: readOnly(false),
         exams: { view: true, create: false, edit: true, delete: false, export: true },
+      };
+    case "teacher":
+      return {
+        ...base,
+        dashboard: readOnly(false),
+        my_schedule: readOnly(true),
+        students: readOnly(false),
+        attendance: { view: true, create: true, edit: true, delete: false, export: true },
+        teams: readOnly(false),
+        schedule: none(),
+        medical: readOnly(false),
+        staff: none(),
+        reports: none(),
       };
     case "volunteer_coordinator":
       return {
