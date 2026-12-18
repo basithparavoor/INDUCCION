@@ -125,6 +125,7 @@ export default function Staff() {
 
   return (
     <div className="space-y-6">
+      <StaffNoticesPanel compact />
       <ModulePage
         title="Staff & Duties"
         description="Assign staff duties and link records directly to portal user accounts."
@@ -141,7 +142,6 @@ export default function Staff() {
           </Link>
         }
       />
-      <StaffNoticesPanel compact />
     </div>
   );
 }

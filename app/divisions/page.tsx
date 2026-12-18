@@ -72,6 +72,20 @@ type DivisionZoneRow = {
   zone_name: string;
 };
 
+type OverviewDivisionRow = {
+  division: string;
+  heads: string[];
+  total: number;
+  zonesCount: number;
+};
+
+type OverviewZoneRow = {
+  division: string;
+  zone: string;
+  heads: string[];
+  total: number;
+};
+
 function uniqueIds(ids: (string | null | undefined)[]): string[] {
   return Array.from(new Set(ids.filter((x): x is string => Boolean(x))));
 }
@@ -95,6 +109,10 @@ export default function DivisionsPage() {
   const [profiles, setProfiles] = useState<ProfileRow[]>([]);
   const [divisionsTable, setDivisionsTable] = useState<DivisionRow[]>([]);
   const [divisionZones, setDivisionZones] = useState<DivisionZoneRow[]>([]);
+  const [overviewDivisions, setOverviewDivisions] = useState<OverviewDivisionRow[]>([]);
+  const [overviewZones, setOverviewZones] = useState<OverviewZoneRow[]>([]);
+  const [showOtherZones, setShowOtherZones] = useState(false);
+  const [inspectedDivision, setInspectedDivision] = useState<string>("my");
   const [divisionFilter, setDivisionFilter] = useState("all");
   const [zoneSearch, setZoneSearch] = useState("");
   const [trackerRoleFilter, setTrackerRoleFilter] = useState("all");
@@ -134,7 +152,11 @@ export default function DivisionsPage() {
 
   const load = async () => {
     setLoading(true);
-    const [{ data: agg }, { data: profs }, { data: divs }, { data: dz }, { data: rawStudents }] =
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    const [{ data: agg }, { data: profs }, { data: divs }, { data: dz }, { data: rawStudents }, ovRes] =
       await Promise.all([
         isScopedDivOrZone
           ? Promise.resolve({ data: [] as any[] })
@@ -157,38 +179,53 @@ export default function DivisionsPage() {
               .from("students")
               .select("id,division,zone,status,registered_by")
           : Promise.resolve({ data: [] as any[] }),
+        session?.access_token
+          ? fetch("/api/divisions-overview", {
+              headers: { Authorization: `Bearer ${session.access_token}` },
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null)
+          : Promise.resolve(null),
       ]);
 
     const profRows = (profs as ProfileRow[]) || [];
-    if (isScopedDivOrZone) {
-      const subIds = new Set<string>(
-        profRows
-          .filter(
-            (p) =>
-              p.role === "sub_user" &&
-              (p.parent_user_id === profile?.id ||
-                (myDivision && (p.division || "").trim().toLowerCase() === myDivision.toLowerCase()))
+    const mappedAgg: AnalyticsRow[] = isScopedDivOrZone
+      ? buildAnalyticsFromStudents(
+          (rawStudents || []).filter((st: any) =>
+            studentBelongsToUserScope(
+              st,
+              profile,
+              new Set<string>(
+                profRows
+                  .filter(
+                    (p) =>
+                      p.role === "sub_user" &&
+                      (p.parent_user_id === profile?.id ||
+                        (myDivision &&
+                          (p.division || "").trim().toLowerCase() ===
+                            myDivision.toLowerCase()))
+                  )
+                  .map((p) => p.id)
+              )
+            )
           )
-          .map((p) => p.id)
-      );
-      const scopedStudents = (rawStudents || []).filter((st: any) =>
-        studentBelongsToUserScope(st, profile, subIds)
-      );
-      setAnalytics(buildAnalyticsFromStudents(scopedStudents));
-    } else {
-      setAnalytics(
-        (agg || []).map((r: any) => ({
+        )
+      : (agg || []).map((r: any) => ({
           division: r.division || "Unassigned",
           zone: r.zone || "Unassigned",
           registered_by: r.registered_by || null,
           status: (r.status || "pending").toLowerCase(),
           total: Number(r.total || 0),
-        }))
-      );
-    }
+        }));
+
+    setAnalytics(mappedAgg);
     setProfiles(profRows);
     setDivisionsTable((divs as DivisionRow[]) || []);
     setDivisionZones((dz as DivisionZoneRow[]) || []);
+    if (ovRes && Array.isArray(ovRes.divisions)) {
+      setOverviewDivisions(ovRes.divisions);
+      setOverviewZones(Array.isArray(ovRes.zones) ? ovRes.zones : []);
+    }
     setLoading(false);
   };
 
@@ -735,13 +772,242 @@ export default function DivisionsPage() {
     profile?.id,
   ]);
 
+  const isViewingOwnScope =
+    !isScopedDivOrZone ||
+    inspectedDivision === "my" ||
+    (myDivision && inspectedDivision.toLowerCase() === myDivision.toLowerCase());
+
+  const allDivisionsStatus = useMemo(() => {
+    const map = new Map<
+      string,
+      { division: string; heads: string[]; total: number; zonesCount: number }
+    >();
+
+    const ensure = (name: string) => {
+      const clean = (name || "Unassigned").trim() || "Unassigned";
+      const k = clean.toLowerCase();
+      if (!map.has(k)) {
+        map.set(k, { division: clean, heads: [], total: 0, zonesCount: 0 });
+      }
+      return map.get(k)!;
+    };
+
+    divisionsTable.forEach((d) => {
+      if (!d.name) return;
+      const entry = ensure(d.name);
+      const localHeads = uniqueIds(d.head_ids || [])
+        .map((id) => profileMap.get(id)?.full_name)
+        .filter((n): n is string => Boolean(n));
+      if (localHeads.length) {
+        entry.heads = Array.from(new Set([...entry.heads, ...localHeads]));
+      }
+    });
+
+    overviewDivisions.forEach((d) => {
+      if (!d.division) return;
+      const entry = ensure(d.division);
+      entry.total = Number(d.total || 0);
+      entry.zonesCount = Number(d.zonesCount || 0);
+      if (Array.isArray(d.heads) && d.heads.length) {
+        entry.heads = Array.from(new Set([...entry.heads, ...d.heads]));
+      }
+    });
+
+    if (isDivHead && myDivision) {
+      const own = ensure(myDivision);
+      const liveOwn = analytics.reduce((s, r) => s + r.total, 0);
+      if (liveOwn > 0 || own.total === 0) own.total = liveOwn;
+    }
+
+    return Array.from(map.values())
+      .filter((d) => d.division !== "Unassigned" || d.total > 0)
+      .sort((a, b) => b.total - a.total || a.division.localeCompare(b.division));
+  }, [divisionsTable, overviewDivisions, profileMap, isDivHead, myDivision, analytics]);
+
+  const activeInspectedDivision = useMemo(() => {
+    if (!isScopedDivOrZone) return "all";
+    if (inspectedDivision !== "my") return inspectedDivision;
+    return myDivision || allDivisionsStatus[0]?.division || "";
+  }, [isScopedDivOrZone, inspectedDivision, myDivision, allDivisionsStatus]);
+
+  const scopedZonesDisplay = useMemo(() => {
+    if (!isScopedDivOrZone) return [];
+    const targetDiv = (activeInspectedDivision || "").trim();
+    const q = zoneSearch.trim().toLowerCase();
+
+    const map = new Map<
+      string,
+      {
+        zoneRow: DivisionZoneRow | null;
+        division: string;
+        zone: string;
+        total: number;
+        pending: number;
+        verified: number;
+        approved: number;
+        headIds: Set<string>;
+        headIdsArr: string[];
+        heads: string[];
+        subUsers: string[];
+      }
+    >();
+
+    const keyFor = (d: string, z: string) =>
+      `${d.trim().toLowerCase()}|||${z.trim().toLowerCase()}`;
+
+    const ownDivMatch =
+      !targetDiv ||
+      (myDivision && targetDiv.toLowerCase() === myDivision.toLowerCase());
+
+    if (ownDivMatch && isDivHead) {
+      zoneSummary.forEach((z) => {
+        map.set(keyFor(z.division, z.zone), { ...z });
+      });
+    } else if (ownDivMatch && isSubUser && !showOtherZones) {
+      zoneSummary.forEach((z) => {
+        map.set(keyFor(z.division, z.zone), { ...z });
+      });
+    }
+
+    const shouldIncludeOverviewZones =
+      !ownDivMatch || isDivHead || (isSubUser && showOtherZones);
+
+    if (shouldIncludeOverviewZones) {
+      overviewZones
+        .filter(
+          (z) =>
+            !targetDiv ||
+            z.division.trim().toLowerCase() === targetDiv.toLowerCase()
+        )
+        .forEach((z) => {
+          const k = keyFor(z.division, z.zone);
+          const existing = map.get(k);
+          if (existing) {
+            if (existing.total === 0 && z.total > 0) existing.total = z.total;
+            existing.heads = Array.from(new Set([...existing.heads, ...(z.heads || [])]));
+          } else {
+            map.set(k, {
+              zoneRow: null,
+              division: z.division,
+              zone: z.zone,
+              total: z.total,
+              pending: 0,
+              verified: 0,
+              approved: 0,
+              headIds: new Set(),
+              headIdsArr: [],
+              heads: z.heads || [],
+              subUsers: [],
+            });
+          }
+        });
+
+      if (ownDivMatch && isSubUser) {
+        zoneSummary.forEach((z) => {
+          const k = keyFor(z.division, z.zone);
+          const existing = map.get(k);
+          if (existing) {
+            existing.total = Math.max(existing.total, z.total);
+            existing.heads = Array.from(new Set([...existing.heads, ...z.heads]));
+          } else {
+            map.set(k, { ...z });
+          }
+        });
+      }
+    }
+
+    return Array.from(map.values())
+      .filter((z) => {
+        if (isSubUser && !showOtherZones && ownDivMatch && myZone) {
+          return z.zone.trim().toLowerCase() === myZone.toLowerCase();
+        }
+        return true;
+      })
+      .filter(
+        (z) =>
+          !q ||
+          z.division.toLowerCase().includes(q) ||
+          z.zone.toLowerCase().includes(q) ||
+          z.heads.some((h) => h.toLowerCase().includes(q))
+      )
+      .sort((a, b) => b.total - a.total || a.zone.localeCompare(b.zone));
+  }, [
+    isScopedDivOrZone,
+    activeInspectedDivision,
+    myDivision,
+    myZone,
+    isDivHead,
+    isSubUser,
+    showOtherZones,
+    zoneSummary,
+    overviewZones,
+    zoneSearch,
+  ]);
+
+  const displayedZones = isScopedDivOrZone ? scopedZonesDisplay : zoneSummary;
+  const showReducedZoneCols =
+    isScopedDivOrZone && (isSubUser || !isViewingOwnScope);
+
+  // Sync sanitized division/zone overview snapshot for Divisional & Zone users when Admin loads page
+  useEffect(() => {
+    if (loading || isScopedDivOrZone || !profile?.id) return;
+    if (!divisionSummary.length && !zoneSummary.length) return;
+    if (
+      ![
+        "super_admin",
+        "camp_director",
+        "camp_coordinator",
+        "administrative_officer",
+      ].includes(profile.role)
+    ) {
+      return;
+    }
+
+    const divisionsPayload = divisionSummary
+      .filter((d) => d.division !== "Unassigned" || d.total > 0)
+      .map((d) => ({
+        division: d.division,
+        heads: d.heads,
+        total: d.total,
+        zonesCount: d.zonesCount,
+      }));
+    const zonesPayload = zoneSummary
+      .filter((z) => z.zone !== "Unassigned" && z.zone !== "Division Direct")
+      .map((z) => ({
+        division: z.division,
+        zone: z.zone,
+        heads: z.heads,
+        total: z.total,
+      }));
+
+    let cancelled = false;
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (cancelled || !session?.access_token) return;
+      fetch("/api/divisions-overview", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          divisions: divisionsPayload,
+          zones: zonesPayload,
+        }),
+      }).catch(() => {});
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, isScopedDivOrZone, profile?.id, profile?.role, divisionSummary, zoneSummary]);
+
   const {
     page: zonePage,
     setPage: setZonePage,
     pageSize: zonePageSize,
     setPageSize: setZonePageSize,
     pagedItems: pagedZones,
-  } = usePagination(zoneSummary, 10);
+  } = usePagination(displayedZones, 10);
 
   const {
     page: trackerPage,
@@ -834,14 +1100,20 @@ export default function DivisionsPage() {
               ? `${profile.division || "Division"} Overview`
               : "Joint Director & Command Analytics"}
           </div>
-          <h1 className="mt-1 font-serif text-3xl sm:text-4xl tracking-tight text-slate-900">
-            {isDivHead
-              ? `${myDivision || "My Division"} & Zones`
-              : "Divisions, Zones & Sub-User Counts"}
-          </h1>
+          <div className="flex items-center justify-between gap-4">
+            <h1 className="mt-1 font-serif text-3xl sm:text-4xl tracking-tight text-slate-900">
+              {isDivHead
+                ? `${myDivision || "My Division"} & Other Divisions`
+                : isSubUser
+                ? `${myZone || "My Zone"} · Division & Zones`
+                : "Divisions, Zones & Sub-User Counts"}
+            </h1>
+          </div>
           <p className="mt-1.5 text-sm text-slate-500">
             {isDivHead
-              ? "Monitor zones and sub-user registration counts under your division."
+              ? "Compare status across all divisions and monitor zones under your division."
+              : isSubUser
+              ? "View other divisions' status and switch between your zone or all zones in your division."
               : "Manage divisions, zones, multi-head assignments, and track registration counts across heads and zone sub-users."}
           </p>
         </div>
@@ -872,15 +1144,17 @@ export default function DivisionsPage() {
             </select>
           )}
 
-          <select
-            value={trackerRoleFilter}
-            onChange={(e) => setTrackerRoleFilter(e.target.value)}
-            className="input w-auto text-xs font-semibold"
-          >
-            <option value="all">All Roles</option>
-            <option value="divisional_head">Divisional Heads</option>
-            <option value="sub_user">Zone Sub-Users</option>
-          </select>
+          {!isSubUser && (
+            <select
+              value={trackerRoleFilter}
+              onChange={(e) => setTrackerRoleFilter(e.target.value)}
+              className="input w-auto text-xs font-semibold"
+            >
+              <option value="all">All Roles</option>
+              <option value="divisional_head">Divisional Heads</option>
+              <option value="sub_user">Zone Sub-Users</option>
+            </select>
+          )}
 
           {(zoneSearch || divisionFilter !== "all" || trackerRoleFilter !== "all") && (
             <button
@@ -986,53 +1260,68 @@ export default function DivisionsPage() {
       )}
 
       {/* KPI Strip */}
-      <div
-        className={`grid gap-4 sm:grid-cols-2 ${
-          isDivHead
-            ? "xl:grid-cols-3"
+        <div
+          className={`grid gap-4 sm:grid-cols-2 ${
+            isScopedDivOrZone ? "xl:grid-cols-3" : "xl:grid-cols-4"
+          }`}
+        >
+          {(isDivHead
+            ? [
+                {
+                  label: "Division Registrations",
+                  val: totalStudents,
+                  icon: Users,
+                  accent: "bg-emerald-50 text-forest border-emerald-100",
+                },
+                {
+                  label: "My Total Zones",
+                  val:
+                    overviewZones.filter(
+                      (z) =>
+                        myDivision &&
+                        z.division.trim().toLowerCase() === myDivision.toLowerCase()
+                    ).length ||
+                    zoneSummary.filter(
+                      (z) => z.zone !== "Division Direct" && z.zone !== "Unassigned"
+                    ).length,
+                  icon: MapPin,
+                  accent: "bg-sky-50 text-sky-800 border-sky-100",
+                },
+                {
+                  label: "Zone Sub-Users",
+                  val: subCount,
+                  icon: UserCheck,
+                  accent: "bg-mint-soft text-forest border-emerald-100",
+                },
+              ]
             : isSubUser
-            ? "xl:grid-cols-2"
-            : "xl:grid-cols-4"
-        }`}
-      >
-        {(isDivHead
-          ? [
-              {
-                label: "Division Registrations",
-                val: totalStudents,
-                icon: Users,
-                accent: "bg-emerald-50 text-forest border-emerald-100",
-              },
-              {
-                label: "My Total Zones",
-                val: zoneSummary.filter(
-                  (z) => z.zone !== "Division Direct" && z.zone !== "Unassigned"
-                ).length,
-                icon: MapPin,
-                accent: "bg-sky-50 text-sky-800 border-sky-100",
-              },
-              {
-                label: "Zone Sub-Users",
-                val: subCount,
-                icon: UserCheck,
-                accent: "bg-mint-soft text-forest border-emerald-100",
-              },
-            ]
-          : isSubUser
-          ? [
-              {
-                label: "Zone Registrations",
-                val: totalStudents,
-                icon: Users,
-                accent: "bg-emerald-50 text-forest border-emerald-100",
-              },
-              {
-                label: "Assigned Zone",
-                val: myZone || "My Zone",
-                icon: MapPin,
-                accent: "bg-sky-50 text-sky-800 border-sky-100",
-              },
-            ]
+            ? [
+                {
+                  label: "Zone Registrations",
+                  val: totalStudents,
+                  icon: Users,
+                  accent: "bg-emerald-50 text-forest border-emerald-100",
+                },
+                {
+                  label: "Assigned Zone",
+                  val: myZone || "My Zone",
+                  icon: MapPin,
+                  accent: "bg-sky-50 text-sky-800 border-sky-100",
+                },
+                {
+                  label: "Zones in Division",
+                  val: Math.max(
+                    overviewZones.filter(
+                      (z) =>
+                        myDivision &&
+                        z.division.trim().toLowerCase() === myDivision.toLowerCase()
+                    ).length,
+                    1
+                  ),
+                  icon: Building2,
+                  accent: "bg-amber-50 text-amber-800 border-amber-100",
+                },
+              ]
           : [
               {
                 label: "Total Registrations",
@@ -1308,23 +1597,250 @@ export default function DivisionsPage() {
           </div>
         </div>
       ) : (
-        <div className="card p-6">
-          <h2 className="text-base font-bold text-slate-900">
-            Registrations by Zone ({myDivision || "My Division"})
-          </h2>
-          <p className="text-xs text-slate-500 mb-4">
-            Live student intake across zones under your division
-          </p>
-          <div className="h-56 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={zoneSummary} barSize={38}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#edf2ef" vertical={false} />
-                <XAxis dataKey="zone" tick={{ fontSize: 12 }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
-                <Tooltip />
-                <Bar dataKey="total" fill="#123D35" radius={[8, 8, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+        <div className="space-y-6">
+          {/* Status of All / Other Divisions (Chart + Breakdown without Sub-Users, Approved, Actions) */}
+          <div className="grid gap-6 xl:grid-cols-5">
+            <div className="card min-w-0 p-4 sm:p-6 xl:col-span-2">
+              <h2 className="text-base font-bold text-slate-900">
+                Registrations by Division
+              </h2>
+              <p className="text-xs text-slate-500 mb-4">
+                Live student intake across divisions
+              </p>
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={allDivisionsStatus.slice(0, 10)}
+                    layout="vertical"
+                    margin={{ left: 10, right: 16 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#edf2ef" horizontal={false} />
+                    <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
+                    <YAxis
+                      type="category"
+                      dataKey="division"
+                      width={120}
+                      tick={{ fontSize: 11 }}
+                    />
+                    <Tooltip />
+                    <Bar dataKey="total" fill="#123D35" radius={[0, 6, 6, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            <div className="card overflow-hidden min-w-0 xl:col-span-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8eeea] px-4 py-4 sm:px-6">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">Division Breakdown</h2>
+                  <p className="text-xs text-slate-500">
+                    Click a division to view its zones below · Status of all divisions
+                  </p>
+                </div>
+                {!isViewingOwnScope && (
+                  <button
+                    type="button"
+                    onClick={() => setInspectedDivision("my")}
+                    className="text-xs font-semibold text-forest hover:underline"
+                  >
+                    Back to My Division
+                  </button>
+                )}
+              </div>
+
+              {/* Mobile Division Status Cards */}
+              <div className="md:hidden divide-y divide-[#eef2ef]">
+                {allDivisionsStatus.map((d) => {
+                  const isOwn =
+                    Boolean(myDivision) &&
+                    d.division.toLowerCase() === myDivision.toLowerCase();
+                  const isSelected =
+                    activeInspectedDivision.toLowerCase() === d.division.toLowerCase();
+                  return (
+                    <div
+                      key={d.division}
+                      onClick={() => {
+                        setInspectedDivision(isOwn ? "my" : d.division);
+                        if (isSubUser) setShowOtherZones(true);
+                      }}
+                      className={`p-4 space-y-1.5 cursor-pointer ${
+                        isSelected ? "bg-mint-soft/70" : ""
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-sm text-slate-900">
+                            {d.division}
+                          </span>
+                          {isOwn && (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-forest">
+                              My Division
+                            </span>
+                          )}
+                        </div>
+                        <span className="rounded-full bg-mint-soft px-2.5 py-0.5 font-mono text-xs font-extrabold text-forest">
+                          {d.total} total
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        Head(s): {d.heads.length ? d.heads.join(", ") : "—"}
+                      </div>
+                    </div>
+                  );
+                })}
+                {!allDivisionsStatus.length && (
+                  <div className="py-8 text-center text-sm text-slate-400">
+                    {loading ? "Loading division status..." : "No division records yet."}
+                  </div>
+                )}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
+                <table className="table w-full">
+                  <thead>
+                    <tr>
+                      <th>Division</th>
+                      <th>Divisional Head(s)</th>
+                      <th>Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {allDivisionsStatus.map((d) => {
+                      const isOwn =
+                        Boolean(myDivision) &&
+                        d.division.toLowerCase() === myDivision.toLowerCase();
+                      const isSelected =
+                        activeInspectedDivision.toLowerCase() === d.division.toLowerCase();
+                      return (
+                        <tr
+                          key={d.division}
+                          onClick={() => {
+                            setInspectedDivision(isOwn ? "my" : d.division);
+                            if (isSubUser) setShowOtherZones(true);
+                          }}
+                          className={`cursor-pointer ${
+                            isSelected ? "bg-mint-soft/70" : ""
+                          }`}
+                        >
+                          <td className="font-bold text-slate-900">
+                            <span className="inline-flex items-center gap-2">
+                              {d.division}
+                              {isOwn && (
+                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-forest">
+                                  My Division
+                                </span>
+                              )}
+                            </span>
+                          </td>
+                          <td className="text-xs text-slate-600">
+                            {d.heads.length ? (
+                              <div className="flex flex-wrap gap-1">
+                                {d.heads.map((h) => (
+                                  <span
+                                    key={h}
+                                    className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700"
+                                  >
+                                    {h}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td className="font-extrabold text-forest">{d.total}</td>
+                        </tr>
+                      );
+                    })}
+                    {!allDivisionsStatus.length && (
+                      <tr>
+                        <td colSpan={3} className="py-8 text-center text-sm text-slate-400">
+                          {loading ? "Loading division status..." : "No division records yet."}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div className="card p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Registrations by Zone ({activeInspectedDivision || "My Division"})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {isSubUser && !showOtherZones && isViewingOwnScope
+                    ? "Showing your assigned zone. Switch to All Zones in Division to see other zones."
+                    : `Live student intake across zones in ${activeInspectedDivision || "this division"}`}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {isSubUser && isViewingOwnScope && (
+                  <div className="inline-flex rounded-xl border border-[#d6e2dc] bg-[#f6f9f7] p-1 text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setShowOtherZones(false)}
+                      className={`rounded-lg px-3 py-1 transition ${
+                        !showOtherZones
+                          ? "bg-forest text-white shadow-sm"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      My Zone Only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowOtherZones(true)}
+                      className={`rounded-lg px-3 py-1 transition ${
+                        showOtherZones
+                          ? "bg-forest text-white shadow-sm"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      See Other Zones
+                    </button>
+                  </div>
+                )}
+                {allDivisionsStatus.length > 1 && (
+                  <select
+                    value={inspectedDivision}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setInspectedDivision(val);
+                      if (isSubUser && val !== "my") setShowOtherZones(true);
+                    }}
+                    className="input w-auto text-xs font-semibold"
+                  >
+                    <option value="my">My Division ({myDivision || "Assigned"})</option>
+                    {allDivisionsStatus
+                      .filter(
+                        (d) =>
+                          !myDivision ||
+                          d.division.toLowerCase() !== myDivision.toLowerCase()
+                      )
+                      .map((d) => (
+                        <option key={d.division} value={d.division}>
+                          Other: {d.division}
+                        </option>
+                      ))}
+                  </select>
+                )}
+              </div>
+            </div>
+            <div className="h-56 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={displayedZones} barSize={38}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#edf2ef" vertical={false} />
+                  <XAxis dataKey="zone" tick={{ fontSize: 12 }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
+                  <Tooltip />
+                  <Bar dataKey="total" fill="#123D35" radius={[8, 8, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
           </div>
         </div>
       )}
@@ -1333,79 +1849,121 @@ export default function DivisionsPage() {
       <div className="card overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8eeea] px-6 py-4">
           <div>
-            <h2 className="text-base font-bold text-slate-900">Zone-wise Registrations</h2>
+            <h2 className="text-base font-bold text-slate-900">
+              Zone-wise Registrations
+              {isScopedDivOrZone && activeInspectedDivision
+                ? ` · ${activeInspectedDivision}`
+                : ""}
+            </h2>
             <p className="text-xs text-slate-500">
-              Shows every zone, assigned zone head(s), zone sub-users, and registration counts
+              {showReducedZoneCols
+                ? "Compare zones within the selected division and their current registration totals"
+                : "Shows every zone, assigned zone head(s), zone sub-users, and registration counts"}
             </p>
           </div>
-          {canManageZones && (
-            <button
-              type="button"
-              onClick={openCreateZone}
-              className="btn-secondary py-1.5 px-3 text-xs"
-            >
-              <Plus size={13} /> Add Zone
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {isSubUser && isViewingOwnScope && (
+              <button
+                type="button"
+                onClick={() => setShowOtherZones((v) => !v)}
+                className="btn-secondary py-1.5 px-3 text-xs"
+              >
+                {showOtherZones ? "Show My Zone Only" : "See Other Zones in Division"}
+              </button>
+            )}
+            {isScopedDivOrZone && !isViewingOwnScope && (
+              <button
+                type="button"
+                onClick={() => setInspectedDivision("my")}
+                className="btn-secondary py-1.5 px-3 text-xs"
+              >
+                Back to My Division
+              </button>
+            )}
+            {canManageZones && !isScopedDivOrZone && (
+              <button
+                type="button"
+                onClick={openCreateZone}
+                className="btn-secondary py-1.5 px-3 text-xs"
+              >
+                <Plus size={13} /> Add Zone
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Mobile Zone Cards */}
         <div className="md:hidden divide-y divide-[#eef2ef]">
-          {pagedZones.map((z) => (
-            <div key={`${z.division}-${z.zone}`} className="p-4 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-xs font-semibold text-forest">
-                    {z.zone}
-                  </span>
-                  <div className="mt-1 text-xs font-medium text-slate-500">{z.division}</div>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-mono text-lg font-extrabold text-slate-900">
-                    {z.total}
-                  </span>
-                  {canManageZones && z.zone !== "Unassigned" && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => openEditZone(z)}
-                        className="rounded-lg p-1 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
-                      >
-                        <Pencil size={14} />
-                      </button>
-                      {z.zoneRow?.id && (
+          {pagedZones.map((z) => {
+            const isOwnZone =
+              Boolean(myZone) && z.zone.trim().toLowerCase() === myZone.toLowerCase();
+            return (
+              <div key={`${z.division}-${z.zone}`} className="p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-xs font-semibold text-forest">
+                        {z.zone}
+                      </span>
+                      {isSubUser && isOwnZone && (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-forest">
+                          My Zone
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 text-xs font-medium text-slate-500">{z.division}</div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-lg font-extrabold text-slate-900">
+                      {z.total}
+                    </span>
+                    {canManageZones && !isScopedDivOrZone && z.zone !== "Unassigned" && (
+                      <>
                         <button
                           type="button"
-                          onClick={() =>
-                            setDeleteConfirm({
-                              kind: "zone",
-                              id: z.zoneRow!.id,
-                              label: `${z.zone} (${z.division})`,
-                            })
-                          }
-                          className="rounded-lg p-1 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                          onClick={() => openEditZone(z)}
+                          className="rounded-lg p-1 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
                         >
-                          <Trash2 size={14} />
+                          <Pencil size={14} />
                         </button>
-                      )}
-                    </>
-                  )}
+                        {z.zoneRow?.id && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeleteConfirm({
+                                kind: "zone",
+                                id: z.zoneRow!.id,
+                                label: `${z.zone} (${z.division})`,
+                              })
+                            }
+                            className="rounded-lg p-1 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
+                <div className="text-xs text-slate-600">
+                  Zone Head(s): {z.heads.length ? z.heads.join(", ") : "—"}
+                </div>
+                {!showReducedZoneCols && (
+                  <>
+                    <div className="text-xs text-slate-600">
+                      Sub-User(s): {z.subUsers.length ? z.subUsers.join(", ") : "—"}
+                    </div>
+                    <div className="flex gap-3 text-[11px] text-slate-500">
+                      <span>Pending: {z.pending}</span>
+                      <span>Verified: {z.verified}</span>
+                      <span>Approved: {z.approved}</span>
+                    </div>
+                  </>
+                )}
               </div>
-              <div className="text-xs text-slate-600">
-                Zone Head(s): {z.heads.length ? z.heads.join(", ") : "—"}
-              </div>
-              <div className="text-xs text-slate-600">
-                Sub-User(s): {z.subUsers.length ? z.subUsers.join(", ") : "—"}
-              </div>
-              <div className="flex gap-3 text-[11px] text-slate-500">
-                <span>Pending: {z.pending}</span>
-                <span>Verified: {z.verified}</span>
-                <span>Approved: {z.approved}</span>
-              </div>
-            </div>
-          ))}
-          {!zoneSummary.length && (
+            );
+          })}
+          {!displayedZones.length && (
             <div className="py-8 text-center text-sm text-slate-400">
               No zone registrations yet.
             </div>
@@ -1419,86 +1977,116 @@ export default function DivisionsPage() {
                 <th>Division</th>
                 <th>Zone</th>
                 <th>Assigned Zone Head(s)</th>
-                <th>Assigned Sub-User(s)</th>
+                {!showReducedZoneCols && <th>Assigned Sub-User(s)</th>}
                 <th>Total</th>
-                <th>Pending</th>
-                <th>Verified</th>
-                <th>Approved</th>
-                {canManageZones && (
+                {!showReducedZoneCols && (
+                  <>
+                    <th>Pending</th>
+                    <th>Verified</th>
+                    <th>Approved</th>
+                  </>
+                )}
+                {canManageZones && !isScopedDivOrZone && (
                   <th className="sticky right-0 z-10 bg-[#f6f9f7] text-right">Actions</th>
                 )}
               </tr>
             </thead>
             <tbody>
-              {pagedZones.map((z) => (
-                <tr key={`${z.division}-${z.zone}`}>
-                  <td className="font-semibold text-slate-800">{z.division}</td>
-                  <td>
-                    <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-xs font-semibold text-forest">
-                      {z.zone}
-                    </span>
-                  </td>
-                  <td className="text-xs text-slate-600">
-                    {z.heads.length ? (
-                      <div className="flex flex-wrap gap-1">
-                        {z.heads.map((h) => (
-                          <span
-                            key={h}
-                            className="rounded-md bg-amber-50 px-2 py-0.5 font-medium text-amber-900"
-                          >
-                            {h}
+              {pagedZones.map((z) => {
+                const isOwnZone =
+                  Boolean(myZone) && z.zone.trim().toLowerCase() === myZone.toLowerCase();
+                return (
+                  <tr
+                    key={`${z.division}-${z.zone}`}
+                    className={isSubUser && isOwnZone ? "bg-mint-soft/50" : ""}
+                  >
+                    <td className="font-semibold text-slate-800">{z.division}</td>
+                    <td>
+                      <div className="inline-flex items-center gap-1.5">
+                        <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-xs font-semibold text-forest">
+                          {z.zone}
+                        </span>
+                        {isSubUser && isOwnZone && (
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-forest">
+                            My Zone
                           </span>
-                        ))}
+                        )}
                       </div>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td className="text-xs text-slate-600">
-                    {z.subUsers.length ? z.subUsers.join(", ") : "—"}
-                  </td>
-                  <td className="font-extrabold text-slate-900">{z.total}</td>
-                  <td>{z.pending}</td>
-                  <td>{z.verified}</td>
-                  <td>{z.approved}</td>
-                  {canManageZones && (
-                    <td className="sticky right-0 z-10 bg-white whitespace-nowrap">
-                      {z.zone !== "Unassigned" && (
-                        <div className="flex items-center justify-end gap-1">
-                          <button
-                            type="button"
-                            title="Edit zone & assign heads"
-                            onClick={() => openEditZone(z)}
-                            className="rounded-lg p-1.5 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
-                          >
-                            <Pencil size={15} />
-                          </button>
-                          {z.zoneRow?.id && (
-                            <button
-                              type="button"
-                              title="Delete zone"
-                              onClick={() =>
-                                setDeleteConfirm({
-                                  kind: "zone",
-                                  id: z.zoneRow!.id,
-                                  label: `${z.zone} (${z.division})`,
-                                })
-                              }
-                              className="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                    </td>
+                    <td className="text-xs text-slate-600">
+                      {z.heads.length ? (
+                        <div className="flex flex-wrap gap-1">
+                          {z.heads.map((h) => (
+                            <span
+                              key={h}
+                              className="rounded-md bg-amber-50 px-2 py-0.5 font-medium text-amber-900"
                             >
-                              <Trash2 size={15} />
-                            </button>
-                          )}
+                              {h}
+                            </span>
+                          ))}
                         </div>
+                      ) : (
+                        "—"
                       )}
                     </td>
-                  )}
-                </tr>
-              ))}
-              {!zoneSummary.length && (
+                    {!showReducedZoneCols && (
+                      <td className="text-xs text-slate-600">
+                        {z.subUsers.length ? z.subUsers.join(", ") : "—"}
+                      </td>
+                    )}
+                    <td className="font-extrabold text-slate-900">{z.total}</td>
+                    {!showReducedZoneCols && (
+                      <>
+                        <td>{z.pending}</td>
+                        <td>{z.verified}</td>
+                        <td>{z.approved}</td>
+                      </>
+                    )}
+                    {canManageZones && !isScopedDivOrZone && (
+                      <td className="sticky right-0 z-10 bg-white whitespace-nowrap">
+                        {z.zone !== "Unassigned" && (
+                          <div className="flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              title="Edit zone & assign heads"
+                              onClick={() => openEditZone(z)}
+                              className="rounded-lg p-1.5 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
+                            >
+                              <Pencil size={15} />
+                            </button>
+                            {z.zoneRow?.id && (
+                              <button
+                                type="button"
+                                title="Delete zone"
+                                onClick={() =>
+                                  setDeleteConfirm({
+                                    kind: "zone",
+                                    id: z.zoneRow!.id,
+                                    label: `${z.zone} (${z.division})`,
+                                  })
+                                }
+                                className="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+              {!displayedZones.length && (
                 <tr>
                   <td
-                    colSpan={canManageZones ? 9 : 8}
+                    colSpan={
+                      showReducedZoneCols
+                        ? 4
+                        : canManageZones && !isScopedDivOrZone
+                        ? 9
+                        : 8
+                    }
                     className="py-8 text-center text-sm text-slate-400"
                   >
                     No zone registrations yet.
@@ -1512,13 +2100,14 @@ export default function DivisionsPage() {
         <TablePagination
           page={zonePage}
           pageSize={zonePageSize}
-          totalItems={zoneSummary.length}
+          totalItems={displayedZones.length}
           onPageChange={setZonePage}
           onPageSizeChange={setZonePageSize}
         />
       </div>
 
       {/* Divisional Heads & Sub-Users Count Table */}
+      {!isSubUser && (
       <div className="card overflow-hidden">
         <div className="border-b border-[#e8eeea] px-6 py-4">
           <h2 className="text-base font-bold text-slate-900">
@@ -1633,6 +2222,7 @@ export default function DivisionsPage() {
           onPageSizeChange={setTrackerPageSize}
         />
       </div>
+      )}
 
       {isDivHead && (
         <PublishedResultsPanel

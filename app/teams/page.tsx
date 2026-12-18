@@ -309,6 +309,14 @@ export default function Teams() {
 
   const saveBulkCapacity = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!schemaSupportsCapacity) {
+      setBulkCapOpen(false);
+      setFeedback({
+        type: "err",
+        text: "Please run the latest supabase/schema.sql in Supabase SQL Editor first to enable custom per-team capacity.",
+      });
+      return;
+    }
     const cap = Math.max(0, parseInt(bulkCapValue || "20", 10) || 0);
     setSavingBulkCap(true);
     const ids = teams.map((t) => t.id);

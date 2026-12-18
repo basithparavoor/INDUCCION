@@ -225,7 +225,7 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
         my_schedule: none(),
         students: full(),
         counter: none(),
-        divisions: none(),
+        divisions: readOnly(true),
         attendance: none(),
         teams: none(),
         schedule: none(),

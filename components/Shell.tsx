@@ -343,10 +343,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                 <div className="space-y-1">
                   {visibleItems.map(({ label, href, icon: Icon }) => {
                     const active = path === href;
-                    const displayLabel =
-                      href === "/divisions" && profile?.role === "divisional_head"
-                        ? "My Division & Zones"
-                        : label;
+                    const displayLabel = label;
                     return (
                       <Link
                         key={href}

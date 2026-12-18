@@ -2497,3 +2497,115 @@ begin
   end loop;
 end;
 $$;
+
+-- Sanitized cross-division and cross-zone aggregate overview (zero student PII)
+create or replace function public.get_division_zone_overview()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  with viewer as (
+    select id from public.profiles where id = auth.uid() and active = true limit 1
+  ),
+  all_divs as (
+    select distinct trim(name) as division from public.divisions where coalesce(trim(name), '') <> ''
+    union
+    select distinct trim(division) as division from public.division_zones where coalesce(trim(division), '') <> ''
+    union
+    select distinct trim(division) as division from public.students where coalesce(trim(division), '') <> ''
+  ),
+  div_heads as (
+    select
+      d.division,
+      array_remove(array_agg(distinct p.full_name order by p.full_name), null) as heads
+    from all_divs d
+    left join public.divisions dv on lower(trim(dv.name)) = lower(d.division)
+    left join public.profiles p on p.active = true and (
+      p.id = any(coalesce(dv.head_ids, '{}'::uuid[]))
+      or (p.role = 'divisional_head' and p.division is not null and lower(trim(p.division)) = lower(d.division))
+    )
+    group by d.division
+  ),
+  div_counts as (
+    select
+      coalesce(nullif(trim(division), ''), 'Unassigned') as division,
+      count(*)::bigint as total
+    from public.students
+    group by 1
+  ),
+  all_zones as (
+    select distinct trim(division) as division, trim(zone_name) as zone
+    from public.division_zones
+    where coalesce(trim(division), '') <> '' and coalesce(trim(zone_name), '') <> ''
+    union
+    select distinct coalesce(nullif(trim(division), ''), 'Unassigned') as division, trim(zone) as zone
+    from public.students
+    where coalesce(trim(zone), '') <> ''
+    union
+    select distinct coalesce(nullif(trim(division), ''), 'Unassigned') as division, trim(zone) as zone
+    from public.profiles
+    where active = true and role = 'sub_user' and coalesce(trim(zone), '') <> ''
+  ),
+  zone_heads as (
+    select
+      z.division,
+      z.zone,
+      array_remove(array_agg(distinct p.full_name order by p.full_name), null) as heads
+    from all_zones z
+    left join public.division_zones dz
+      on lower(trim(dz.division)) = lower(z.division)
+     and lower(trim(dz.zone_name)) = lower(z.zone)
+    left join public.profiles p
+      on p.active = true and (
+        p.id = dz.head_id
+        or p.id = any(coalesce(dz.head_ids, '{}'::uuid[]))
+      )
+    group by z.division, z.zone
+  ),
+  zone_counts as (
+    select
+      coalesce(nullif(trim(division), ''), 'Unassigned') as division,
+      trim(zone) as zone,
+      count(*)::bigint as total
+    from public.students
+    where coalesce(trim(zone), '') <> ''
+    group by 1, 2
+  )
+  select case
+    when exists (select 1 from viewer) then
+      jsonb_build_object(
+        'divisions', coalesce((
+          select jsonb_agg(
+            jsonb_build_object(
+              'division', d.division,
+              'heads', coalesce(dh.heads, '{}'::text[]),
+              'total', coalesce(dc.total, 0),
+              'zonesCount', (select count(*) from all_zones z where lower(z.division) = lower(d.division))
+            )
+            order by coalesce(dc.total, 0) desc, d.division asc
+          )
+          from all_divs d
+          left join div_heads dh on lower(dh.division) = lower(d.division)
+          left join div_counts dc on lower(dc.division) = lower(d.division)
+        ), '[]'::jsonb),
+        'zones', coalesce((
+          select jsonb_agg(
+            jsonb_build_object(
+              'division', z.division,
+              'zone', z.zone,
+              'heads', coalesce(zh.heads, '{}'::text[]),
+              'total', coalesce(zc.total, 0)
+            )
+            order by coalesce(zc.total, 0) desc, z.division asc, z.zone asc
+          )
+          from all_zones z
+          left join zone_heads zh on lower(zh.division) = lower(z.division) and lower(zh.zone) = lower(z.zone)
+          left join zone_counts zc on lower(zc.division) = lower(z.division) and lower(zc.zone) = lower(z.zone)
+        ), '[]'::jsonb)
+      )
+    else jsonb_build_object('divisions', '[]'::jsonb, 'zones', '[]'::jsonb)
+  end;
+$$;
+grant execute on function public.get_division_zone_overview() to authenticated;

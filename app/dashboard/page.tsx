@@ -842,6 +842,13 @@ export default function Dashboard() {
                 {isStudentWindowOpen ? "Register student" : "Window closed"}
               </Link>
               <Link
+                href="/divisions"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-sm transition hover:bg-white/20"
+              >
+                <MapPin size={16} />
+                Other Zones &amp; Divisions
+              </Link>
+              <Link
                 href="/reports"
                 className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-sm transition hover:bg-white/20"
               >
