@@ -40,6 +40,10 @@ import {
 } from "@/lib/permissions";
 import { PublishedResultsPanel } from "@/components/PublishedResultsPanel";
 import {
+  DivisionsOverviewPanels,
+  type OverviewDivisionItem,
+} from "@/components/DivisionsOverviewPanels";
+import {
   formatDateDmy,
   formatIstDateTime12h,
   formatTimeRange12h,
@@ -82,6 +86,7 @@ export default function Dashboard() {
   const [analytics, setAnalytics] = useState<any[]>([]);
   const [subUsers, setSubUsers] = useState<any[]>([]);
   const [divZonesList, setDivZonesList] = useState<any[]>([]);
+  const [overviewDivisions, setOverviewDivisions] = useState<OverviewDivisionItem[]>([]);
   const [allRegProfiles, setAllRegProfiles] = useState<any[]>([]);
   const [teacherData, setTeacherData] = useState<{
     periods: any[];
@@ -117,23 +122,35 @@ export default function Dashboard() {
       setLoading(true);
 
       if (isDivHead) {
-        const [{ data: subs }, { data: allStudents }, { data: dzRows }] = await Promise.all([
-          supabase
-            .from("profiles")
-            .select("id,full_name,staff_code,zone,division,parent_user_id,active")
-            .eq("role", "sub_user")
-            .order("full_name"),
-          supabase
-            .from("students")
-            .select(
-              "id,full_name,registration_no,class_grade,division,zone,status,registered_by,created_at"
-            )
-            .order("created_at", { ascending: false }),
-          supabase
-            .from("division_zones")
-            .select("id,division,zone_name")
-            .order("zone_name", { ascending: true }),
-        ]);
+        const token =
+          session?.access_token ||
+          (await supabase.auth.getSession()).data.session?.access_token ||
+          null;
+        const [{ data: subs }, { data: allStudents }, { data: dzRows }, ovJson] =
+          await Promise.all([
+            supabase
+              .from("profiles")
+              .select("id,full_name,staff_code,zone,division,parent_user_id,active")
+              .eq("role", "sub_user")
+              .order("full_name"),
+            supabase
+              .from("students")
+              .select(
+                "id,full_name,registration_no,class_grade,division,zone,status,registered_by,created_at"
+              )
+              .order("created_at", { ascending: false }),
+            supabase
+              .from("division_zones")
+              .select("id,division,zone_name")
+              .order("zone_name", { ascending: true }),
+            token
+              ? fetch("/api/divisions-overview", {
+                  headers: { Authorization: `Bearer ${token}` },
+                })
+                  .then((r) => (r.ok ? r.json() : null))
+                  .catch(() => null)
+              : Promise.resolve(null),
+          ]);
 
         const myDiv = (profile?.division || "").trim().toLowerCase();
         const scopedSubs = (subs || []).filter(
@@ -150,9 +167,19 @@ export default function Dashboard() {
         );
         const scopedAgg = buildAnalyticsFromStudents(scopedStudents);
 
+        const rawOvDivs: OverviewDivisionItem[] = Array.isArray(ovJson?.divisions)
+          ? ovJson.divisions
+          : [];
+        const syncedDivs = rawOvDivs.map((d) =>
+          myDiv && d.division.trim().toLowerCase() === myDiv
+            ? { ...d, total: Math.max(d.total, scopedStudents.length) }
+            : d
+        );
+
         setAnalytics(scopedAgg);
         setSubUsers(scopedSubs);
         setDivZonesList(scopedDz);
+        setOverviewDivisions(syncedDivs);
         setRecent(scopedStudents.slice(0, 6));
         setStats((prev) => ({
           ...prev,
@@ -163,15 +190,31 @@ export default function Dashboard() {
       }
 
       if (isSubUser) {
-        const { data: allZone } = await supabase
-          .from("students")
-          .select(
-            "id,full_name,registration_no,class_grade,gender,institution,division,zone,registered_by,created_at"
-          )
-          .order("created_at", { ascending: false });
+        const token =
+          session?.access_token ||
+          (await supabase.auth.getSession()).data.session?.access_token ||
+          null;
+        const [{ data: allZone }, ovJson] = await Promise.all([
+          supabase
+            .from("students")
+            .select(
+              "id,full_name,registration_no,class_grade,gender,institution,division,zone,registered_by,created_at"
+            )
+            .order("created_at", { ascending: false }),
+          token
+            ? fetch("/api/divisions-overview", {
+                headers: { Authorization: `Bearer ${token}` },
+              })
+                .then((r) => (r.ok ? r.json() : null))
+                .catch(() => null)
+            : Promise.resolve(null),
+        ]);
 
         const scopedZone = (allZone || []).filter((st: any) =>
           studentBelongsToUserScope(st, profile)
+        );
+        setOverviewDivisions(
+          Array.isArray(ovJson?.divisions) ? ovJson.divisions : []
         );
         setRecent(scopedZone.slice(0, 8));
         setAnalytics(scopedZone);
@@ -715,6 +758,16 @@ export default function Dashboard() {
           </div>
         </div>
 
+        {/* Status of Other Divisions (Chart + Division Breakdown) */}
+        <DivisionsOverviewPanels
+          divisions={overviewDivisions}
+          myDivision={profile?.division}
+          loading={loading}
+          hrefForDivision={(div, isOwn) =>
+            isOwn ? "/divisions" : `/divisions?division=${encodeURIComponent(div)}`
+          }
+        />
+
         {/* Recent Students in Division */}
         <div className="card overflow-hidden">
           <div className="flex items-center justify-between border-b border-[#eaf0ec] px-6 py-4">
@@ -892,6 +945,18 @@ export default function Dashboard() {
             <div className="mt-2 text-xs text-slate-400">By target grade</div>
           </div>
         </div>
+
+        {/* Status of Other Divisions (Chart + Division Breakdown) */}
+        <DivisionsOverviewPanels
+          divisions={overviewDivisions}
+          myDivision={profile?.division}
+          loading={loading}
+          hrefForDivision={(div, isOwn) =>
+            isOwn
+              ? "/divisions?zones=all"
+              : `/divisions?division=${encodeURIComponent(div)}`
+          }
+        />
 
         <div className="card overflow-hidden">
           <div className="flex items-center justify-between border-b border-[#eaf0ec] px-6 py-4">

@@ -10,6 +10,7 @@ import {
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import { PublishedResultsPanel } from "@/components/PublishedResultsPanel";
 import { TablePagination, usePagination } from "@/components/TablePagination";
+import { DivisionsOverviewPanels } from "@/components/DivisionsOverviewPanels";
 import {
   MapPin,
   Users,
@@ -234,6 +235,22 @@ export default function DivisionsPage() {
   useEffect(() => {
     if (canView) load();
   }, [canView, profile?.id, profile?.role]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    const divParam = (sp.get("division") || "").trim();
+    if (divParam) {
+      if (myDivision && divParam.toLowerCase() === myDivision.toLowerCase()) {
+        setInspectedDivision("my");
+      } else {
+        setInspectedDivision(divParam);
+      }
+      if (isSubUser) setShowOtherZones(true);
+    } else if (sp.get("zones") === "all" && isSubUser) {
+      setShowOtherZones(true);
+    }
+  }, [myDivision, isSubUser]);
 
   const profileMap = useMemo(
     () => new Map(profiles.map((p) => [p.id, p])),
@@ -1601,171 +1618,18 @@ export default function DivisionsPage() {
       ) : (
         <div className="space-y-6">
           {/* Status of All / Other Divisions (Chart + Breakdown without Sub-Users, Approved, Actions) */}
-          <div className="grid gap-6 xl:grid-cols-5">
-            <div className="card min-w-0 p-4 sm:p-6 xl:col-span-2">
-              <h2 className="text-base font-bold text-slate-900">
-                Registrations by Division
-              </h2>
-              <p className="text-xs text-slate-500 mb-4">
-                Live student intake across divisions
-              </p>
-              <div className="h-64 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={allDivisionsStatus.slice(0, 10)}
-                    layout="vertical"
-                    margin={{ left: 10, right: 16 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#edf2ef" horizontal={false} />
-                    <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
-                    <YAxis
-                      type="category"
-                      dataKey="division"
-                      width={120}
-                      tick={{ fontSize: 11 }}
-                    />
-                    <Tooltip />
-                    <Bar dataKey="total" fill="#123D35" radius={[0, 6, 6, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            <div className="card overflow-hidden min-w-0 xl:col-span-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8eeea] px-4 py-4 sm:px-6">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">Division Breakdown</h2>
-                  <p className="text-xs text-slate-500">
-                    Click a division to view its zones below · Status of all divisions
-                  </p>
-                </div>
-                {!isViewingOwnScope && (
-                  <button
-                    type="button"
-                    onClick={() => setInspectedDivision("my")}
-                    className="text-xs font-semibold text-forest hover:underline"
-                  >
-                    Back to My Division
-                  </button>
-                )}
-              </div>
-
-              {/* Mobile Division Status Cards */}
-              <div className="md:hidden divide-y divide-[#eef2ef]">
-                {allDivisionsStatus.map((d) => {
-                  const isOwn =
-                    Boolean(myDivision) &&
-                    d.division.toLowerCase() === myDivision.toLowerCase();
-                  const isSelected =
-                    activeInspectedDivision.toLowerCase() === d.division.toLowerCase();
-                  return (
-                    <div
-                      key={d.division}
-                      onClick={() => {
-                        setInspectedDivision(isOwn ? "my" : d.division);
-                        if (isSubUser) setShowOtherZones(true);
-                      }}
-                      className={`p-4 space-y-1.5 cursor-pointer ${
-                        isSelected ? "bg-mint-soft/70" : ""
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-sm text-slate-900">
-                            {d.division}
-                          </span>
-                          {isOwn && (
-                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-forest">
-                              My Division
-                            </span>
-                          )}
-                        </div>
-                        <span className="rounded-full bg-mint-soft px-2.5 py-0.5 font-mono text-xs font-extrabold text-forest">
-                          {d.total} total
-                        </span>
-                      </div>
-                      <div className="text-xs text-slate-500">
-                        Head(s): {d.heads.length ? d.heads.join(", ") : "—"}
-                      </div>
-                    </div>
-                  );
-                })}
-                {!allDivisionsStatus.length && (
-                  <div className="py-8 text-center text-sm text-slate-400">
-                    {loading ? "Loading division status..." : "No division records yet."}
-                  </div>
-                )}
-              </div>
-
-              <div className="hidden md:block overflow-x-auto">
-                <table className="table w-full">
-                  <thead>
-                    <tr>
-                      <th>Division</th>
-                      <th>Divisional Head(s)</th>
-                      <th>Total</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {allDivisionsStatus.map((d) => {
-                      const isOwn =
-                        Boolean(myDivision) &&
-                        d.division.toLowerCase() === myDivision.toLowerCase();
-                      const isSelected =
-                        activeInspectedDivision.toLowerCase() === d.division.toLowerCase();
-                      return (
-                        <tr
-                          key={d.division}
-                          onClick={() => {
-                            setInspectedDivision(isOwn ? "my" : d.division);
-                            if (isSubUser) setShowOtherZones(true);
-                          }}
-                          className={`cursor-pointer ${
-                            isSelected ? "bg-mint-soft/70" : ""
-                          }`}
-                        >
-                          <td className="font-bold text-slate-900">
-                            <span className="inline-flex items-center gap-2">
-                              {d.division}
-                              {isOwn && (
-                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-forest">
-                                  My Division
-                                </span>
-                              )}
-                            </span>
-                          </td>
-                          <td className="text-xs text-slate-600">
-                            {d.heads.length ? (
-                              <div className="flex flex-wrap gap-1">
-                                {d.heads.map((h) => (
-                                  <span
-                                    key={h}
-                                    className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700"
-                                  >
-                                    {h}
-                                  </span>
-                                ))}
-                              </div>
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td className="font-extrabold text-forest">{d.total}</td>
-                        </tr>
-                      );
-                    })}
-                    {!allDivisionsStatus.length && (
-                      <tr>
-                        <td colSpan={3} className="py-8 text-center text-sm text-slate-400">
-                          {loading ? "Loading division status..." : "No division records yet."}
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
+          <DivisionsOverviewPanels
+            divisions={allDivisionsStatus}
+            myDivision={myDivision}
+            selectedDivision={activeInspectedDivision}
+            loading={loading}
+            showResetButton={!isViewingOwnScope}
+            onResetSelection={() => setInspectedDivision("my")}
+            onSelectDivision={(divName, isOwn) => {
+              setInspectedDivision(isOwn ? "my" : divName);
+              if (isSubUser) setShowOtherZones(true);
+            }}
+          />
 
           <div className="card p-6">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
