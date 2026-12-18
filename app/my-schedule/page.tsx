@@ -790,8 +790,8 @@ export default function MyScheduleAndDutiesPage() {
 
       {/* Duties & Mentored Teams */}
       <div className="grid gap-5 lg:grid-cols-2">
-        <div className="card overflow-hidden">
-          <div className="flex items-center gap-2.5 border-b border-[#e8eeea] px-6 py-4">
+        <div className="card overflow-hidden min-w-0">
+          <div className="flex items-center gap-2.5 border-b border-[#e8eeea] px-4 py-4 sm:px-6">
             <BriefcaseBusiness size={18} className="text-gold" />
             <div>
               <h2 className="text-base font-bold text-slate-900">
@@ -824,8 +824,8 @@ export default function MyScheduleAndDutiesPage() {
           </div>
         </div>
 
-        <div className="card overflow-hidden">
-            <div className="flex items-center justify-between gap-2 border-b border-[#e8eeea] px-6 py-4">
+        <div className="card overflow-hidden min-w-0">
+            <div className="flex items-center justify-between gap-2 border-b border-[#e8eeea] px-4 py-4 sm:px-6">
               <div className="flex items-center gap-2.5">
                 <UsersRound size={18} className="text-forest" />
                 <div>

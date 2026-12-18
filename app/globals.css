@@ -10,8 +10,11 @@
   box-sizing: border-box;
 }
 
+html,
 body {
   margin: 0;
+  max-width: 100%;
+  overflow-x: clip;
   background: #f6f8f6;
   color: #132520;
   font-family: var(--font-anek), system-ui, -apple-system, sans-serif;
@@ -21,7 +24,7 @@ body {
 
 @layer components {
   .input {
-    @apply w-full rounded-xl border border-[#d9e2dd] bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all duration-150;
+    @apply w-full min-w-0 max-w-full rounded-xl border border-[#d9e2dd] bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all duration-150;
   }
 
   .input:focus {

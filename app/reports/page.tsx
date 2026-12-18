@@ -376,14 +376,14 @@ export default function Reports() {
       </div>
 
       {/* Student Report Filters */}
-      <div className="card p-4 flex flex-wrap items-center gap-2.5">
-        <div className="flex flex-1 min-w-[200px] items-center gap-2 rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-2">
+      <div className="card p-4 grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-center">
+        <div className="col-span-2 flex sm:flex-1 min-w-0 items-center gap-2 rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-2">
           <Search size={14} className="text-slate-400 shrink-0" />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter students by name, ID, mobile, institution..."
-            className="w-full bg-transparent text-xs text-slate-800 placeholder:text-slate-400 outline-none"
+            className="w-full min-w-0 bg-transparent text-xs text-slate-800 placeholder:text-slate-400 outline-none"
           />
         </div>
 
@@ -394,7 +394,7 @@ export default function Reports() {
               setDivisionFilter(e.target.value);
               setZoneFilter("all");
             }}
-            className="input w-auto text-xs font-semibold"
+            className="input w-full sm:w-auto text-xs font-semibold"
           >
             <option value="all">All Divisions</option>
             {divisionOptions.map((d) => (
@@ -408,7 +408,7 @@ export default function Reports() {
         <select
           value={zoneFilter}
           onChange={(e) => setZoneFilter(e.target.value)}
-          className="input w-auto text-xs font-semibold"
+          className="input w-full sm:w-auto text-xs font-semibold"
         >
           <option value="all">All Zones</option>
           {zoneOptions.map((z) => (
@@ -422,7 +422,7 @@ export default function Reports() {
         <select
           value={genderFilter}
           onChange={(e) => setGenderFilter(e.target.value)}
-          className="input w-auto text-xs font-semibold"
+          className="input w-full sm:w-auto text-xs font-semibold"
         >
           <option value="all">All Genders</option>
           <option value="MALE">MALE</option>
@@ -432,7 +432,7 @@ export default function Reports() {
         <select
           value={gradeFilter}
           onChange={(e) => setGradeFilter(e.target.value)}
-          className="input w-auto text-xs font-semibold"
+          className="input w-full sm:w-auto text-xs font-semibold"
         >
           <option value="all">All Classes</option>
           <option value="7TH">7TH</option>

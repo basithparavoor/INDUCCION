@@ -1443,12 +1443,12 @@ export default function Attendance() {
 
           {/* Scanner & Period / Session Cards */}
           <div className="grid gap-5 lg:grid-cols-2">
-            <div className="card p-6">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-mint-soft text-forest">
+            <div className="card min-w-0 p-4 sm:p-6">
+              <div className="flex items-start gap-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-mint-soft text-forest">
                   <QrCode size={18} />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h2 className="text-sm font-bold text-slate-900">
                     {mode === "arrival"
                       ? "QR Camp Arrival Check-In"
@@ -1461,10 +1461,10 @@ export default function Attendance() {
                   </p>
                 </div>
               </div>
-              <form onSubmit={scan} className="mt-4 flex flex-wrap sm:flex-nowrap gap-2.5">
+              <form onSubmit={scan} className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
                 <input
                   ref={qrInputRef}
-                  className="input font-mono min-w-0 flex-1"
+                  className="input w-full font-mono sm:min-w-0 sm:flex-1"
                   value={qr}
                   onChange={(e) => setQr(e.target.value)}
                   placeholder="IND26-B0001 / IND26-G0001"
@@ -1472,56 +1472,58 @@ export default function Attendance() {
                     mode === "arrival" ? !canManageArrival : !canMarkSelectedPeriod
                   }
                 />
-                <button
-                  type="submit"
-                  disabled={
-                    mode === "arrival" ? !canManageArrival : !canMarkSelectedPeriod
-                  }
-                  className="btn whitespace-nowrap"
-                >
-                  {mode === "arrival" ? "Mark Arrived" : "Mark Present"}
-                </button>
-                <button
-                  type="button"
-                  disabled={
-                    mode === "arrival" ? !canManageArrival : !canMarkSelectedPeriod
-                  }
-                  onClick={() => {
-                    unlockScanAudio();
-                    setCamScanFeedback(null);
-                    setCameraOpen(true);
-                  }}
-                  className="btn-secondary whitespace-nowrap"
-                  title="Scan student ID QR code using device camera"
-                >
-                  <Camera size={16} /> Scan Phone QR
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    unlockScanAudio();
-                    setScanAudioVoice((v) => !v);
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition whitespace-nowrap ${
-                    scanAudioVoice
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                      : "border-slate-200 bg-slate-50 text-slate-500"
-                  }`}
-                  title="Toggle beep & read student name aloud on QR scan"
-                >
-                  {scanAudioVoice ? <Volume2 size={15} /> : <VolumeX size={15} />}
-                  <span className="hidden sm:inline">{scanAudioVoice ? "Voice ON" : "Muted"}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap shrink-0">
+                  <button
+                    type="submit"
+                    disabled={
+                      mode === "arrival" ? !canManageArrival : !canMarkSelectedPeriod
+                    }
+                    className="btn flex-1 sm:flex-initial text-xs sm:text-sm whitespace-nowrap"
+                  >
+                    {mode === "arrival" ? "Mark Arrived" : "Mark Present"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      mode === "arrival" ? !canManageArrival : !canMarkSelectedPeriod
+                    }
+                    onClick={() => {
+                      unlockScanAudio();
+                      setCamScanFeedback(null);
+                      setCameraOpen(true);
+                    }}
+                    className="btn-secondary flex-1 sm:flex-initial text-xs sm:text-sm whitespace-nowrap"
+                    title="Scan student ID QR code using device camera"
+                  >
+                    <Camera size={15} /> Scan Phone QR
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockScanAudio();
+                      setScanAudioVoice((v) => !v);
+                    }}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-semibold transition whitespace-nowrap ${
+                      scanAudioVoice
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                        : "border-slate-200 bg-slate-50 text-slate-500"
+                    }`}
+                    title="Toggle beep & read student name aloud on QR scan"
+                  >
+                    {scanAudioVoice ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                    <span>{scanAudioVoice ? "Voice ON" : "Muted"}</span>
+                  </button>
+                </div>
               </form>
             </div>
 
-            <div className="card p-6 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-800">
+            <div className="card min-w-0 p-4 sm:p-6 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-800">
                     <ClipboardCheck size={18} />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <h2 className="text-sm font-bold text-slate-900">
                       Team Period & Teacher Assignment
                     </h2>
@@ -1533,7 +1535,7 @@ export default function Attendance() {
               </div>
 
               <select
-                className="input text-xs font-semibold"
+                className="input w-full min-w-0 max-w-full text-xs font-semibold"
                 value={visiblePeriods.length || canUseCustomSession ? selectedPeriodId : ""}
                 onChange={(e) => setSelectedPeriodId(e.target.value)}
               >
@@ -1641,7 +1643,7 @@ export default function Attendance() {
                     )}
                   </div>
                 </div>
-              ) : (
+              ) : canUseCustomSession ? (
                 <>
                   <input
                     className="input"
@@ -1666,14 +1668,18 @@ export default function Attendance() {
                     ))}
                   </div>
                 </>
+              ) : (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-3 text-xs text-amber-900">
+                  No attendance-required periods are assigned to you yet. Assigned periods will appear automatically once configured.
+                </div>
               )}
             </div>
           </div>
 
           {/* Register Table */}
-          <div className="card overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8eeea] px-5 py-3.5">
-              <div className="flex flex-wrap items-center gap-2.5">
+          <div className="card overflow-hidden min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8eeea] px-4 py-3.5 sm:px-5">
+              <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                 <div className="font-bold text-sm text-slate-900">
                   {mode === "arrival"
                     ? "Camp arrival check-in list"
@@ -1701,11 +1707,11 @@ export default function Attendance() {
                     </button>
                   )}
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="flex items-center gap-2 rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-1.5">
-                  <Search size={14} className="text-slate-400" />
+              <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center">
+                <div className="col-span-2 flex items-center gap-2 rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-1.5 min-w-0 sm:w-52">
+                  <Search size={14} className="text-slate-400 shrink-0" />
                   <input
-                    className="bg-transparent text-xs outline-none placeholder:text-slate-400"
+                    className="w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-slate-400"
                     placeholder="Filter student or ID..."
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
@@ -1715,7 +1721,7 @@ export default function Attendance() {
                 <select
                   value={attStatusFilter}
                   onChange={(e) => setAttStatusFilter(e.target.value)}
-                  className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+                  className="w-full sm:w-auto min-w-0 rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
                 >
                   <option value="all">
                     {mode === "arrival" ? "All Arrival Statuses" : "All Statuses"}
@@ -1743,7 +1749,7 @@ export default function Attendance() {
                     <select
                       value={teamFilter}
                       onChange={(e) => setTeamFilter(e.target.value)}
-                      className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+                      className="w-full sm:w-auto min-w-0 rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
                     >
                       <option value="all">
                         {isFullAttendanceAdmin ? "All Teams" : "All My Teams"}
@@ -1766,7 +1772,7 @@ export default function Attendance() {
                   <select
                     value={divisionFilter}
                     onChange={(e) => setDivisionFilter(e.target.value)}
-                    className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+                    className="w-full sm:w-auto min-w-0 rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
                   >
                     <option value="all">All Divisions</option>
                     {divisionOptions.map((d) => (
@@ -1780,7 +1786,7 @@ export default function Attendance() {
                 <select
                   value={genderFilter}
                   onChange={(e) => setGenderFilter(e.target.value)}
-                  className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+                  className="w-full sm:w-auto min-w-0 rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
                 >
                   <option value="all">All Genders</option>
                   <option value="MALE">MALE</option>

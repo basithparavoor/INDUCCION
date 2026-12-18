@@ -1081,7 +1081,7 @@ export default function DivisionsPage() {
       {/* Chart + Division Table */}
       {!isScopedDivOrZone ? (
         <div className="grid gap-6 xl:grid-cols-5">
-          <div className="card p-6 xl:col-span-2">
+          <div className="card min-w-0 p-4 sm:p-6 xl:col-span-2">
             <h2 className="text-base font-bold text-slate-900">
               Registrations by Division
             </h2>
@@ -1110,8 +1110,8 @@ export default function DivisionsPage() {
             </div>
           </div>
 
-          <div className="card overflow-hidden xl:col-span-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8eeea] px-6 py-4">
+          <div className="card overflow-hidden min-w-0 xl:col-span-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8eeea] px-4 py-4 sm:px-6">
               <div>
                 <h2 className="text-base font-bold text-slate-900">Division Breakdown</h2>
                 <p className="text-xs text-slate-500">

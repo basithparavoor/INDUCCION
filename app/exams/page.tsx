@@ -1997,7 +1997,7 @@ export default function FinalExamsAndVivaPage() {
 
                     <div className="flex flex-wrap gap-2">
                       <input
-                        className="input py-1.5 text-xs flex-1"
+                        className="input py-1.5 text-xs w-full min-w-0 sm:flex-1"
                         placeholder="Viva remarks (optional)"
                         value={d.remarks}
                         onChange={(e) =>

@@ -1398,9 +1398,9 @@ export default function Dashboard() {
 
         <div className="grid gap-6 xl:grid-cols-5">
           {/* Assigned Periods & Morning Walks */}
-          <div className="card overflow-hidden xl:col-span-3">
-            <div className="flex items-center justify-between border-b border-[#eaf0ec] px-6 py-4">
-              <div>
+          <div className="card overflow-hidden min-w-0 xl:col-span-3">
+            <div className="flex items-center justify-between gap-2 border-b border-[#eaf0ec] px-4 py-4 sm:px-6">
+              <div className="min-w-0">
                 <h2 className="text-base font-bold text-slate-900">
                   My Assigned Periods &amp; Sessions
                 </h2>
@@ -1408,7 +1408,7 @@ export default function Dashboard() {
                   Classes, walks, and monitoring sessions assigned to you
                 </p>
               </div>
-              <Link href="/my-schedule" className="text-xs font-semibold text-forest hover:underline">
+              <Link href="/my-schedule" className="shrink-0 text-xs font-semibold text-forest hover:underline">
                 Full view →
               </Link>
             </div>
@@ -1416,8 +1416,8 @@ export default function Dashboard() {
               {teacherData.periods.map((p) => {
                 const tm = p.team_id ? teamById.get(p.team_id) : null;
                 return (
-                  <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
-                    <div>
+                  <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
+                    <div className="min-w-0">
                       <div className="font-bold text-sm text-slate-900">
                         {p.subject && p.subject !== p.period_name
                           ? `${p.period_name} · ${p.subject}`
@@ -1471,9 +1471,9 @@ export default function Dashboard() {
           </div>
 
           {/* Assigned Students + Sick Alerts */}
-          <div className="card overflow-hidden xl:col-span-2">
-            <div className="flex items-center justify-between border-b border-[#eaf0ec] px-6 py-4">
-              <div>
+          <div className="card overflow-hidden min-w-0 xl:col-span-2">
+            <div className="flex items-center justify-between gap-2 border-b border-[#eaf0ec] px-4 py-4 sm:px-6">
+              <div className="min-w-0">
                 <h2 className="text-base font-bold text-slate-900">
                   Assigned Students ({teacherData.assignedStudents.length})
                 </h2>
@@ -1481,7 +1481,7 @@ export default function Dashboard() {
                   Only students in your assigned classes/teams
                 </p>
               </div>
-              <Link href="/attendance" className="text-xs font-semibold text-forest hover:underline">
+              <Link href="/attendance" className="shrink-0 text-xs font-semibold text-forest hover:underline">
                 Attendance →
               </Link>
             </div>

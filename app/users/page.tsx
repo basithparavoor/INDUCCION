@@ -2594,7 +2594,7 @@ export default function UsersPage() {
                     value={credPasswordInput}
                     onChange={(e) => handleCredPasswordInputChange(e.target.value)}
                     placeholder="Type existing password or set a new one..."
-                    className="input flex-1 min-w-[170px] py-1.5 font-mono text-xs"
+                    className="input w-full sm:w-auto sm:flex-1 py-1.5 font-mono text-xs"
                   />
                   {isSuperAdmin && serverApiReady && credModal.id && (
                     <button
@@ -2713,9 +2713,9 @@ export default function UsersPage() {
                   </div>
                 </div>
 
-                <form onSubmit={addZoneForHead} className="flex gap-2">
+                <form onSubmit={addZoneForHead} className="flex flex-wrap sm:flex-nowrap gap-2">
                   <input
-                    className="input flex-1 text-sm"
+                    className="input w-full sm:min-w-0 sm:flex-1 text-sm"
                     placeholder="Enter zone name (e.g. North Zone)"
                     value={newZoneInput}
                     onChange={(e) => setNewZoneInput(e.target.value)}

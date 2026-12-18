@@ -451,7 +451,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         />
       )}
 
-      <main className="min-w-0 flex-1">
+      <main className="min-w-0 flex-1 overflow-x-clip">
         <div className="sticky top-0 z-30">
           {isViewingAsUser && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-950 shadow-sm md:px-8">
@@ -583,7 +583,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           </header>
         </div>
 
-        <div className="mx-auto max-w-[1440px] p-5 md:p-8">{children}</div>
+        <div className="mx-auto max-w-[1440px] p-3.5 sm:p-6 md:p-8">{children}</div>
       </main>
 
       <ShortcutsModal

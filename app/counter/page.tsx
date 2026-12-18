@@ -976,13 +976,13 @@ export default function ArrivalFeeCounterPage() {
       )}
 
       {/* QR Instant Check-In Bar */}
-      <div className="card p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+      <div className="card min-w-0 p-4 sm:p-5 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-mint-soft text-forest shrink-0">
               <QrCode size={20} />
             </div>
-            <div>
+            <div className="min-w-0">
               <h2 className="text-sm font-bold text-slate-900">
                 Quick QR / Registration ID Check-In
               </h2>
@@ -992,45 +992,47 @@ export default function ArrivalFeeCounterPage() {
             </div>
           </div>
 
-          <form onSubmit={handleQrScan} className="flex flex-1 flex-wrap sm:flex-nowrap max-w-2xl gap-2">
+          <form onSubmit={handleQrScan} className="flex w-full flex-col gap-2 sm:flex-row sm:items-center lg:flex-1 max-w-2xl">
             <input
               ref={qrInputRef}
-              className="input font-mono min-w-0 flex-1"
+              className="input w-full font-mono sm:min-w-0 sm:flex-1"
               value={qrInput}
               onChange={(e) => setQrInput(e.target.value)}
               placeholder="Scan QR or type IND26-B0001..."
             />
-            <button type="submit" className="btn whitespace-nowrap">
-              {fastAutoCheckIn ? "Scan & Check In" : "Open Student"}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                unlockScanAudio();
-                setCamScanFeedback(null);
-                setCameraOpen(true);
-              }}
-              className="btn-secondary whitespace-nowrap"
-              title="Open phone/webcam QR scanner"
-            >
-              <Camera size={15} /> Scan Camera
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                unlockScanAudio();
-                setScanAudioVoice((v) => !v);
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition whitespace-nowrap ${
-                scanAudioVoice
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                  : "border-slate-200 bg-slate-50 text-slate-500"
-              }`}
-              title="Toggle beep & read student name aloud"
-            >
-              {scanAudioVoice ? <Volume2 size={15} /> : <VolumeX size={15} />}
-              <span className="hidden sm:inline">{scanAudioVoice ? "Voice ON" : "Muted"}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap shrink-0">
+              <button type="submit" className="btn flex-1 sm:flex-initial text-xs sm:text-sm whitespace-nowrap">
+                {fastAutoCheckIn ? "Scan & Check In" : "Open Student"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  unlockScanAudio();
+                  setCamScanFeedback(null);
+                  setCameraOpen(true);
+                }}
+                className="btn-secondary flex-1 sm:flex-initial text-xs sm:text-sm whitespace-nowrap"
+                title="Open phone/webcam QR scanner"
+              >
+                <Camera size={15} /> Scan Camera
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  unlockScanAudio();
+                  setScanAudioVoice((v) => !v);
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-semibold transition whitespace-nowrap ${
+                  scanAudioVoice
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                    : "border-slate-200 bg-slate-50 text-slate-500"
+                }`}
+                title="Toggle beep & read student name aloud"
+              >
+                {scanAudioVoice ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                <span>{scanAudioVoice ? "Voice ON" : "Muted"}</span>
+              </button>
+            </div>
           </form>
         </div>
 
@@ -1055,9 +1057,9 @@ export default function ArrivalFeeCounterPage() {
       </div>
 
       {/* Directory & Filters */}
-      <div className="card overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8eeea] px-5 py-3.5">
-          <div className="flex flex-1 min-w-[200px] items-center gap-2">
+      <div className="card overflow-hidden min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8eeea] px-4 py-3.5 sm:px-5">
+          <div className="flex w-full sm:w-auto sm:flex-1 min-w-0 items-center gap-2">
             <Search size={15} className="text-slate-400 shrink-0" />
             <input
               className="w-full bg-transparent text-sm text-slate-800 placeholder:text-slate-400 outline-none"
