@@ -28,6 +28,8 @@ import {
   Check,
   Utensils,
   UserCheck,
+  Footprints,
+  CopyPlus,
 } from "lucide-react";
 
 const NON_TEACHING_PRESETS = [
@@ -65,7 +67,13 @@ type TeamRow = {
   name: string;
 };
 
-type SessionKind = "team" | "joint" | "mentor_activity" | "counter_staff" | "non_teaching";
+type SessionKind =
+  | "team"
+  | "joint"
+  | "mentor_activity"
+  | "morning_walk"
+  | "counter_staff"
+  | "non_teaching";
 
 type SessionRow = {
   id: string;
@@ -97,8 +105,81 @@ function getSessionKind(s: SessionRow): SessionKind {
   if (s.session_kind === "counter_staff") return "counter_staff";
   if (s.session_kind === "non_teaching") return "non_teaching";
   if (s.session_kind === "mentor_activity") return "mentor_activity";
+  if (s.session_kind === "morning_walk") return "morning_walk";
   if (s.session_kind === "joint" || s.is_joint) return "joint";
   return "team";
+}
+
+const DEFAULT_WALK_FROM = "TGI MAIN CAMPUS";
+const WALK_PLACE_CHIPS = [
+  "TGI GROUND CHOUMINI",
+  "Choumini Junction",
+  "Riverside Walk",
+  "Campus Hilltop",
+];
+
+function parseWalkRoute(venue: string | null | undefined): { from: string; to: string } {
+  const raw = (venue || "").trim();
+  if (!raw) return { from: DEFAULT_WALK_FROM, to: "" };
+  const sep = raw.includes("→") ? "→" : raw.includes("->") ? "->" : null;
+  if (!sep) return { from: DEFAULT_WALK_FROM, to: raw };
+  const idx = raw.indexOf(sep);
+  return {
+    from: raw.slice(0, idx).trim() || DEFAULT_WALK_FROM,
+    to: raw.slice(idx + sep.length).trim(),
+  };
+}
+
+function formatWalkVenue(from: string, to: string): string {
+  const f = from.trim() || DEFAULT_WALK_FROM;
+  const t = to.trim();
+  return t ? `${f} → ${t}` : f;
+}
+
+function parseWalkNotes(raw: string | null | undefined): {
+  hasNasweeha: boolean;
+  nasweehaTopic: string;
+  extraNotes: string;
+} {
+  const lines = (raw || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  let hasNasweeha = false;
+  let nasweehaTopic = "";
+  const rest: string[] = [];
+  for (const line of lines) {
+    const low = line.toLowerCase();
+    if (low.startsWith("nasweeha after walk:") || low.startsWith("nasweeha:")) {
+      hasNasweeha = true;
+      nasweehaTopic = line.slice(line.indexOf(":") + 1).trim();
+    } else if (
+      low === "small nasweeha after the walk" ||
+      low === "includes small nasweeha after the walk"
+    ) {
+      hasNasweeha = true;
+    } else {
+      rest.push(line);
+    }
+  }
+  return { hasNasweeha, nasweehaTopic, extraNotes: rest.join("\n") };
+}
+
+function buildWalkNotes(
+  hasNasweeha: boolean,
+  nasweehaTopic: string,
+  extraNotes: string
+): string | null {
+  const parts: string[] = [];
+  if (hasNasweeha) {
+    parts.push(
+      nasweehaTopic.trim()
+        ? `Nasweeha after walk: ${nasweehaTopic.trim()}`
+        : "Small Nasweeha after the walk"
+    );
+  }
+  if (extraNotes.trim()) parts.push(extraNotes.trim());
+  return parts.join("\n") || null;
 }
 
 type PeriodSummary = {
@@ -185,6 +266,10 @@ export default function Schedule() {
   const [teacherSearch, setTeacherSearch] = useState("");
   const [showAllCounterCandidates, setShowAllCounterCandidates] = useState(false);
   const [leadNameOverride, setLeadNameOverride] = useState("");
+  const [walkFrom, setWalkFrom] = useState(DEFAULT_WALK_FROM);
+  const [walkTo, setWalkTo] = useState("");
+  const [hasNasweeha, setHasNasweeha] = useState(true);
+  const [nasweehaTopic, setNasweehaTopic] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -302,7 +387,7 @@ export default function Schedule() {
       return;
     }
 
-    if (kind === "non_teaching") {
+    if (kind === "non_teaching" || kind === "morning_walk") {
       const tIds = (saved.joint_teacher_ids || []).filter(Boolean);
       const computedNames = tIds
         .map((id) => allUsersMap.get(id)?.full_name)
@@ -506,6 +591,10 @@ export default function Schedule() {
     setTeacherSearch("");
     setShowAllCounterCandidates(false);
     setLeadNameOverride("");
+    setWalkFrom(DEFAULT_WALK_FROM);
+    setWalkTo("");
+    setHasNasweeha(true);
+    setNasweehaTopic("");
     setNotes("");
     setEditCounterDesks(counterDesks.slice(0, 2).map((d) => ({ ...d })));
     setModalOpen(true);
@@ -513,6 +602,8 @@ export default function Schedule() {
 
   const openEditModal = (s: SessionRow) => {
     const k = getSessionKind(s);
+    const parsedRoute = parseWalkRoute(s.venue);
+    const parsedWalkNotes = parseWalkNotes(s.notes);
     setEditingSession(s);
     setTitle(s.title);
     setSessionDate(s.session_date);
@@ -521,11 +612,38 @@ export default function Schedule() {
     setSessionKind(k);
     setAttendanceRequired(s.attendance_required !== false);
     setVenue(s.venue || "");
+    setWalkFrom(parsedRoute.from);
+    setWalkTo(k === "morning_walk" ? parsedRoute.to : "");
+    setHasNasweeha(k === "morning_walk" ? parsedWalkNotes.hasNasweeha || !s.notes : true);
+    setNasweehaTopic(k === "morning_walk" ? parsedWalkNotes.nasweehaTopic : "");
     setJointTeacherIds(Array.isArray(s.joint_teacher_ids) ? s.joint_teacher_ids : []);
     setTeacherSearch("");
     setShowAllCounterCandidates(false);
     setLeadNameOverride(s.lead_name || "");
-    setNotes(s.notes || "");
+    setNotes(k === "morning_walk" ? parsedWalkNotes.extraNotes : s.notes || "");
+    setEditCounterDesks(counterDesks.slice(0, 2).map((d) => ({ ...d })));
+    setModalOpen(true);
+  };
+
+  const openCloneWalkNextDay = (s: SessionRow) => {
+    const parsedRoute = parseWalkRoute(s.venue);
+    setEditingSession(null);
+    setTitle(s.title || "MORNING WALK");
+    setSessionDate(addDaysIso(s.session_date, 1));
+    setStartTime(s.start_time ? s.start_time.slice(0, 5) : "06:00");
+    setEndTime(s.end_time ? s.end_time.slice(0, 5) : "06:40");
+    setSessionKind("morning_walk");
+    setAttendanceRequired(s.attendance_required === true);
+    setVenue("");
+    setWalkFrom(parsedRoute.from || DEFAULT_WALK_FROM);
+    setWalkTo("");
+    setHasNasweeha(true);
+    setNasweehaTopic("");
+    setJointTeacherIds([]);
+    setTeacherSearch("");
+    setShowAllCounterCandidates(false);
+    setLeadNameOverride("");
+    setNotes("");
     setEditCounterDesks(counterDesks.slice(0, 2).map((d) => ({ ...d })));
     setModalOpen(true);
   };
@@ -542,11 +660,17 @@ export default function Schedule() {
     });
   };
 
-  const saveSession = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const persistSession = async (advanceNextWalkDay = false) => {
     if (!title.trim() || !sessionDate) return;
     if (startTime && endTime && endTime === startTime) {
       setFeedback({ type: "err", text: "Start time and end time cannot be the same." });
+      return;
+    }
+    if (sessionKind === "morning_walk" && !walkTo.trim()) {
+      setFeedback({
+        type: "err",
+        text: "Please enter the destination / selected place for this day's Morning Walk.",
+      });
       return;
     }
 
@@ -573,6 +697,9 @@ export default function Schedule() {
       .filter(Boolean)
       .join(" · ");
 
+    const walkRouteLabel = formatWalkVenue(walkFrom, walkTo);
+    const walkCombinedNotes = buildWalkNotes(hasNasweeha, nasweehaTopic, notes);
+
     const payload =
       sessionKind === "joint"
         ? {
@@ -587,6 +714,20 @@ export default function Schedule() {
             joint_teacher_ids: jointTeacherIds,
             lead_name: leadNameOverride.trim() || teacherNames || null,
             notes: notes.trim() || null,
+          }
+        : sessionKind === "morning_walk"
+        ? {
+            title: title.trim(),
+            session_date: sessionDate,
+            start_time: startTime || "06:00",
+            end_time: endTime || "06:40",
+            is_joint: true,
+            session_kind: "morning_walk",
+            attendance_required: attendanceRequired,
+            venue: walkRouteLabel,
+            joint_teacher_ids: jointTeacherIds,
+            lead_name: leadNameOverride.trim() || teacherNames || null,
+            notes: walkCombinedNotes,
           }
         : sessionKind === "mentor_activity"
         ? {
@@ -701,6 +842,23 @@ export default function Schedule() {
     }
 
     setSaving(false);
+    if (advanceNextWalkDay && sessionKind === "morning_walk") {
+      setEditingSession(null);
+      setSessionDate(addDaysIso(sessionDate, 1));
+      setWalkTo("");
+      setJointTeacherIds([]);
+      setLeadNameOverride("");
+      setNasweehaTopic("");
+      setTeacherSearch("");
+      setNotes("");
+      setFeedback({
+        type: "ok",
+        text: `Saved Morning Walk for ${sessionDate} (${walkRouteLabel}). Now enter destination & Usthad for ${addDaysIso(sessionDate, 1)}.`,
+      });
+      await loadData();
+      return;
+    }
+
     setModalOpen(false);
     setFeedback({
       type: "ok",
@@ -709,6 +867,8 @@ export default function Schedule() {
           ? `${editingSession ? "Updated" : "Added"} Counter Staff session "${title.trim()}" for all students before teaming.`
           : sessionKind === "non_teaching"
           ? `${editingSession ? "Updated" : "Added"} schedule block "${title.trim()}".`
+          : sessionKind === "morning_walk"
+          ? `${editingSession ? "Updated" : "Created"} Morning Walk "${title.trim()}" (${walkRouteLabel})${hasNasweeha ? " with Short Nasweeha" : ""}.`
           : sessionKind === "mentor_activity"
           ? `${editingSession ? "Updated" : "Created"} Team Activity / Ground "${title.trim()}" — Team Mentors take own-team attendance at ${venue.trim() || "Joint Venue"}.`
           : sessionKind === "joint"
@@ -716,6 +876,11 @@ export default function Schedule() {
           : `${editingSession ? "Updated" : "Created"} Session "${title.trim()}" & synced periods for all ${teams.length} team${teams.length === 1 ? "" : "s"}. Assign teachers, subjects & venues in Periods & Teachers.`,
     });
     await loadData();
+  };
+
+  const saveSession = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await persistSession(false);
   };
 
   const confirmDelete = async () => {
@@ -746,6 +911,7 @@ export default function Schedule() {
         return (
           k !== "non_teaching" &&
           k !== "counter_staff" &&
+          k !== "morning_walk" &&
           (periodsBySession.get(s.id) || []).length === 0
         );
       }).length,
@@ -758,6 +924,7 @@ export default function Schedule() {
       return (
         k !== "non_teaching" &&
         k !== "counter_staff" &&
+        k !== "morning_walk" &&
         (periodsBySession.get(s.id) || []).length === 0
       );
     });
@@ -832,6 +999,7 @@ export default function Schedule() {
         const k = getSessionKind(r);
         if (k === "counter_staff") return "Counter Staff · All Students (Before Teaming)";
         if (k === "non_teaching") return "Non-Teaching (Meal / Prayer / Activity)";
+        if (k === "morning_walk") return "Morning Walk & Nasweeha";
         if (k === "mentor_activity") return "Team Activity / Ground (Team Mentors · Joint Venue)";
         return k === "joint" ? "Joint Session (All Teams)" : "Team-wise Periods";
       },
@@ -854,6 +1022,7 @@ export default function Schedule() {
           return v && v !== "Counter Staff" ? `Counter Staff (${v})` : "Counter Staff";
         }
         if (k === "non_teaching") return v ? `Monitor: ${v}` : "Non-teaching (Optional)";
+        if (k === "morning_walk") return v ? `Usthad: ${v}` : "Usthad TBA";
         if (k === "mentor_activity") return v && v !== "Team Mentors" ? `Team Mentors (${v})` : "Team Mentors (Own Team)";
         return k === "joint" ? v || "—" : "Per-team teachers in Periods";
       },
@@ -899,6 +1068,14 @@ export default function Schedule() {
         );
       });
   }, [users, accessSearch]);
+
+  const walkPlaceSuggestions = useMemo(() => {
+    const used = sessions
+      .filter((s) => getSessionKind(s) === "morning_walk")
+      .map((s) => parseWalkRoute(s.venue).to)
+      .filter(Boolean);
+    return Array.from(new Set([...used, ...WALK_PLACE_CHIPS]));
+  }, [sessions]);
 
   const filteredJointTeachers = useMemo(() => {
     const q = teacherSearch.trim().toLowerCase();
@@ -1090,6 +1267,7 @@ export default function Schedule() {
               <option value="all">All Session Types</option>
               <option value="team">Team-wise Sessions</option>
               <option value="joint">Joint Sessions</option>
+              <option value="morning_walk">Morning Walk &amp; Nasweeha</option>
               <option value="mentor_activity">Team Activity / Ground (Mentors)</option>
               <option value="counter_staff">Counter Staff (Before Teaming)</option>
               <option value="non_teaching">Non-Teaching (Meals / Prayer)</option>
@@ -1124,6 +1302,8 @@ export default function Schedule() {
                             ? "bg-teal-50 text-teal-800 border border-teal-200"
                             : getSessionKind(s) === "non_teaching"
                             ? "bg-sky-50 text-sky-800 border border-sky-200"
+                            : getSessionKind(s) === "morning_walk"
+                            ? "bg-orange-50 text-orange-800 border border-orange-200"
                             : getSessionKind(s) === "mentor_activity"
                             ? "bg-lime-50 text-lime-800 border border-lime-200"
                             : s.is_joint
@@ -1135,6 +1315,8 @@ export default function Schedule() {
                           ? "Counter Staff · Before Teaming"
                           : getSessionKind(s) === "non_teaching"
                           ? "Meal / Prayer / Break"
+                          : getSessionKind(s) === "morning_walk"
+                          ? "Morning Walk & Nasweeha"
                           : getSessionKind(s) === "mentor_activity"
                           ? "Ground / Activity · Team Mentors"
                           : s.is_joint
@@ -1159,6 +1341,16 @@ export default function Schedule() {
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
+                    {canCreate && getSessionKind(s) === "morning_walk" && (
+                      <button
+                        type="button"
+                        title="Plan Next Day Walk"
+                        onClick={() => openCloneWalkNextDay(s)}
+                        className="rounded-lg p-1.5 text-slate-500 hover:bg-orange-50 hover:text-orange-700"
+                      >
+                        <CopyPlus size={15} />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setViewingSession(s)}
@@ -1211,6 +1403,27 @@ export default function Schedule() {
                       <div>
                         Monitoring Teacher(s):{" "}
                         <strong className="text-forest">{s.lead_name}</strong>
+                      </div>
+                    )}
+                  </div>
+                ) : getSessionKind(s) === "morning_walk" ? (
+                  <div className="rounded-xl bg-[#f8faf9] p-3 text-xs space-y-1">
+                    <div>
+                      <span className="font-semibold text-slate-500">Route:</span>{" "}
+                      <span className="text-slate-800 font-semibold">
+                        {parseWalkRoute(s.venue).from} → {parseWalkRoute(s.venue).to || "Select place"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="font-semibold text-slate-500">Esteemed Usthad(s):</span>{" "}
+                      <span className="text-forest font-bold">{s.lead_name || "Assign Usthad"}</span>
+                    </div>
+                    {parseWalkNotes(s.notes).hasNasweeha && (
+                      <div className="text-[11px] font-medium text-orange-800">
+                        Short Nasweeha after walk
+                        {parseWalkNotes(s.notes).nasweehaTopic
+                          ? ` — ${parseWalkNotes(s.notes).nasweehaTopic}`
+                          : ""}
                       </div>
                     )}
                   </div>
@@ -1329,6 +1542,10 @@ export default function Schedule() {
                           <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-800">
                             <Utensils size={11} /> Meal / Prayer / Break
                           </span>
+                        ) : getSessionKind(s) === "morning_walk" ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-xs font-semibold text-orange-800">
+                            <Footprints size={11} /> Morning Walk &amp; Nasweeha
+                          </span>
                         ) : getSessionKind(s) === "mentor_activity" ? (
                           <span className="inline-flex items-center gap-1 rounded-full border border-lime-200 bg-lime-50 px-2.5 py-0.5 text-xs font-semibold text-lime-800">
                             <Users size={11} /> Ground / Activity (Mentors)
@@ -1364,6 +1581,20 @@ export default function Schedule() {
                         <span className="font-medium">{s.venue || "Registration Counter"}</span>
                       ) : getSessionKind(s) === "non_teaching" ? (
                         <span className="font-medium">{s.venue || "All Areas"}</span>
+                      ) : getSessionKind(s) === "morning_walk" ? (
+                        <div>
+                          <div className="font-semibold text-slate-900">
+                            {parseWalkRoute(s.venue).from} → {parseWalkRoute(s.venue).to || "Select place"}
+                          </div>
+                          {parseWalkNotes(s.notes).hasNasweeha && (
+                            <div className="text-[11px] font-medium text-orange-700">
+                              + Small Nasweeha
+                              {parseWalkNotes(s.notes).nasweehaTopic
+                                ? `: ${parseWalkNotes(s.notes).nasweehaTopic}`
+                                : ""}
+                            </div>
+                          )}
+                        </div>
                       ) : s.is_joint ? (
                         <span className="font-medium">{s.venue || "—"}</span>
                       ) : (
@@ -1393,6 +1624,15 @@ export default function Schedule() {
                         ) : (
                           <span className="text-slate-400">Non-teaching block</span>
                         )
+                      ) : getSessionKind(s) === "morning_walk" ? (
+                        <div>
+                          <div className="font-bold text-forest">
+                            {s.lead_name || "Assign Usthad"}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Daily Usthad · Walk &amp; Nasweeha
+                          </div>
+                        </div>
                       ) : getSessionKind(s) === "mentor_activity" ? (
                         <div>
                           <div className="font-bold text-forest">
@@ -1424,6 +1664,16 @@ export default function Schedule() {
                     </td>
                     <td className="sticky right-0 z-10 bg-white whitespace-nowrap shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                       <div className="flex items-center justify-end gap-1">
+                        {canCreate && getSessionKind(s) === "morning_walk" && (
+                          <button
+                            type="button"
+                            title="Plan Next Day Walk (same route start, new place & Usthad)"
+                            onClick={() => openCloneWalkNextDay(s)}
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-orange-50 hover:text-orange-700"
+                          >
+                            <CopyPlus size={15} />
+                          </button>
+                        )}
                         <button
                           type="button"
                           title="View details"
@@ -1578,6 +1828,11 @@ export default function Schedule() {
                       desc: "Not a class · Joint venue · Mentors mark own team",
                     },
                     {
+                      key: "morning_walk" as const,
+                      label: "Morning Walk & Nasweeha",
+                      desc: "TGI Campus → daily place · separate Usthad(s) + Nasweeha",
+                    },
+                    {
                       key: "counter_staff" as const,
                       label: "Counter Staff (Pre-Teaming)",
                       desc: "Held under Counter Staff · All students before teaming",
@@ -1593,9 +1848,22 @@ export default function Schedule() {
                       type="button"
                       onClick={() => {
                         setSessionKind(opt.key);
-                        if (opt.key === "non_teaching" || opt.key === "counter_staff") {
+                        if (opt.key === "morning_walk") {
+                          if (!title.trim()) setTitle("MORNING WALK");
+                          if (startTime === "09:00" && endTime === "10:00") {
+                            setStartTime("06:00");
+                            setEndTime("06:40");
+                          }
+                          if (!walkFrom.trim()) setWalkFrom(DEFAULT_WALK_FROM);
+                          setHasNasweeha(true);
                           setAttendanceRequired(false);
-                        } else if (sessionKind === "non_teaching" || sessionKind === "counter_staff") {
+                        } else if (opt.key === "non_teaching" || opt.key === "counter_staff") {
+                          setAttendanceRequired(false);
+                        } else if (
+                          sessionKind === "non_teaching" ||
+                          sessionKind === "counter_staff" ||
+                          sessionKind === "morning_walk"
+                        ) {
                           setAttendanceRequired(true);
                         }
                       }}
@@ -1855,6 +2123,128 @@ export default function Schedule() {
                   </div>
                 )}
 
+                {sessionKind === "morning_walk" && (
+                  <div className="space-y-3 pt-2 border-t border-[#e3eae6]">
+                    <div className="rounded-xl border border-orange-200 bg-orange-50 px-3.5 py-2.5 text-[11px] font-medium text-orange-900">
+                      <strong>Daily Morning Walk &amp; Short Nasweeha:</strong> Set this day&apos;s destination from <strong>{DEFAULT_WALK_FROM}</strong> and select the esteemed <strong>Usthad(s)</strong> leading the walk &amp; Nasweeha on <strong>{sessionDate}</strong>.
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        From Campus / Start
+                        <input
+                          className="input mt-1.5"
+                          value={walkFrom}
+                          onChange={(e) => setWalkFrom(e.target.value)}
+                          placeholder={DEFAULT_WALK_FROM}
+                        />
+                      </label>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Selected Destination / Place (Day&apos;s Route){" "}
+                        <span className="text-red-500">*</span>
+                        <input
+                          required={sessionKind === "morning_walk"}
+                          className="input mt-1.5"
+                          value={walkTo}
+                          onChange={(e) => setWalkTo(e.target.value)}
+                          placeholder="Enter destination (changes each day)..."
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {walkPlaceSuggestions.map((pChip) => (
+                        <button
+                          key={pChip}
+                          type="button"
+                          onClick={() => setWalkTo(pChip)}
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold border transition ${
+                            walkTo === pChip
+                              ? "border-forest bg-mint-soft text-forest"
+                              : "border-[#dce4df] bg-white text-slate-600 hover:bg-mint-soft"
+                          }`}
+                        >
+                          → {pChip}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <span className="text-xs font-semibold text-slate-700">
+                          Esteemed Usthad(s) for {sessionDate} ({jointTeacherIds.length} selected)
+                        </span>
+                        <input
+                          type="text"
+                          value={teacherSearch}
+                          onChange={(e) => setTeacherSearch(e.target.value)}
+                          placeholder="Search Usthad / staff..."
+                          className="rounded-full border border-[#d6e0da] bg-white px-3 py-1 text-[11px] outline-none w-40"
+                        />
+                      </div>
+
+                      <div className="max-h-36 overflow-y-auto rounded-xl border border-[#dce4df] bg-white divide-y divide-[#eef2ef]">
+                        {filteredJointTeachers.map((u) => {
+                          const checked = jointTeacherIds.includes(u.id);
+                          return (
+                            <button
+                              key={u.id}
+                              type="button"
+                              onClick={() => toggleJointTeacher(u.id)}
+                              className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition ${
+                                checked ? "bg-mint-soft text-forest font-semibold" : "hover:bg-slate-50 text-slate-700"
+                              }`}
+                            >
+                              <span>
+                                {u.full_name}{" "}
+                                <span className="text-[10px] opacity-70 capitalize">
+                                  ({u.role.replaceAll("_", " ")})
+                                </span>
+                              </span>
+                              {checked && <Check size={14} className="text-forest shrink-0" />}
+                            </button>
+                          );
+                        })}
+                        {!filteredJointTeachers.length && (
+                          <div className="p-3 text-center text-xs text-slate-400">
+                            No matching Usthad / staff accounts.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Usthad Name(s) Display / Guest Usthad
+                      <input
+                        className="input mt-1.5"
+                        value={leadNameOverride}
+                        onChange={(e) => setLeadNameOverride(e.target.value)}
+                        placeholder="Auto-filled from selected Usthad(s) or type guest Usthad name"
+                      />
+                    </label>
+
+                    <div className="rounded-xl border border-[#dce4df] bg-white p-3 space-y-2">
+                      <label className="flex items-center gap-2.5 cursor-pointer text-xs font-bold text-slate-800">
+                        <input
+                          type="checkbox"
+                          checked={hasNasweeha}
+                          onChange={(e) => setHasNasweeha(e.target.checked)}
+                          className="h-4 w-4 rounded border-slate-300 accent-forest"
+                        />
+                        Includes Small Nasweeha after the Walk
+                      </label>
+                      {hasNasweeha && (
+                        <input
+                          className="input py-1.5 text-xs"
+                          value={nasweehaTopic}
+                          onChange={(e) => setNasweehaTopic(e.target.value)}
+                          placeholder="Optional Nasweeha topic / speaker (e.g. Morning Adab by Usthad...)"
+                        />
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {sessionKind === "mentor_activity" && (
                   <div className="space-y-3 pt-2 border-t border-[#e3eae6]">
                     <div className="rounded-xl border border-lime-200 bg-lime-50 px-3.5 py-2.5 text-[11px] font-medium text-lime-900">
@@ -2064,7 +2454,7 @@ export default function Schedule() {
               </label>
             </div>
 
-            <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
+            <div className="flex flex-wrap shrink-0 items-center justify-end gap-2.5 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
               <button
                 type="button"
                 className="btn-secondary"
@@ -2072,11 +2462,23 @@ export default function Schedule() {
               >
                 Cancel
               </button>
+              {sessionKind === "morning_walk" && !editingSession && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => persistSession(true)}
+                  className="btn-secondary border-orange-300 text-orange-800 hover:bg-orange-50"
+                >
+                  <CopyPlus size={14} /> Save &amp; Add Next Day
+                </button>
+              )}
               <button type="submit" disabled={saving} className="btn">
                 {saving
                   ? "Saving & Syncing..."
                   : editingSession
-                  ? "Save & Sync Periods"
+                  ? "Save Changes"
+                  : sessionKind === "morning_walk"
+                  ? "Save Morning Walk"
                   : "Create Session"}
               </button>
             </div>
@@ -2121,6 +2523,8 @@ export default function Schedule() {
                       ? "Counter Staff Session — All Students (Before Teaming)"
                       : getSessionKind(viewingSession) === "non_teaching"
                       ? "Non-Teaching Schedule Block (Meal / Prayer / Break)"
+                      : getSessionKind(viewingSession) === "morning_walk"
+                      ? "Morning Walk & Short Nasweeha (Daily Route & Usthad)"
                       : getSessionKind(viewingSession) === "mentor_activity"
                       ? "Team Activity / Ground (Joint Venue · Team Mentors Take Own-Team Attendance)"
                       : viewingSession.is_joint
@@ -2154,6 +2558,32 @@ export default function Schedule() {
                       <div>
                         Monitoring Teacher(s):{" "}
                         <strong className="text-forest">{viewingSession.lead_name}</strong>
+                      </div>
+                    )}
+                  </>
+                )}
+                {getSessionKind(viewingSession) === "morning_walk" && (
+                  <>
+                    <div className="flex items-center gap-1.5">
+                      <MapPin size={13} className="text-slate-500" />
+                      Route:{" "}
+                      <strong>
+                        {parseWalkRoute(viewingSession.venue).from} →{" "}
+                        {parseWalkRoute(viewingSession.venue).to || "Select place"}
+                      </strong>
+                    </div>
+                    <div>
+                      Esteemed Usthad(s):{" "}
+                      <strong className="text-forest">
+                        {viewingSession.lead_name || "Not assigned yet"}
+                      </strong>
+                    </div>
+                    {parseWalkNotes(viewingSession.notes).hasNasweeha && (
+                      <div className="text-orange-800 font-semibold">
+                        Short Nasweeha after walk
+                        {parseWalkNotes(viewingSession.notes).nasweehaTopic
+                          ? ` — ${parseWalkNotes(viewingSession.notes).nasweehaTopic}`
+                          : ""}
                       </div>
                     )}
                   </>

@@ -22,6 +22,7 @@ import {
   FileText,
   Lock,
   UserCog,
+  Footprints,
 } from "lucide-react";
 
 function getNowIst() {
@@ -134,6 +135,7 @@ export default function MyScheduleAndDutiesPage() {
   const [periods, setPeriods] = useState<any[]>([]);
   const [counterSessions, setCounterSessions] = useState<any[]>([]);
   const [monitorSessions, setMonitorSessions] = useState<any[]>([]);
+  const [morningWalkSessions, setMorningWalkSessions] = useState<any[]>([]);
   const [counterDesks, setCounterDesks] = useState<any[]>([]);
   const [halls, setHalls] = useState<any[]>([]);
   const [desks, setDesks] = useState<any[]>([]);
@@ -211,7 +213,7 @@ export default function MyScheduleAndDutiesPage() {
       supabase
         .from("sessions")
         .select("id,title,session_date,start_time,end_time,venue,lead_name,notes,joint_teacher_ids,session_kind")
-        .eq("session_kind", "non_teaching")
+        .in("session_kind", ["non_teaching", "morning_walk"])
         .order("session_date", { ascending: true })
         .order("start_time", { ascending: true }),
       supabase.from("counter_desks").select("*").order("counter_code"),
@@ -236,10 +238,12 @@ export default function MyScheduleAndDutiesPage() {
       return targetRole === "registration" || targetCanUseCounter;
     });
 
-    const myMonitorSessions = (ms || []).filter((s: any) => {
+    const myNonTeaching = (ms || []).filter((s: any) => {
       const assignedIds = Array.isArray(s.joint_teacher_ids) ? s.joint_teacher_ids : [];
       return assignedIds.includes(effectiveUserId);
     });
+    const myMonitorSessions = myNonTeaching.filter((s: any) => s.session_kind === "non_teaching");
+    const myWalkSessions = myNonTeaching.filter((s: any) => s.session_kind === "morning_walk");
 
     setDuties(dt || []);
     setTeams(allTeams);
@@ -247,6 +251,7 @@ export default function MyScheduleAndDutiesPage() {
     setPeriods(assignedPeriods);
     setCounterSessions(myCounterSessions);
     setMonitorSessions(myMonitorSessions);
+    setMorningWalkSessions(myWalkSessions);
     setCounterDesks(!cdErr && Array.isArray(cd) ? cd : []);
     setHalls(hl || []);
     setDesks(dk || []);
@@ -556,6 +561,50 @@ export default function MyScheduleAndDutiesPage() {
                     Go to Counter →
                   </Link>
                 )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Morning Walk & Nasweeha Duties (Usthad Schedule) */}
+      {morningWalkSessions.length > 0 && (
+        <div className="card overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8eeea] px-6 py-4">
+            <div className="flex items-center gap-2.5">
+              <Footprints size={18} className="text-orange-700" />
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Morning Walk &amp; Nasweeha Duties ({morningWalkSessions.length})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Assigned walk route from TGI Main Campus and post-walk Nasweeha schedule
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="divide-y divide-[#eef2ef]">
+            {morningWalkSessions.map((mw) => (
+              <div
+                key={mw.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-6 py-4"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-sm text-slate-900">{mw.title}</span>
+                    <span className="rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-800">
+                      Esteemed Usthad · Walk &amp; Nasweeha
+                    </span>
+                  </div>
+                  <div className="mt-1 text-xs text-slate-600 font-mono">
+                    {mw.session_date} · {String(mw.start_time || "").slice(0, 5)}–
+                    {String(mw.end_time || "").slice(0, 5)} IST
+                    {mw.venue ? ` · Route: ${mw.venue}` : ""}
+                  </div>
+                  {mw.notes && (
+                    <div className="mt-1 text-xs font-medium text-orange-800">{mw.notes}</div>
+                  )}
+                </div>
               </div>
             ))}
           </div>
