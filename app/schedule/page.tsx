@@ -194,6 +194,7 @@ type PeriodSummary = {
   subject: string | null;
   is_joint: boolean;
   attendance_required?: boolean;
+  allow_team_mentor?: boolean;
 };
 
 function fmtTime(t: string | null | undefined) {
@@ -261,6 +262,7 @@ export default function Schedule() {
   const [endTime, setEndTime] = useState("10:00");
   const [sessionKind, setSessionKind] = useState<SessionKind>("team");
   const [attendanceRequired, setAttendanceRequired] = useState(true);
+  const [jointMentorAttendance, setJointMentorAttendance] = useState(false);
   const [venue, setVenue] = useState("");
   const [jointTeacherIds, setJointTeacherIds] = useState<string[]>([]);
   const [teacherSearch, setTeacherSearch] = useState("");
@@ -306,7 +308,7 @@ export default function Schedule() {
         .order("full_name"),
       supabase
         .from("camp_periods")
-        .select("id,session_id,team_id,teacher_id,teacher_ids,teacher_name,venue,subject,is_joint"),
+        .select("id,session_id,team_id,teacher_id,teacher_ids,teacher_name,venue,subject,is_joint,allow_team_mentor"),
       supabase.from("counter_desks").select("*").order("counter_code"),
     ]);
 
@@ -363,7 +365,8 @@ export default function Schedule() {
   const syncSessionToPeriods = async (
     saved: SessionRow,
     allTeams: TeamRow[],
-    allUsersMap: Map<string, StaffUser>
+    allUsersMap: Map<string, StaffUser>,
+    overrideJointAllowMentor?: boolean
   ) => {
     const sStart = saved.start_time || "09:00";
     const sEnd = saved.end_time || "10:00";
@@ -372,7 +375,7 @@ export default function Schedule() {
 
     const { data: existingRows } = await supabase
       .from("camp_periods")
-      .select("id,team_id,is_joint,subject")
+      .select("id,team_id,is_joint,subject,allow_team_mentor")
       .eq("session_id", saved.id);
 
     const existing = existingRows || [];
@@ -499,6 +502,12 @@ export default function Schedule() {
       }
 
       const existingJoint = existing.find((r) => r.team_id === null && r.is_joint);
+      const allowMentorDuty =
+        overrideJointAllowMentor !== undefined
+          ? overrideJointAllowMentor
+          : existingJoint
+          ? Boolean((existingJoint as any).allow_team_mentor)
+          : false;
       const jointPayload = {
         session_id: saved.id,
         team_id: null,
@@ -512,7 +521,7 @@ export default function Schedule() {
         teacher_id: tIds[0] || null,
         teacher_ids: tIds,
         teacher_name: finalLead,
-        allow_team_mentor: true,
+        allow_team_mentor: attReq ? allowMentorDuty : false,
         attendance_required: attReq,
         enforce_time_window: true,
       };
@@ -586,6 +595,7 @@ export default function Schedule() {
     setEndTime("10:00");
     setSessionKind("team");
     setAttendanceRequired(true);
+    setJointMentorAttendance(false);
     setVenue("");
     setJointTeacherIds([]);
     setTeacherSearch("");
@@ -609,8 +619,15 @@ export default function Schedule() {
     setSessionDate(s.session_date);
     setStartTime(s.start_time ? s.start_time.slice(0, 5) : "09:00");
     setEndTime(s.end_time ? s.end_time.slice(0, 5) : "10:00");
+    const linked = periodsBySession.get(s.id) || [];
+    const hasLinkedMentorDuty = linked.some((p) => Boolean(p.allow_team_mentor));
     setSessionKind(k);
     setAttendanceRequired(s.attendance_required !== false);
+    setJointMentorAttendance(
+      k === "joint" && s.attendance_required !== false
+        ? hasLinkedMentorDuty || /mentor/i.test(s.lead_name || "")
+        : false
+    );
     setVenue(s.venue || "");
     setWalkFrom(parsedRoute.from);
     setWalkTo(k === "morning_walk" ? parsedRoute.to : "");
@@ -829,7 +846,12 @@ export default function Schedule() {
     }
 
     try {
-      await syncSessionToPeriods(res.data as SessionRow, teams, userMap);
+      await syncSessionToPeriods(
+        res.data as SessionRow,
+        teams,
+        userMap,
+        sessionKind === "joint" ? attendanceRequired && jointMentorAttendance : undefined
+      );
     } catch (err: any) {
       setFeedback({
         type: "err",
@@ -1346,6 +1368,13 @@ export default function Schedule() {
                           ? "Attendance On"
                           : "No Attendance"}
                       </span>
+                      {getSessionKind(s) === "joint" &&
+                        s.attendance_required !== false &&
+                        linked.some((p) => p.allow_team_mentor) && (
+                          <span className="rounded-full border border-lime-200 bg-lime-50 px-2 py-0.5 text-[10px] font-bold uppercase text-lime-800">
+                            Mentors Take Own Team
+                          </span>
+                        )}
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
@@ -1582,6 +1611,13 @@ export default function Schedule() {
                             ? "Attendance Required"
                             : "No Attendance"}
                         </span>
+                        {getSessionKind(s) === "joint" &&
+                          s.attendance_required !== false &&
+                          linked.some((p) => p.allow_team_mentor) && (
+                            <span className="inline-flex items-center rounded-full border border-lime-200 bg-lime-50 px-2 py-0.5 text-[10px] font-bold whitespace-nowrap text-lime-800">
+                              Mentors Take Own Team
+                            </span>
+                          )}
                       </div>
                     </td>
                     <td className="text-xs text-slate-700 uppercase">
@@ -1653,7 +1689,15 @@ export default function Schedule() {
                           </div>
                         </div>
                       ) : s.is_joint ? (
-                        <span className="font-medium">{s.lead_name || "Unassigned"}</span>
+                        <div>
+                          <div className="font-medium">{s.lead_name || "Unassigned"}</div>
+                          {s.attendance_required !== false &&
+                            linked.some((p) => p.allow_team_mentor) && (
+                              <div className="text-[11px] font-semibold text-lime-800">
+                                Attendance Duty: Own Team Mentors
+                              </div>
+                            )}
+                        </div>
                       ) : (
                         <div className="flex items-center gap-2">
                           <span className="text-slate-600">
@@ -2273,7 +2317,7 @@ export default function Schedule() {
                         />
                       </label>
                       <div className="flex flex-wrap gap-1.5">
-                        {["TGI GROUND CHOUMINI", "Main Ground", "Main Auditorium", "Campus Ground"].map((vChip) => (
+                        {["TGI MAIN CAMPUS LIBRARY HALL", "TGI GROUND CHOUMINI", "Main Auditorium", "Campus Ground"].map((vChip) => (
                           <button
                             key={vChip}
                             type="button"
@@ -2422,7 +2466,7 @@ export default function Schedule() {
                   </div>
                 </div>
               ) : (
-                <div className="rounded-2xl border border-[#dce4df] bg-[#f8faf9] p-4">
+                <div className="rounded-2xl border border-[#dce4df] bg-[#f8faf9] p-4 space-y-3">
                   <label className="flex items-start gap-3 cursor-pointer">
                     <input
                       type="checkbox"
@@ -2438,15 +2482,36 @@ export default function Schedule() {
                         {attendanceRequired
                           ? sessionKind === "mentor_activity"
                             ? isOvernightRange(startTime, endTime)
-                              ? `Enabled — each Team Mentor marks attendance ONLY for their own team from ${sessionDate} ${startTime} through ${addDaysIso(sessionDate, 1)} ${endTime} IST.`
-                              : `Enabled — each Team Mentor marks attendance ONLY for their own team during ${startTime}–${endTime} IST on ${sessionDate}.`
+                              ? `Enabled — each Team Mentor marks attendance ONLY for their own team from ${formatDateDmy(sessionDate)} ${formatTime12h(startTime)} through ${formatDateDmy(addDaysIso(sessionDate, 1))} ${formatTime12h(endTime)} IST.`
+                              : `Enabled — each Team Mentor marks attendance ONLY for their own team during ${formatTime12h(startTime)}–${formatTime12h(endTime)} IST on ${formatDateDmy(sessionDate)}.`
+                            : sessionKind === "joint" && jointMentorAttendance
+                            ? `Enabled — Joint session attendance duty is assigned to Own Team Mentors (each mentor marks ONLY their own team during ${formatTime12h(startTime)}–${formatTime12h(endTime)} IST on ${formatDateDmy(sessionDate)}).`
                             : isOvernightRange(startTime, endTime)
-                            ? `Enabled — assigned teacher(s) can mark attendance ONLY for their team students from ${sessionDate} ${startTime} through ${addDaysIso(sessionDate, 1)} ${endTime} IST.`
-                            : `Enabled — assigned teacher(s) can mark attendance ONLY for their team students and ONLY during ${startTime}–${endTime} IST on ${sessionDate}.`
+                            ? `Enabled — assigned teacher(s) can mark attendance ONLY for their team students from ${formatDateDmy(sessionDate)} ${formatTime12h(startTime)} through ${formatDateDmy(addDaysIso(sessionDate, 1))} ${formatTime12h(endTime)} IST.`
+                            : `Enabled — assigned teacher(s) can mark attendance ONLY for their team students and ONLY during ${formatTime12h(startTime)}–${formatTime12h(endTime)} IST on ${formatDateDmy(sessionDate)}.`
                           : "Unchecked — schedule entry only; teachers will not take attendance for this session."}
                       </div>
                     </div>
                   </label>
+
+                  {sessionKind === "joint" && attendanceRequired && (
+                    <label className="flex items-start gap-3 rounded-xl border border-lime-200 bg-lime-50/70 p-3 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={jointMentorAttendance}
+                        onChange={(e) => setJointMentorAttendance(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-forest"
+                      />
+                      <div>
+                        <div className="text-xs font-bold text-lime-950">
+                          Assign Attendance Duty to Own Team Mentors
+                        </div>
+                        <div className="text-[11px] text-lime-900 mt-0.5">
+                          When checked, every <strong>Team Mentor</strong> receives this joint session in <strong>My Duties &amp; Classes</strong> &amp; <strong>Attendance</strong> and marks attendance for <strong>only their own team</strong> inside the hall/venue.
+                        </div>
+                      </div>
+                    </label>
+                  )}
                 </div>
               )}
 

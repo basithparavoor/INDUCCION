@@ -1360,7 +1360,12 @@ export default function Attendance() {
                         </td>
                         <td className="font-semibold text-slate-800 text-xs uppercase">
                           <div>{teacherLabel}</div>
-                          {p.allow_team_mentor && mentor && (
+                          {p.is_joint && p.allow_team_mentor && p.attendance_required !== false && (
+                            <div className="text-[11px] font-bold text-lime-800">
+                              Attendance: Own Team Mentors
+                            </div>
+                          )}
+                          {!p.is_joint && p.allow_team_mentor && mentor && (
                             <div className="text-[11px] text-slate-400">
                               Mentor: {mentor.full_name}
                             </div>
