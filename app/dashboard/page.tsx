@@ -50,6 +50,7 @@ export default function Dashboard() {
   const { profile, can, isStudentWindowOpen, campWindow } = useAuth();
   const isDivHead = profile?.role === "divisional_head";
   const isSubUser = profile?.role === "sub_user";
+  const isTeacher = profile?.role === "teacher";
   const isExecAnalytics =
     profile?.role === "hr_assistant" ||
     profile?.role === "joint_director" ||
@@ -69,6 +70,21 @@ export default function Dashboard() {
   const [subUsers, setSubUsers] = useState<any[]>([]);
   const [divZonesList, setDivZonesList] = useState<any[]>([]);
   const [allRegProfiles, setAllRegProfiles] = useState<any[]>([]);
+  const [teacherData, setTeacherData] = useState<{
+    periods: any[];
+    specialSessions: any[];
+    teams: any[];
+    assignedStudents: any[];
+    sickStudents: any[];
+    markedCount: number;
+  }>({
+    periods: [],
+    specialSessions: [],
+    teams: [],
+    assignedStudents: [],
+    sickStudents: [],
+    markedCount: 0,
+  });
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -166,6 +182,80 @@ export default function Dashboard() {
         return;
       }
 
+      if (isTeacher && profile?.id) {
+        const [{ data: per }, { data: tm }, { data: spSess }, { data: stu }, { count: markedCnt }] =
+          await Promise.all([
+            supabase
+              .from("camp_periods")
+              .select("*")
+              .order("period_date", { ascending: true })
+              .order("start_time", { ascending: true }),
+            supabase.from("teams").select("id,code,name,mentor_id").order("code"),
+            supabase
+              .from("sessions")
+              .select("id,title,session_date,start_time,end_time,venue,lead_name,notes,joint_teacher_ids,session_kind")
+              .in("session_kind", ["non_teaching", "morning_walk"])
+              .order("session_date", { ascending: true })
+              .order("start_time", { ascending: true }),
+            supabase
+              .from("students")
+              .select("id,full_name,registration_no,class_grade,gender,team_id,arrived,is_sick,sick_reason,archived")
+              .eq("archived", false)
+              .order("full_name"),
+            supabase
+              .from("attendance_records")
+              .select("*", { count: "exact", head: true })
+              .eq("marked_by", profile.id),
+          ]);
+
+        const allTeams = tm || [];
+        const myMentoredIds = new Set(
+          allTeams.filter((t: any) => t.mentor_id === profile.id).map((t: any) => t.id)
+        );
+        const myPeriods = (per || []).filter(
+          (p: any) =>
+            p.teacher_id === profile.id ||
+            (Array.isArray(p.teacher_ids) && p.teacher_ids.includes(profile.id)) ||
+            (p.allow_team_mentor && p.team_id && myMentoredIds.has(p.team_id)) ||
+            (p.allow_team_mentor && !p.team_id && myMentoredIds.size > 0)
+        );
+        const mySpecialSessions = (spSess || []).filter(
+          (s: any) => Array.isArray(s.joint_teacher_ids) && s.joint_teacher_ids.includes(profile.id)
+        );
+
+        const assignedTeamIds = new Set<string>(myMentoredIds);
+        let hasJointClass = false;
+        myPeriods.forEach((p: any) => {
+          if (p.team_id) assignedTeamIds.add(p.team_id);
+          else if (
+            p.is_joint &&
+            (p.teacher_id === profile.id ||
+              (Array.isArray(p.teacher_ids) && p.teacher_ids.includes(profile.id)))
+          ) {
+            hasJointClass = true;
+          }
+        });
+
+        const assignedTeams = allTeams.filter((t: any) => assignedTeamIds.has(t.id));
+        const assignedStudents = (stu || []).filter((st: any) => {
+          if (st.team_id && assignedTeamIds.has(st.team_id)) return true;
+          if (hasJointClass && st.arrived) return true;
+          return false;
+        });
+        const sickStudents = assignedStudents.filter((st: any) => Boolean(st.is_sick));
+
+        setTeacherData({
+          periods: myPeriods,
+          specialSessions: mySpecialSessions,
+          teams: assignedTeams,
+          assignedStudents,
+          sickStudents,
+          markedCount: markedCnt || 0,
+        });
+        setLoading(false);
+        return;
+      }
+
       // Central Admin / Other Staff Dashboard
       const [s, t, f, a, r, sess, allStudents] = await Promise.all([
         supabase.from("students").select("*", { count: "exact", head: true }),
@@ -217,7 +307,7 @@ export default function Dashboard() {
       if (s.error) setErr(s.error.message);
       setLoading(false);
     })();
-  }, [profile, isDivHead, isSubUser, isExecAnalytics]);
+  }, [profile, isDivHead, isSubUser, isTeacher, isExecAnalytics]);
 
   // Divisional Head Derived Data
   const divMetrics = useMemo(() => {
@@ -1209,7 +1299,247 @@ export default function Dashboard() {
   }
 
   // =========================================================================
-  // 4. CENTRAL ADMIN / CAMP STAFF DASHBOARD
+  // 4. TEACHER DASHBOARD (ONLY ASSIGNED CLASSES, STUDENTS & SICK ALERTS)
+  // =========================================================================
+  if (isTeacher) {
+    const teamById = new Map(teacherData.teams.map((t: any) => [t.id, t]));
+    const attPeriodsCount = teacherData.periods.filter(
+      (p) => p.attendance_required !== false
+    ).length;
+
+    return (
+      <div className="space-y-7">
+        <div className="relative overflow-hidden rounded-2xl border border-[#194d43]/20 bg-gradient-to-r from-[#0e3029] via-forest to-[#185247] p-6 sm:p-8 text-white shadow-elevated">
+          <div className="relative z-10 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <div className="inline-flex items-center gap-2 rounded-full border border-gold/30 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-gold-light">
+                <CalendarDays size={13} />
+                Teacher Portal · INDUCCION 5.0
+              </div>
+              <h1 className="mt-3 font-serif text-3xl sm:text-4xl tracking-tight text-white">
+                Welcome, {profile?.full_name || "Teacher"}
+              </h1>
+              <p className="mt-1.5 max-w-2xl text-sm text-white/75">
+                View your assigned classes, walks, assigned students, sick alerts, and take attendance.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2.5">
+              <Link
+                href="/my-schedule"
+                className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-forest shadow-sm transition hover:bg-mint-soft"
+              >
+                <Clock3 size={16} /> My Duties &amp; Classes
+              </Link>
+              <Link
+                href="/attendance"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-sm transition hover:bg-white/20"
+              >
+                <ClipboardCheck size={16} /> Take Attendance
+              </Link>
+            </div>
+          </div>
+        </div>
+
+        {/* Teacher-only KPI Strip */}
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {[
+            {
+              label: "Assigned Classes / Walks",
+              val: teacherData.periods.length + teacherData.specialSessions.length,
+              note: `${attPeriodsCount} with attendance marking`,
+              icon: Clock3,
+              accent: "bg-emerald-50 text-forest border-emerald-100",
+            },
+            {
+              label: "My Assigned Students",
+              val: teacherData.assignedStudents.length,
+              note:
+                teacherData.teams.length > 0
+                  ? `${teacherData.teams.length} assigned team${teacherData.teams.length === 1 ? "" : "s"}`
+                  : "Students in your assigned periods",
+              icon: Users,
+              accent: "bg-amber-50 text-amber-800 border-amber-100",
+            },
+            {
+              label: "Sick (Assigned)",
+              val: teacherData.sickStudents.length,
+              note: "Medical rest in your classes",
+              icon: ShieldAlert,
+              accent: "bg-rose-50 text-rose-700 border-rose-100",
+            },
+            {
+              label: "Attendance Marked",
+              val: teacherData.markedCount,
+              note: "Submitted by your account",
+              icon: ClipboardCheck,
+              accent: "bg-mint-soft text-forest border-emerald-100",
+            },
+          ].map(({ label, val, note, icon: Icon, accent }) => (
+            <div key={label} className="card card-hover p-5">
+              <div className="flex items-start justify-between">
+                <div>
+                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    {label}
+                  </div>
+                  <div className="mt-3 text-3xl font-extrabold text-slate-900">
+                    {loading ? "—" : val}
+                  </div>
+                </div>
+                <div
+                  className={`flex h-11 w-11 items-center justify-center rounded-xl border ${accent}`}
+                >
+                  <Icon size={20} />
+                </div>
+              </div>
+              <div className="mt-3 text-xs text-slate-400">{note}</div>
+            </div>
+          ))}
+        </div>
+
+        <div className="grid gap-6 xl:grid-cols-5">
+          {/* Assigned Periods & Morning Walks */}
+          <div className="card overflow-hidden xl:col-span-3">
+            <div className="flex items-center justify-between border-b border-[#eaf0ec] px-6 py-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  My Assigned Periods &amp; Sessions
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Classes, walks, and monitoring sessions assigned to you
+                </p>
+              </div>
+              <Link href="/my-schedule" className="text-xs font-semibold text-forest hover:underline">
+                Full view →
+              </Link>
+            </div>
+            <div className="divide-y divide-[#eef2ef]">
+              {teacherData.periods.map((p) => {
+                const tm = p.team_id ? teamById.get(p.team_id) : null;
+                return (
+                  <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
+                    <div>
+                      <div className="font-bold text-sm text-slate-900">
+                        {p.subject && p.subject !== p.period_name
+                          ? `${p.period_name} · ${p.subject}`
+                          : p.period_name}
+                      </div>
+                      <div className="mt-1 text-xs text-slate-500 font-mono">
+                        {p.period_date} · {String(p.start_time || "").slice(0, 5)}–
+                        {String(p.end_time || "").slice(0, 5)} IST
+                        {tm ? ` · ${tm.code} ${tm.name}` : p.is_joint ? " · Joint Session" : ""}
+                        {p.venue ? ` · ${p.venue}` : ""}
+                      </div>
+                    </div>
+                    {p.attendance_required !== false ? (
+                      <Link href={`/attendance?periodId=${p.id}`} className="btn-secondary py-1.5 px-3 text-xs">
+                        Attendance →
+                      </Link>
+                    ) : (
+                      <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-500">
+                        No Attendance
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+              {teacherData.specialSessions.map((sp) => (
+                <div key={sp.id} className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-sm text-slate-900">{sp.title}</span>
+                      <span className="rounded-full bg-orange-50 border border-orange-200 px-2 py-0.5 text-[10px] font-bold text-orange-800">
+                        {sp.session_kind === "morning_walk" ? "Walk & Nasweeha" : "Monitoring"}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-xs text-slate-500 font-mono">
+                      {sp.session_date} · {String(sp.start_time || "").slice(0, 5)}–
+                      {String(sp.end_time || "").slice(0, 5)} IST
+                      {sp.venue ? ` · ${sp.venue}` : ""}
+                    </div>
+                    {sp.notes && <div className="mt-0.5 text-xs text-orange-800">{sp.notes}</div>}
+                  </div>
+                </div>
+              ))}
+              {!loading &&
+                teacherData.periods.length === 0 &&
+                teacherData.specialSessions.length === 0 && (
+                  <div className="py-10 text-center text-sm text-slate-400">
+                    No classes, periods, or walks are assigned to you yet.
+                  </div>
+                )}
+            </div>
+          </div>
+
+          {/* Assigned Students + Sick Alerts */}
+          <div className="card overflow-hidden xl:col-span-2">
+            <div className="flex items-center justify-between border-b border-[#eaf0ec] px-6 py-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Assigned Students ({teacherData.assignedStudents.length})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Only students in your assigned classes/teams
+                </p>
+              </div>
+              <Link href="/attendance" className="text-xs font-semibold text-forest hover:underline">
+                Attendance →
+              </Link>
+            </div>
+            {teacherData.sickStudents.length > 0 && (
+              <div className="border-b border-rose-200 bg-rose-50 px-5 py-3 text-xs text-rose-900">
+                <span className="font-bold">
+                  {teacherData.sickStudents.length} assigned student
+                  {teacherData.sickStudents.length === 1 ? " is" : "s are"} sick:
+                </span>{" "}
+                {teacherData.sickStudents
+                  .map((s) => `${s.full_name}${s.sick_reason ? ` (${s.sick_reason})` : ""}`)
+                  .join(", ")}
+              </div>
+            )}
+            <div className="divide-y divide-[#eef2ef] max-h-80 overflow-y-auto">
+              {teacherData.assignedStudents.slice(0, 25).map((st) => {
+                const tm = st.team_id ? teamById.get(st.team_id) : null;
+                return (
+                  <div key={st.id} className="flex items-center justify-between gap-2 px-5 py-3">
+                    <div className="min-w-0">
+                      <div className="truncate font-semibold text-sm text-slate-900">
+                        {st.full_name}
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-mono">
+                        {st.registration_no || "—"}
+                        {tm ? ` · ${tm.code}` : ""}
+                      </div>
+                    </div>
+                    {st.is_sick ? (
+                      <span className="shrink-0 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
+                        Sick{st.sick_reason ? ` · ${st.sick_reason}` : ""}
+                      </span>
+                    ) : st.arrived ? (
+                      <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                        Arrived
+                      </span>
+                    ) : (
+                      <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-500">
+                        Assigned
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+              {!loading && teacherData.assignedStudents.length === 0 && (
+                <div className="py-10 px-4 text-center text-sm text-slate-400">
+                  No students are assigned to your classes or teams yet.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 5. CENTRAL ADMIN / CAMP STAFF DASHBOARD
   // =========================================================================
   const cards = [
     {

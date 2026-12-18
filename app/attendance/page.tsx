@@ -239,6 +239,8 @@ export default function Attendance() {
       const sp = new URLSearchParams(window.location.search);
       if (sp.get("tab") === "periods" && canManagePeriods) {
         setMode("periods");
+      } else if (!canManagePeriods && !canManageArrival) {
+        setMode("session");
       }
       const pid = sp.get("periodId");
       if (pid) {
@@ -246,7 +248,7 @@ export default function Attendance() {
         setMode("session");
       }
     }
-  }, [canManagePeriods]);
+  }, [canManagePeriods, canManageArrival, profile?.id, profile?.role]);
 
   const teamMap = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams]);
   const teacherMap = useMemo(
@@ -291,10 +293,19 @@ export default function Attendance() {
   // Auto-select open or first assigned period for non-admin teachers / mentors
   useEffect(() => {
     if (isFullAttendanceAdmin) return;
-    if (selectedPeriodId !== "custom") return;
-    if (!visiblePeriods.length) return;
-    const activeOpen = visiblePeriods.find((p) => isWithinPeriodWindow(p, nowIst));
-    setSelectedPeriodId((activeOpen || visiblePeriods[0]).id);
+    if (!visiblePeriods.length) {
+      if (selectedPeriodId !== "custom" && selectedPeriodId !== "") {
+        setSelectedPeriodId("custom");
+      }
+      return;
+    }
+    if (
+      selectedPeriodId === "custom" ||
+      !visiblePeriods.some((p) => p.id === selectedPeriodId)
+    ) {
+      const activeOpen = visiblePeriods.find((p) => isWithinPeriodWindow(p, nowIst));
+      setSelectedPeriodId((activeOpen || visiblePeriods[0]).id);
+    }
   }, [isFullAttendanceAdmin, visiblePeriods, selectedPeriodId, nowIst]);
 
   const selectedPeriod = useMemo(
@@ -545,12 +556,15 @@ export default function Attendance() {
       return false;
     }
 
-    const s = students.find(
+    const s = (mode === "arrival" || isFullAttendanceAdmin ? students : sessionRoster).find(
       (x) =>
         x.registration_no?.toLowerCase() === code.toLowerCase() || x.id === code
     );
     if (!s) {
-      const msg = `No student found for ID "${code}".`;
+      const msg =
+        mode === "session" && !isFullAttendanceAdmin
+          ? `Student "${code}" is not in your assigned roster (${selectedPeriodTeam ? selectedPeriodTeam.name : "this period"}).`
+          : `No student found for ID "${code}".`;
       setFeedback({ type: "err", text: msg });
       setCamScanFeedback({ type: "err", text: msg });
       announceScanResult({ kind: "err", speech: "Student not found", audioEnabled: scanAudioVoice, voiceEnabled: scanAudioVoice });
@@ -861,15 +875,15 @@ export default function Attendance() {
     { present: 0, absent: 0, late: 0, excused: 0, sick: 0 }
   );
 
+  const baseStudents = mode === "arrival" ? students : sessionRoster;
+
   const divisionOptions = useMemo(() => {
     const set = new Set<string>();
-    students.forEach((s) => {
+    baseStudents.forEach((s) => {
       if (s.division) set.add(s.division);
     });
     return Array.from(set).sort();
-  }, [students]);
-
-  const baseStudents = mode === "arrival" ? students : sessionRoster;
+  }, [baseStudents]);
 
   const filtered = baseStudents.filter((s) => {
     if (divisionFilter !== "all" && (s.division || "") !== divisionFilter) return false;
@@ -1520,9 +1534,14 @@ export default function Attendance() {
 
               <select
                 className="input text-xs font-semibold"
-                value={selectedPeriodId}
+                value={visiblePeriods.length || canUseCustomSession ? selectedPeriodId : ""}
                 onChange={(e) => setSelectedPeriodId(e.target.value)}
               >
+                {visiblePeriods.length === 0 && !canUseCustomSession && (
+                  <option value="" disabled>
+                    No attendance-required periods assigned to you yet
+                  </option>
+                )}
                 {visiblePeriods.map((p) => {
                   const tm = p.team_id ? teamMap.get(p.team_id) : null;
                   const teacherLabel = formatPeriodTeachers(p);
@@ -1939,7 +1958,9 @@ export default function Attendance() {
               {!filtered.length && (
                 <div className="p-10 text-center space-y-2">
                   <p className="text-sm text-slate-400">
-                    {mode === "session" && arrivedStudents.length === 0
+                    {mode === "session" && !selectedPeriod && !canUseCustomSession
+                      ? "No attendance-required periods are assigned to you yet."
+                      : mode === "session" && arrivedStudents.length === 0
                       ? "No students have arrived at camp yet."
                       : mode === "session" && selectedPeriod && sessionRoster.length === 0
                       ? `No arrived students are assigned to ${selectedPeriodTeam?.name || "this period"} yet.`
@@ -2097,7 +2118,9 @@ export default function Attendance() {
               {!filtered.length && (
                 <div className="p-10 text-center space-y-2">
                   <p className="text-sm text-slate-400">
-                    {mode === "session" && arrivedStudents.length === 0
+                    {mode === "session" && !selectedPeriod && !canUseCustomSession
+                      ? "No attendance-required periods are assigned to you yet."
+                      : mode === "session" && arrivedStudents.length === 0
                       ? "No students have arrived at camp yet. Switch to Camp Arrival Check-In to check students in first."
                       : mode === "session" && selectedPeriod && sessionRoster.length === 0
                       ? `No arrived students are assigned to ${selectedPeriodTeam?.name || "this period"} yet.`
