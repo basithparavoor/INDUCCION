@@ -152,6 +152,7 @@ export default function MyScheduleAndDutiesPage() {
   const [counterSessions, setCounterSessions] = useState<any[]>([]);
   const [monitorSessions, setMonitorSessions] = useState<any[]>([]);
   const [morningWalkSessions, setMorningWalkSessions] = useState<any[]>([]);
+  const [eventSpeakerSessions, setEventSpeakerSessions] = useState<any[]>([]);
   const [counterDesks, setCounterDesks] = useState<any[]>([]);
   const [halls, setHalls] = useState<any[]>([]);
   const [desks, setDesks] = useState<any[]>([]);
@@ -228,7 +229,7 @@ export default function MyScheduleAndDutiesPage() {
       supabase
         .from("sessions")
         .select("id,title,session_date,start_time,end_time,venue,lead_name,notes,joint_teacher_ids,session_kind")
-        .in("session_kind", ["non_teaching", "morning_walk"])
+        .in("session_kind", ["non_teaching", "morning_walk", "parents_only", "students_and_parents"])
         .order("session_date", { ascending: true })
         .order("start_time", { ascending: true }),
       supabase.from("counter_desks").select("*").order("counter_code"),
@@ -259,6 +260,9 @@ export default function MyScheduleAndDutiesPage() {
     });
     const myMonitorSessions = myNonTeaching.filter((s: any) => s.session_kind === "non_teaching");
     const myWalkSessions = myNonTeaching.filter((s: any) => s.session_kind === "morning_walk");
+    const myEventSessions = myNonTeaching.filter(
+      (s: any) => s.session_kind === "parents_only" || s.session_kind === "students_and_parents"
+    );
 
     setDuties(dt || []);
     setTeams(allTeams);
@@ -267,6 +271,7 @@ export default function MyScheduleAndDutiesPage() {
     setCounterSessions(myCounterSessions);
     setMonitorSessions(myMonitorSessions);
     setMorningWalkSessions(myWalkSessions);
+    setEventSpeakerSessions(myEventSessions);
     setCounterDesks(!cdErr && Array.isArray(cd) ? cd : []);
     setHalls(hl || []);
     setDesks(dk || []);
@@ -671,6 +676,48 @@ export default function MyScheduleAndDutiesPage() {
                   {mw.notes && (
                     <div className="mt-1 text-xs font-medium text-orange-800">{mw.notes}</div>
                   )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Parents / Joint Event Speaker & Lead Duties */}
+      {eventSpeakerSessions.length > 0 && (
+        <div className="card overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8eeea] px-6 py-4">
+            <div className="flex items-center gap-2.5">
+              <Award size={18} className="text-indigo-700" />
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Students &amp; Parents Event Duties ({eventSpeakerSessions.length})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Special sessions &amp; ceremonies you are assigned to lead (no attendance required)
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="divide-y divide-[#eef2ef]">
+            {eventSpeakerSessions.map((ev) => (
+              <div
+                key={ev.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-6 py-4"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-sm text-slate-900 uppercase">{ev.title}</span>
+                    <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800 uppercase">
+                      {ev.session_kind === "parents_only"
+                        ? "Parents Only"
+                        : "Students & Parents · No Attendance"}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500 font-mono">
+                    {formatDateDmy(ev.session_date)} · {formatTimeRange12h(ev.start_time, ev.end_time)} IST
+                    {ev.venue ? ` · Venue: ${ev.venue}` : ""}
+                  </div>
                 </div>
               </div>
             ))}

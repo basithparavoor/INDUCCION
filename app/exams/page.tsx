@@ -348,6 +348,15 @@ export default function FinalExamsAndVivaPage() {
     if (canView && profile?.id) load();
   }, [canView, profile?.id]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const t = new URLSearchParams(window.location.search).get("tab");
+    if (t === "halls" && !isVivaDeskRole) setTab("halls");
+    else if (t === "desks" && isExamAdmin) setTab("desks");
+    else if (t === "viva" && (isExamAdmin || isVivaDeskRole)) setTab("viva");
+    else if (t === "written" && isExamAdmin) setTab("written");
+  }, [isExamAdmin, isVivaDeskRole]);
+
   const hallMap = useMemo(() => new Map(halls.map((h) => [h.id, h])), [halls]);
   const deskMap = useMemo(() => new Map(desks.map((d) => [d.id, d])), [desks]);
   const teamMap = useMemo(

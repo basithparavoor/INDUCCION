@@ -36,6 +36,10 @@ import {
   UserCheck,
   Footprints,
   CopyPlus,
+  Award,
+  Building2,
+  ClipboardCheck,
+  UsersRound,
 } from "lucide-react";
 
 const NON_TEACHING_PRESETS = [
@@ -76,6 +80,10 @@ type TeamRow = {
 type SessionKind =
   | "team"
   | "joint"
+  | "students_and_parents"
+  | "parents_only"
+  | "exam_halls"
+  | "viva_desks"
   | "mentor_activity"
   | "morning_walk"
   | "counter_staff"
@@ -107,11 +115,34 @@ type CounterDeskRow = {
   venue: string | null;
 };
 
+type ExamHallSummary = {
+  id: string;
+  hall_code: string;
+  hall_name: string;
+  capacity: number | null;
+  invigilator_id: string | null;
+  invigilator_name: string | null;
+};
+
+type VivaDeskSummary = {
+  id: string;
+  desk_code: string;
+  desk_name: string;
+  desk_user_id: string | null;
+  judge_1_name: string | null;
+  judge_2_name: string | null;
+  room_location: string | null;
+};
+
 function getSessionKind(s: SessionRow): SessionKind {
   if (s.session_kind === "counter_staff") return "counter_staff";
   if (s.session_kind === "non_teaching") return "non_teaching";
   if (s.session_kind === "mentor_activity") return "mentor_activity";
   if (s.session_kind === "morning_walk") return "morning_walk";
+  if (s.session_kind === "viva_desks") return "viva_desks";
+  if (s.session_kind === "exam_halls") return "exam_halls";
+  if (s.session_kind === "parents_only") return "parents_only";
+  if (s.session_kind === "students_and_parents") return "students_and_parents";
   if (s.session_kind === "joint" || s.is_joint) return "joint";
   return "team";
 }
@@ -232,6 +263,7 @@ export default function Schedule() {
   const canDelete = can("schedule", "delete");
   const canExport = can("schedule", "export");
   const canOpenCounter = can("counter", "view");
+  const canOpenExams = can("exams", "view");
 
   const isAdmin =
     profile?.role === "super_admin" ||
@@ -246,6 +278,8 @@ export default function Schedule() {
   const [periods, setPeriods] = useState<PeriodSummary[]>([]);
   const [counterDesks, setCounterDesks] = useState<CounterDeskRow[]>([]);
   const [editCounterDesks, setEditCounterDesks] = useState<CounterDeskRow[]>([]);
+  const [examHalls, setExamHalls] = useState<ExamHallSummary[]>([]);
+  const [vivaDesks, setVivaDesks] = useState<VivaDeskSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(
     null
@@ -307,6 +341,8 @@ export default function Schedule() {
       { data: pers },
       { data: cds, error: cdErr },
       { data: stRows },
+      { data: hallRows },
+      { data: deskRows },
       {
         data: { session: authSess },
       },
@@ -332,6 +368,14 @@ export default function Schedule() {
         .select("id,full_name,registration_no,team_id,arrived,archived")
         .eq("archived", false)
         .order("full_name"),
+      supabase
+        .from("exam_halls")
+        .select("id,hall_code,hall_name,capacity,invigilator_id,invigilator_name")
+        .order("hall_code"),
+      supabase
+        .from("viva_desks")
+        .select("id,desk_code,desk_name,desk_user_id,judge_1_name,judge_2_name,room_location")
+        .order("desk_code"),
       supabase.auth.getSession(),
     ]);
 
@@ -358,6 +402,8 @@ export default function Schedule() {
     setTeams((tms as TeamRow[]) || []);
     setUsers((profs as StaffUser[]) || []);
     setPeriods((pers as PeriodSummary[]) || []);
+    setExamHalls((hallRows as ExamHallSummary[]) || []);
+    setVivaDesks((deskRows as VivaDeskSummary[]) || []);
     if (!cdErr && Array.isArray(cds) && cds.length > 0) {
       setCounterDesks(cds as CounterDeskRow[]);
     } else {
@@ -438,7 +484,22 @@ export default function Schedule() {
 
     const existing = existingRows || [];
 
-    if (kind === "counter_staff") {
+    if (
+      kind === "counter_staff" ||
+      kind === "viva_desks" ||
+      kind === "exam_halls" ||
+      kind === "parents_only"
+    ) {
+      if (existing.length > 0) {
+        await supabase
+          .from("camp_periods")
+          .delete()
+          .in("id", existing.map((r) => r.id));
+      }
+      return;
+    }
+
+    if (kind === "students_and_parents" && !attReq) {
       if (existing.length > 0) {
         await supabase
           .from("camp_periods")
@@ -543,7 +604,7 @@ export default function Schedule() {
       return;
     }
 
-    if (kind === "joint") {
+    if (kind === "joint" || kind === "students_and_parents") {
       const tIds = (saved.joint_teacher_ids || []).filter(Boolean);
       const computedNames = tIds
         .map((id) => allUsersMap.get(id)?.full_name)
@@ -796,7 +857,13 @@ export default function Schedule() {
         ? "classroom"
         : "team"
     );
-    setAttendanceRequired(s.attendance_required !== false);
+    setAttendanceRequired(
+      k === "parents_only"
+        ? false
+        : k === "students_and_parents" || k === "viva_desks"
+        ? s.attendance_required === true
+        : s.attendance_required !== false
+    );
     setJointMentorAttendance(
       k === "joint" && s.attendance_required !== false
         ? hasLinkedMentorDuty || /mentor/i.test(s.lead_name || "")
@@ -952,6 +1019,66 @@ export default function Schedule() {
               "2 Counters (2 Staffs each · Open Queue)",
             notes: notes.trim() || null,
           }
+        : sessionKind === "parents_only"
+        ? {
+            title: title.trim(),
+            session_date: sessionDate,
+            start_time: startTime || "10:00",
+            end_time: endTime || "10:30",
+            is_joint: true,
+            session_kind: "parents_only",
+            attendance_required: false,
+            venue: venue.trim() || null,
+            joint_teacher_ids: jointTeacherIds,
+            lead_name: leadNameOverride.trim() || teacherNames || null,
+            notes: notes.trim() || "PARENTS ONLY SESSION (NO STUDENT ATTENDANCE)",
+          }
+        : sessionKind === "students_and_parents"
+        ? {
+            title: title.trim(),
+            session_date: sessionDate,
+            start_time: startTime || "11:00",
+            end_time: endTime || "12:00",
+            is_joint: true,
+            session_kind: "students_and_parents",
+            attendance_required: attendanceRequired,
+            venue: venue.trim() || null,
+            joint_teacher_ids: jointTeacherIds,
+            lead_name: leadNameOverride.trim() || teacherNames || null,
+            notes:
+              notes.trim() ||
+              (attendanceRequired ? null : "FOR BOTH STUDENTS AND PARENTS (NO ATTENDANCE)"),
+          }
+        : sessionKind === "exam_halls"
+        ? {
+            title: title.trim(),
+            session_date: sessionDate,
+            start_time: startTime || "07:15",
+            end_time: endTime || "09:00",
+            is_joint: false,
+            session_kind: "exam_halls",
+            attendance_required: attendanceRequired,
+            venue: venue.trim() || "EXAM HALLS",
+            joint_teacher_ids: [],
+            lead_name: leadNameOverride.trim() || "EXAM HALL INVIGILATORS",
+            notes: notes.trim() || null,
+          }
+        : sessionKind === "viva_desks"
+        ? {
+            title: title.trim(),
+            session_date: sessionDate,
+            start_time: startTime || "09:30",
+            end_time: endTime || "11:00",
+            is_joint: false,
+            session_kind: "viva_desks",
+            attendance_required: false,
+            venue: venue.trim() || `${vivaDesks.length || 6} VIVA DESKS`,
+            joint_teacher_ids: [],
+            lead_name:
+              leadNameOverride.trim() ||
+              `VIVA DESK JUDGES (${vivaDesks.length || 6} DESKS)`,
+            notes: notes.trim() || null,
+          }
         : sessionKind === "non_teaching"
         ? {
             title: title.trim(),
@@ -1062,6 +1189,14 @@ export default function Schedule() {
       text:
         sessionKind === "counter_staff"
           ? `${editingSession ? "Updated" : "Added"} Counter Staff session "${title.trim()}" for all students before teaming.`
+          : sessionKind === "parents_only"
+          ? `${editingSession ? "Updated" : "Added"} Parents Only session "${title.trim()}" (no student attendance).`
+          : sessionKind === "students_and_parents"
+          ? `${editingSession ? "Updated" : "Added"} Students & Parents session "${title.trim()}".`
+          : sessionKind === "exam_halls"
+          ? `${editingSession ? "Updated" : "Saved"} Exam Halls session "${title.trim()}" — managed per hall & invigilator in Final Exams & Viva.`
+          : sessionKind === "viva_desks"
+          ? `${editingSession ? "Updated" : "Saved"} Viva Desks session "${title.trim()}" (${vivaDesks.length || 6} Desks) — managed in Final Exams & Viva.`
           : sessionKind === "non_teaching"
           ? `${editingSession ? "Updated" : "Added"} schedule block "${title.trim()}".`
           : sessionKind === "morning_walk"
@@ -1109,6 +1244,10 @@ export default function Schedule() {
           k !== "non_teaching" &&
           k !== "counter_staff" &&
           k !== "morning_walk" &&
+          k !== "viva_desks" &&
+          k !== "exam_halls" &&
+          k !== "parents_only" &&
+          k !== "students_and_parents" &&
           (periodsBySession.get(s.id) || []).length === 0
         );
       }).length,
@@ -1122,6 +1261,10 @@ export default function Schedule() {
         k !== "non_teaching" &&
         k !== "counter_staff" &&
         k !== "morning_walk" &&
+        k !== "viva_desks" &&
+        k !== "exam_halls" &&
+        k !== "parents_only" &&
+        k !== "students_and_parents" &&
         (periodsBySession.get(s.id) || []).length === 0
       );
     });
@@ -1203,6 +1346,10 @@ export default function Schedule() {
       format: (_v: any, r: SessionRow) => {
         const k = getSessionKind(r);
         if (k === "counter_staff") return "COUNTER STAFF · ALL STUDENTS (BEFORE TEAMING)";
+        if (k === "viva_desks") return `VIVA DESKS (${vivaDesks.length || 6} DESKS)`;
+        if (k === "exam_halls") return "EXAM HALLS · INVIGILATOR ATTENDANCE";
+        if (k === "parents_only") return "PARENTS ONLY (NO STUDENTS)";
+        if (k === "students_and_parents") return "STUDENTS & PARENTS";
         if (k === "non_teaching") return "NON-TEACHING (MEAL / PRAYER / ACTIVITY)";
         if (k === "morning_walk") return "MORNING WALK & NASWEEHA";
         if (k === "mentor_activity") return "TEAM ACTIVITY / GROUND (TEAM MENTORS · JOINT VENUE)";
@@ -1226,6 +1373,10 @@ export default function Schedule() {
         if (k === "counter_staff") {
           return v && v !== "Counter Staff" ? `COUNTER STAFF (${String(v).toUpperCase()})` : "COUNTER STAFF";
         }
+        if (k === "viva_desks") return v ? String(v).toUpperCase() : `VIVA DESK JUDGES (${vivaDesks.length || 6} DESKS)`;
+        if (k === "exam_halls") return v ? String(v).toUpperCase() : "EXAM HALL INVIGILATORS";
+        if (k === "parents_only") return v ? `${String(v).toUpperCase()} (PARENTS ONLY)` : "ORIENTATION TEAM (PARENTS ONLY)";
+        if (k === "students_and_parents") return v ? `${String(v).toUpperCase()} (STUDENTS & PARENTS)` : "STUDENTS & PARENTS";
         if (k === "non_teaching") return v ? `MONITOR: ${String(v).toUpperCase()}` : "NON-TEACHING (OPTIONAL)";
         if (k === "morning_walk") return v ? `USTHAD: ${String(v).toUpperCase()}` : "USTHAD TBA";
         if (k === "mentor_activity") return v && v !== "Team Mentors" ? `TEAM MENTORS (${String(v).toUpperCase()})` : "TEAM MENTORS (OWN TEAM)";
@@ -1481,6 +1632,10 @@ export default function Schedule() {
               <option value="all">All Session Types</option>
               <option value="team">Team-wise Sessions</option>
               <option value="joint">Joint Sessions</option>
+              <option value="students_and_parents">Students &amp; Parents</option>
+              <option value="parents_only">Parents Only</option>
+              <option value="exam_halls">Final Exam (Exam Halls)</option>
+              <option value="viva_desks">Viva (6 Desks)</option>
               <option value="morning_walk">Morning Walk &amp; Nasweeha</option>
               <option value="mentor_activity">Team Activity / Ground (Mentors)</option>
               <option value="counter_staff">Counter Staff (Before Teaming)</option>
@@ -1514,6 +1669,14 @@ export default function Schedule() {
                         className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
                           getSessionKind(s) === "counter_staff"
                             ? "bg-teal-50 text-teal-800 border border-teal-200"
+                            : getSessionKind(s) === "viva_desks"
+                            ? "bg-amber-50 text-amber-900 border border-amber-200"
+                            : getSessionKind(s) === "exam_halls"
+                            ? "bg-indigo-50 text-indigo-800 border border-indigo-200"
+                            : getSessionKind(s) === "parents_only"
+                            ? "bg-purple-50 text-purple-800 border border-purple-200"
+                            : getSessionKind(s) === "students_and_parents"
+                            ? "bg-cyan-50 text-cyan-800 border border-cyan-200"
                             : getSessionKind(s) === "non_teaching"
                             ? "bg-sky-50 text-sky-800 border border-sky-200"
                             : getSessionKind(s) === "morning_walk"
@@ -1527,6 +1690,14 @@ export default function Schedule() {
                       >
                         {getSessionKind(s) === "counter_staff"
                           ? "Counter Staff · Before Teaming"
+                          : getSessionKind(s) === "viva_desks"
+                          ? `Viva · ${vivaDesks.length || 6} Desks`
+                          : getSessionKind(s) === "exam_halls"
+                          ? `Exam Halls (${examHalls.length || 0} Halls)`
+                          : getSessionKind(s) === "parents_only"
+                          ? "Parents Only"
+                          : getSessionKind(s) === "students_and_parents"
+                          ? "Students & Parents"
                           : getSessionKind(s) === "non_teaching"
                           ? "Meal / Prayer / Break"
                           : getSessionKind(s) === "morning_walk"
@@ -1541,8 +1712,13 @@ export default function Schedule() {
                       </span>
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                          getSessionKind(s) === "counter_staff"
+                          getSessionKind(s) === "counter_staff" ||
+                          getSessionKind(s) === "exam_halls"
                             ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : getSessionKind(s) === "viva_desks"
+                            ? "bg-amber-50 text-amber-800 border border-amber-200"
+                            : getSessionKind(s) === "parents_only"
+                            ? "bg-purple-50 text-purple-700 border border-purple-200"
                             : s.attendance_required !== false
                             ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                             : "bg-slate-100 text-slate-500 border border-slate-200"
@@ -1550,6 +1726,12 @@ export default function Schedule() {
                       >
                         {getSessionKind(s) === "counter_staff"
                           ? "All Students · Pre-Teaming"
+                          : getSessionKind(s) === "exam_halls"
+                          ? "Invigilator Hall Attendance"
+                          : getSessionKind(s) === "viva_desks"
+                          ? "Desk Judges Marks"
+                          : getSessionKind(s) === "parents_only"
+                          ? "No Student Attendance"
                           : s.attendance_required !== false
                           ? "Attendance On"
                           : "No Attendance"}
@@ -1618,6 +1800,56 @@ export default function Schedule() {
                           : "Counter Staff (Before Teaming)"}
                       </span>
                     </div>
+                  </div>
+                ) : getSessionKind(s) === "viva_desks" ? (
+                  <div className="flex items-center justify-between rounded-xl bg-[#f8faf9] px-3 py-2 text-xs uppercase">
+                    <span className="text-slate-600">
+                      Held in <strong>{vivaDesks.length || 6} Viva Desks</strong> (2 Judges / Desk)
+                    </span>
+                    {canOpenExams && (
+                      <Link
+                        href="/exams?tab=desks"
+                        className="font-semibold text-forest hover:underline"
+                      >
+                        Manage Desks →
+                      </Link>
+                    )}
+                  </div>
+                ) : getSessionKind(s) === "exam_halls" ? (
+                  <div className="flex items-center justify-between rounded-xl bg-[#f8faf9] px-3 py-2 text-xs uppercase">
+                    <span className="text-slate-600">
+                      Held at <strong>{examHalls.length || 0} Exam Hall(s)</strong> · Invigilator Attendance
+                    </span>
+                    {canOpenExams && (
+                      <Link
+                        href="/exams?tab=halls"
+                        className="font-semibold text-forest hover:underline"
+                      >
+                        Exam Halls →
+                      </Link>
+                    )}
+                  </div>
+                ) : getSessionKind(s) === "parents_only" ||
+                  getSessionKind(s) === "students_and_parents" ? (
+                  <div className="rounded-xl bg-[#f8faf9] p-3 text-xs space-y-1 uppercase">
+                    <div>
+                      <span className="font-semibold text-slate-500">Audience:</span>{" "}
+                      <span className="font-bold text-slate-800">
+                        {getSessionKind(s) === "parents_only"
+                          ? "Parents Only (No Students)"
+                          : "Students & Parents"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="font-semibold text-slate-500">Venue:</span>{" "}
+                      <span className="text-slate-800 font-medium">{s.venue || "—"}</span>
+                    </div>
+                    {s.lead_name && (
+                      <div>
+                        <span className="font-semibold text-slate-500">Led By:</span>{" "}
+                        <span className="text-slate-800 font-medium">{s.lead_name}</span>
+                      </div>
+                    )}
                   </div>
                 ) : getSessionKind(s) === "non_teaching" ? (
                   <div className="rounded-xl bg-[#f8faf9] px-3 py-2 text-xs text-slate-600 space-y-0.5 uppercase">
@@ -1761,6 +1993,22 @@ export default function Schedule() {
                           <span className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-teal-800 whitespace-nowrap">
                             <UserCheck size={11} /> Counter Staff · Before Teaming
                           </span>
+                        ) : getSessionKind(s) === "viva_desks" ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-900 whitespace-nowrap">
+                            <Award size={11} /> Viva · {vivaDesks.length || 6} Desks
+                          </span>
+                        ) : getSessionKind(s) === "exam_halls" ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800 whitespace-nowrap">
+                            <Building2 size={11} /> Exam Halls ({examHalls.length || 0} Halls)
+                          </span>
+                        ) : getSessionKind(s) === "parents_only" ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-purple-200 bg-purple-50 px-2.5 py-0.5 text-[11px] font-bold text-purple-800 whitespace-nowrap">
+                            <UsersRound size={11} /> Parents Only
+                          </span>
+                        ) : getSessionKind(s) === "students_and_parents" ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 px-2.5 py-0.5 text-[11px] font-bold text-cyan-800 whitespace-nowrap">
+                            <UsersRound size={11} /> Students &amp; Parents
+                          </span>
                         ) : getSessionKind(s) === "non_teaching" ? (
                           <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-800 whitespace-nowrap">
                             <Utensils size={11} /> Meal / Prayer / Break
@@ -1787,8 +2035,13 @@ export default function Schedule() {
                         )}
                         <span
                           className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${
-                            getSessionKind(s) === "counter_staff"
+                            getSessionKind(s) === "counter_staff" ||
+                            getSessionKind(s) === "exam_halls"
                               ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                              : getSessionKind(s) === "viva_desks"
+                              ? "border-amber-200 bg-amber-50 text-amber-800"
+                              : getSessionKind(s) === "parents_only"
+                              ? "border-purple-200 bg-purple-50 text-purple-700"
                               : s.attendance_required !== false
                               ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                               : "border-slate-200 bg-slate-100 text-slate-500"
@@ -1796,6 +2049,12 @@ export default function Schedule() {
                         >
                           {getSessionKind(s) === "counter_staff"
                             ? "All Students · Pre-Teaming"
+                            : getSessionKind(s) === "exam_halls"
+                            ? "Invigilator Hall Attendance"
+                            : getSessionKind(s) === "viva_desks"
+                            ? "Desk Judges Marks"
+                            : getSessionKind(s) === "parents_only"
+                            ? "No Student Attendance"
                             : s.attendance_required !== false
                             ? "Attendance Required"
                             : "No Attendance"}
@@ -1812,6 +2071,13 @@ export default function Schedule() {
                     <td className="text-xs text-slate-700 uppercase">
                       {getSessionKind(s) === "counter_staff" ? (
                         <span className="font-medium">{s.venue || "Registration Counter"}</span>
+                      ) : getSessionKind(s) === "viva_desks" ? (
+                        <span className="font-medium">{s.venue || `${vivaDesks.length || 6} Viva Desks`}</span>
+                      ) : getSessionKind(s) === "exam_halls" ? (
+                        <span className="font-medium">{s.venue || "Exam Halls"}</span>
+                      ) : getSessionKind(s) === "parents_only" ||
+                        getSessionKind(s) === "students_and_parents" ? (
+                        <span className="font-medium">{s.venue || "—"}</span>
                       ) : getSessionKind(s) === "non_teaching" ? (
                         <span className="font-medium">{s.venue || "All Areas"}</span>
                       ) : getSessionKind(s) === "morning_walk" ? (
@@ -1846,6 +2112,62 @@ export default function Schedule() {
                           </div>
                           <div className="text-[11px] text-slate-500 normal-case">
                             For all arriving students (no team/teacher period)
+                          </div>
+                        </div>
+                      ) : getSessionKind(s) === "viva_desks" ? (
+                        <div className="space-y-0.5">
+                          <div className="font-bold text-amber-900">
+                            {vivaDesks.length || 6} Viva Desks · 2 Judges/Desk
+                          </div>
+                          <div className="flex items-center gap-2 text-[11px] normal-case">
+                            <span className="text-slate-500">
+                              {vivaDesks.filter((d) => d.desk_user_id).length}/{vivaDesks.length || 6} accounts linked
+                            </span>
+                            {canOpenExams && (
+                              <Link
+                                href="/exams?tab=desks"
+                                className="font-semibold text-forest hover:underline whitespace-nowrap"
+                              >
+                                Manage Desks →
+                              </Link>
+                            )}
+                          </div>
+                        </div>
+                      ) : getSessionKind(s) === "exam_halls" ? (
+                        <div className="space-y-0.5">
+                          <div className="font-bold text-indigo-900">
+                            Exam Hall Invigilators ({examHalls.length} Hall{examHalls.length === 1 ? "" : "s"})
+                          </div>
+                          <div className="flex items-center gap-2 text-[11px] normal-case">
+                            <span className="text-slate-500">
+                              Hall-wise attendance by assigned Invigilator
+                            </span>
+                            {canOpenExams && (
+                              <Link
+                                href="/exams?tab=halls"
+                                className="font-semibold text-forest hover:underline whitespace-nowrap"
+                              >
+                                Manage Halls →
+                              </Link>
+                            )}
+                          </div>
+                        </div>
+                      ) : getSessionKind(s) === "parents_only" ? (
+                        <div>
+                          <div className="font-bold text-purple-900">
+                            {s.lead_name || "Orientation Team"}
+                          </div>
+                          <div className="text-[11px] text-slate-500 normal-case">
+                            Parents only — no student attendance
+                          </div>
+                        </div>
+                      ) : getSessionKind(s) === "students_and_parents" ? (
+                        <div>
+                          <div className="font-semibold text-cyan-900">
+                            {s.lead_name || "Camp Leadership"}
+                          </div>
+                          <div className="text-[11px] text-slate-500 normal-case">
+                            For both Students &amp; Parents
                           </div>
                         </div>
                       ) : getSessionKind(s) === "non_teaching" ? (
@@ -2064,6 +2386,26 @@ export default function Schedule() {
                       desc: "1 shared venue & teacher(s)",
                     },
                     {
+                      key: "students_and_parents" as const,
+                      label: "Students & Parents",
+                      desc: "Joint event for students & parents (no attendance)",
+                    },
+                    {
+                      key: "parents_only" as const,
+                      label: "Parents Only",
+                      desc: "Orientation/session exclusively for parents (no students)",
+                    },
+                    {
+                      key: "exam_halls" as const,
+                      label: "Final Exam (Exam Halls)",
+                      desc: "Held at Exam Halls · Invigilator takes hall attendance",
+                    },
+                    {
+                      key: "viva_desks" as const,
+                      label: "Viva (6 Desks)",
+                      desc: "Held in 6 Viva Desks · 2 Judges per desk",
+                    },
+                    {
                       key: "mentor_activity" as const,
                       label: "Team Activity / Ground",
                       desc: "Not a class · Joint venue · Mentors mark own team",
@@ -2098,12 +2440,28 @@ export default function Schedule() {
                           if (!walkFrom.trim()) setWalkFrom(DEFAULT_WALK_FROM);
                           setHasNasweeha(true);
                           setAttendanceRequired(false);
-                        } else if (opt.key === "non_teaching" || opt.key === "counter_staff") {
+                        } else if (opt.key === "viva_desks") {
+                          if (!title.trim()) setTitle("VIVA");
+                          if (!venue.trim()) setVenue("6 VIVA DESKS");
+                          setAttendanceRequired(false);
+                        } else if (opt.key === "exam_halls") {
+                          if (!title.trim()) setTitle("FINAL EXAMINATION");
+                          if (!venue.trim()) setVenue("EXAM HALLS");
+                          setAttendanceRequired(true);
+                        } else if (
+                          opt.key === "non_teaching" ||
+                          opt.key === "counter_staff" ||
+                          opt.key === "parents_only" ||
+                          opt.key === "students_and_parents"
+                        ) {
                           setAttendanceRequired(false);
                         } else if (
                           sessionKind === "non_teaching" ||
                           sessionKind === "counter_staff" ||
-                          sessionKind === "morning_walk"
+                          sessionKind === "morning_walk" ||
+                          sessionKind === "parents_only" ||
+                          sessionKind === "students_and_parents" ||
+                          sessionKind === "viva_desks"
                         ) {
                           setAttendanceRequired(true);
                         }
@@ -2621,23 +2979,42 @@ export default function Schedule() {
                   </div>
                 )}
 
-                {sessionKind === "joint" && (
+                {(sessionKind === "joint" ||
+                  sessionKind === "parents_only" ||
+                  sessionKind === "students_and_parents") && (
                   <div className="space-y-3 pt-2 border-t border-[#e3eae6]">
+                    {sessionKind === "parents_only" && (
+                      <div className="rounded-xl border border-purple-200 bg-purple-50 px-3.5 py-2.5 text-[11px] font-medium text-purple-900">
+                        <strong>Parents Only Session:</strong> Exclusively for parents — students do not attend and no student attendance period is created.
+                      </div>
+                    )}
+                    {sessionKind === "students_and_parents" && (
+                      <div className="rounded-xl border border-cyan-200 bg-cyan-50 px-3.5 py-2.5 text-[11px] font-medium text-cyan-900">
+                        <strong>Students &amp; Parents Joint Event:</strong> Both students and parents attend together (no student attendance required by default).
+                      </div>
+                    )}
                     <label className="block text-xs font-semibold text-slate-700">
-                      Joint Venue <span className="text-red-500">*</span>
+                      Venue <span className="text-red-500">*</span>
                       <input
-                        required={sessionKind === "joint"}
+                        required={
+                          sessionKind === "joint" ||
+                          sessionKind === "parents_only" ||
+                          sessionKind === "students_and_parents"
+                        }
                         className="input mt-1.5"
                         value={venue}
                         onChange={(e) => setVenue(e.target.value)}
-                        placeholder="e.g. Main Auditorium"
+                        placeholder="e.g. TGI MAIN CAMPUS LIBRARY HALL"
                       />
                     </label>
 
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-1.5">
                         <span className="text-xs font-semibold text-slate-700">
-                          Assigned Teacher(s) for Joint Session ({jointTeacherIds.length} selected)
+                          {sessionKind === "parents_only" ||
+                          sessionKind === "students_and_parents"
+                            ? `Assigned Speaker(s) / Lead (${jointTeacherIds.length} selected)`
+                            : `Assigned Teacher(s) for Joint Session (${jointTeacherIds.length} selected)`}
                         </span>
                         <input
                           type="text"
@@ -2684,14 +3061,72 @@ export default function Schedule() {
                         className="input mt-1.5"
                         value={leadNameOverride}
                         onChange={(e) => setLeadNameOverride(e.target.value)}
-                        placeholder="Auto-filled from selected teachers or type guest speaker name"
+                        placeholder="Auto-filled from selected teachers or type speaker/team label"
                       />
                     </label>
                   </div>
                 )}
+
+                {sessionKind === "exam_halls" && (
+                  <div className="space-y-3 pt-2 border-t border-[#e3eae6]">
+                    <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-[11px] font-medium text-indigo-900">
+                      <strong>Final Exam in Exam Halls ({examHalls.length} Hall{examHalls.length === 1 ? "" : "s"}):</strong> Attendance is marked per hall ONLY by the Invigilator assigned to that Exam Hall in{" "}
+                      <strong>Final Exams &amp; Viva → Exam Halls</strong> (not in general team periods).
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Venue Display Label
+                        <input
+                          className="input mt-1.5"
+                          value={venue}
+                          onChange={(e) => setVenue(e.target.value)}
+                          placeholder="EXAM HALLS"
+                        />
+                      </label>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Conducted By Label
+                        <input
+                          className="input mt-1.5"
+                          value={leadNameOverride}
+                          onChange={(e) => setLeadNameOverride(e.target.value)}
+                          placeholder="EXAM HALL INVIGILATORS"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+
+                {sessionKind === "viva_desks" && (
+                  <div className="space-y-3 pt-2 border-t border-[#e3eae6]">
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[11px] font-medium text-amber-950">
+                      <strong>Viva across {vivaDesks.length || 6} Desks:</strong> Each desk has 2 judges and its own Desk Account in{" "}
+                      <strong>Final Exams &amp; Viva → Viva Desks</strong>. Students are assigned to each desk (no per-team class period needed).
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Venue Display Label
+                        <input
+                          className="input mt-1.5"
+                          value={venue}
+                          onChange={(e) => setVenue(e.target.value)}
+                          placeholder="6 VIVA DESKS"
+                        />
+                      </label>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Panel / Judges Label
+                        <input
+                          className="input mt-1.5"
+                          value={leadNameOverride}
+                          onChange={(e) => setLeadNameOverride(e.target.value)}
+                          placeholder="VIVA DESK JUDGES (6 DESKS)"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              {/* Attendance Needed Toggle (hidden for Counter Staff pre-teaming mode) */}
+              {/* Attendance Needed Toggle */}
               {sessionKind === "counter_staff" ? (
                 <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs">
                   <div className="font-bold text-emerald-900">
@@ -2699,6 +3134,33 @@ export default function Schedule() {
                   </div>
                   <div className="text-[11px] text-emerald-800 mt-0.5">
                     Counter Staff mark arriving students for this session on the Arrival &amp; Fee Counter page — not in teacher/team attendance.
+                  </div>
+                </div>
+              ) : sessionKind === "parents_only" ? (
+                <div className="rounded-2xl border border-purple-200 bg-purple-50/70 p-4 text-xs">
+                  <div className="font-bold text-purple-900">
+                    Parents Only Session — No Student Attendance
+                  </div>
+                  <div className="text-[11px] text-purple-800 mt-0.5">
+                    This session is exclusively for parents, so student attendance is turned off automatically.
+                  </div>
+                </div>
+              ) : sessionKind === "viva_desks" ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-xs">
+                  <div className="font-bold text-amber-950">
+                    6 Viva Desks Evaluation (Managed in Final Exams &amp; Viva)
+                  </div>
+                  <div className="text-[11px] text-amber-900 mt-0.5">
+                    Each Desk Account enters Viva marks (Judge 1 &amp; Judge 2) directly for students assigned to their desk on the Viva Marks tab.
+                  </div>
+                </div>
+              ) : sessionKind === "exam_halls" ? (
+                <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 text-xs">
+                  <div className="font-bold text-indigo-950">
+                    Hall-Wise Invigilator Attendance
+                  </div>
+                  <div className="text-[11px] text-indigo-900 mt-0.5">
+                    Each Hall&apos;s assigned Invigilator marks attendance ONLY for the students seated in their Exam Hall on the Final Exams &amp; Viva page.
                   </div>
                 </div>
               ) : (
@@ -2830,6 +3292,14 @@ export default function Schedule() {
                   <strong>
                     {getSessionKind(viewingSession) === "counter_staff"
                       ? "Counter Staff Session — All Students (Before Teaming)"
+                      : getSessionKind(viewingSession) === "viva_desks"
+                      ? `Viva Voce (${vivaDesks.length || 6} Desks · 2 Judges/Desk)`
+                      : getSessionKind(viewingSession) === "exam_halls"
+                      ? "Final Written Examination (Held at Exam Halls)"
+                      : getSessionKind(viewingSession) === "parents_only"
+                      ? "Parents Only Session (No Student Attendance)"
+                      : getSessionKind(viewingSession) === "students_and_parents"
+                      ? "Joint Session — Students & Parents"
                       : getSessionKind(viewingSession) === "non_teaching"
                       ? "Non-Teaching Schedule Block (Meal / Prayer / Break)"
                       : getSessionKind(viewingSession) === "morning_walk"
@@ -2911,14 +3381,28 @@ export default function Schedule() {
                     </div>
                   </>
                 )}
-                {viewingSession.is_joint && getSessionKind(viewingSession) === "joint" && (
+                {(getSessionKind(viewingSession) === "joint" ||
+                  getSessionKind(viewingSession) === "parents_only" ||
+                  getSessionKind(viewingSession) === "students_and_parents") && (
                   <>
                     <div className="flex items-center gap-1.5">
                       <MapPin size={13} className="text-slate-500" />
                       Venue: <strong>{viewingSession.venue || "—"}</strong>
                     </div>
                     <div>
-                      Teachers: <strong>{viewingSession.lead_name || "—"}</strong>
+                      Conducted By: <strong>{viewingSession.lead_name || "—"}</strong>
+                    </div>
+                  </>
+                )}
+                {(getSessionKind(viewingSession) === "viva_desks" ||
+                  getSessionKind(viewingSession) === "exam_halls") && (
+                  <>
+                    <div className="flex items-center gap-1.5">
+                      <MapPin size={13} className="text-slate-500" />
+                      Venue: <strong>{viewingSession.venue || "—"}</strong>
+                    </div>
+                    <div>
+                      In Charge: <strong>{viewingSession.lead_name || "—"}</strong>
                     </div>
                   </>
                 )}
@@ -2927,7 +3411,94 @@ export default function Schedule() {
                 )}
               </div>
 
-              {getSessionKind(viewingSession) === "counter_staff" ? (
+              {getSessionKind(viewingSession) === "viva_desks" ? (
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950 space-y-1">
+                    <div className="font-bold">
+                      Held in {vivaDesks.length || 6} Viva Desks (2 Judges per Desk)
+                    </div>
+                    <p>
+                      Each Viva Desk has its own Judge Desk account and assigned student list in Final Exams &amp; Viva. Judges enter scores directly for students allotted to their desk.
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    {vivaDesks.map((dk) => {
+                      const acc = dk.desk_user_id ? userMap.get(dk.desk_user_id) : null;
+                      const judges = [dk.judge_1_name, dk.judge_2_name].filter(Boolean).join(" & ");
+                      return (
+                        <div
+                          key={dk.id}
+                          className="rounded-xl border border-[#e8eeea] bg-white px-4 py-3 text-xs space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-slate-900">
+                              {dk.desk_code} · {dk.desk_name}
+                            </span>
+                            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                              {dk.room_location || "Location TBA"}
+                            </span>
+                          </div>
+                          <div className="text-slate-600">
+                            Judges (2): <strong className="text-slate-900">{judges || "Assign in Viva Desks"}</strong>
+                          </div>
+                          <div className="text-slate-500">
+                            Desk Login: <strong>{acc ? `${acc.full_name} (${acc.email || ""})` : "Not linked yet"}</strong>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {!vivaDesks.length && (
+                      <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                        No Viva Desks configured yet. Open Final Exams &amp; Viva → Viva Desks to add your 6 desks.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : getSessionKind(viewingSession) === "exam_halls" ? (
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-xs text-indigo-950 space-y-1">
+                    <div className="font-bold">
+                      Exam Halls Seating &amp; Invigilator Hall Attendance
+                    </div>
+                    <p>
+                      Exam Hall seating (benches &amp; seats) and hall attendance are managed in Final Exams &amp; Viva. Each assigned Invigilator views and marks attendance only for students in their hall.
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    {examHalls.map((h) => (
+                      <div
+                        key={h.id}
+                        className="rounded-xl border border-[#e8eeea] bg-white px-4 py-3 text-xs space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-slate-900">
+                            {h.hall_code} · {h.hall_name}
+                          </span>
+                          <span className="rounded-full bg-mint-soft px-2 py-0.5 text-[10px] font-bold text-forest">
+                            Cap: {h.capacity ?? "—"}
+                          </span>
+                        </div>
+                        <div className="text-slate-600">
+                          Invigilator: <strong className="text-slate-900">{h.invigilator_name || "Unassigned"}</strong>
+                        </div>
+                      </div>
+                    ))}
+                    {!examHalls.length && (
+                      <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                        No Exam Halls created yet. Open Final Exams &amp; Viva → Exam Halls to set up halls, benches, and invigilators.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : getSessionKind(viewingSession) === "parents_only" ||
+                (getSessionKind(viewingSession) === "students_and_parents" &&
+                  viewingSession.attendance_required === false) ? (
+                <div className="rounded-xl border border-[#e8eeea] bg-[#f9fbfa] p-4 text-xs text-slate-600">
+                  {getSessionKind(viewingSession) === "parents_only"
+                    ? "Exclusively for Parents — students do not attend and no student attendance register is required."
+                    : "Combined event for Students & Parents — attendance is disabled for this session."}
+                </div>
+              ) : getSessionKind(viewingSession) === "counter_staff" ? (
                 <div className="space-y-3">
                   <div className="rounded-xl border border-teal-200 bg-teal-50 p-4 text-xs text-teal-800 space-y-1">
                     <div className="font-bold">2 Counters · Open Queue (Before Teaming)</div>
@@ -3008,7 +3579,23 @@ export default function Schedule() {
             </div>
 
             <div className="flex shrink-0 justify-between gap-2 border-t border-slate-100 bg-[#f9fbfa] px-6 py-4">
-              {getSessionKind(viewingSession) === "counter_staff" ? (
+              {getSessionKind(viewingSession) === "viva_desks" ? (
+                canOpenExams ? (
+                  <Link href="/exams?tab=desks" className="btn-secondary text-xs">
+                    Manage 6 Viva Desks <ArrowUpRight size={14} />
+                  </Link>
+                ) : (
+                  <span />
+                )
+              ) : getSessionKind(viewingSession) === "exam_halls" ? (
+                canOpenExams ? (
+                  <Link href="/exams?tab=halls" className="btn-secondary text-xs">
+                    Manage Exam Halls <ArrowUpRight size={14} />
+                  </Link>
+                ) : (
+                  <span />
+                )
+              ) : getSessionKind(viewingSession) === "counter_staff" ? (
                 canOpenCounter ? (
                   <Link href="/counter" className="btn-secondary text-xs">
                     Arrival &amp; Fee Counter <ArrowUpRight size={14} />
