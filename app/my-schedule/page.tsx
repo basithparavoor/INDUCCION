@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
+import { resolvePermissions } from "@/lib/permissions";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import {
   BriefcaseBusiness,
@@ -20,6 +21,7 @@ import {
   Download,
   FileText,
   Lock,
+  UserCog,
 } from "lucide-react";
 
 function getNowIst() {
@@ -94,11 +96,37 @@ type AttendanceSessionGroup = {
 };
 
 export default function MyScheduleAndDutiesPage() {
-  const { profile, can } = useAuth();
+  const { profile, roleTemplates, can } = useAuth();
   const canViewMySchedule = can("my_schedule", "view");
   const canViewAllSchedule = can("schedule", "view");
   const canEditAttendance = can("attendance", "edit");
   const canUseCounter = can("counter", "view");
+
+  const isAdmin =
+    profile?.role === "super_admin" ||
+    profile?.role === "camp_director" ||
+    profile?.role === "camp_coordinator";
+
+  const [staffList, setStaffList] = useState<any[]>([]);
+  const [selectedUserId, setSelectedUserId] = useState<string>("");
+
+  const effectiveUserId = (isAdmin && selectedUserId) || profile?.id || "";
+  const effectiveUser = useMemo(() => {
+    if (isAdmin && selectedUserId) {
+      return staffList.find((u) => u.id === selectedUserId) || profile;
+    }
+    return profile;
+  }, [isAdmin, selectedUserId, staffList, profile]);
+  const isViewingOtherUser = Boolean(
+    isAdmin && profile?.id && effectiveUserId && effectiveUserId !== profile.id
+  );
+  const targetCanUseCounter = useMemo(() => {
+    if (!effectiveUser) return false;
+    if (!isViewingOtherUser) return canUseCounter;
+    return Boolean(
+      resolvePermissions(effectiveUser.role, roleTemplates, effectiveUser.permissions).counter?.view
+    );
+  }, [effectiveUser, isViewingOtherUser, canUseCounter, roleTemplates]);
 
   const [duties, setDuties] = useState<any[]>([]);
   const [teams, setTeams] = useState<any[]>([]);
@@ -119,8 +147,19 @@ export default function MyScheduleAndDutiesPage() {
     return () => window.clearInterval(id);
   }, []);
 
+  useEffect(() => {
+    if (!isAdmin) return;
+    supabase
+      .from("profiles")
+      .select("id,full_name,email,role,permissions")
+      .eq("active", true)
+      .not("role", "in", "(divisional_head,sub_user)")
+      .order("full_name")
+      .then(({ data }) => setStaffList(data || []));
+  }, [isAdmin]);
+
   const load = async () => {
-    if (!profile?.id) return;
+    if (!effectiveUserId) return;
     setLoading(true);
 
     const [
@@ -137,7 +176,7 @@ export default function MyScheduleAndDutiesPage() {
       supabase
         .from("staff_assignments")
         .select("*")
-        .eq("profile_id", profile.id)
+        .eq("profile_id", effectiveUserId)
         .order("created_at", { ascending: false }),
       supabase.from("teams").select("id,code,name,mentor_id").order("code"),
       supabase
@@ -148,19 +187,19 @@ export default function MyScheduleAndDutiesPage() {
       supabase
         .from("exam_halls")
         .select("*")
-        .eq("invigilator_id", profile.id)
+        .eq("invigilator_id", effectiveUserId)
         .order("hall_code"),
       supabase
         .from("viva_desks")
         .select("*")
-        .eq("desk_user_id", profile.id)
+        .eq("desk_user_id", effectiveUserId)
         .order("desk_code"),
       supabase
         .from("attendance_records")
         .select(
           "id,period_id,attendance_date,session_label,status,created_at,updated_at,students(id,registration_no,full_name)"
         )
-        .eq("marked_by", profile.id)
+        .eq("marked_by", effectiveUserId)
         .order("created_at", { ascending: false })
         .limit(500),
       supabase
@@ -179,26 +218,27 @@ export default function MyScheduleAndDutiesPage() {
     ]);
 
     const allTeams = tm || [];
-    const myMentoredTeams = allTeams.filter((t: any) => t.mentor_id === profile.id);
+    const myMentoredTeams = allTeams.filter((t: any) => t.mentor_id === effectiveUserId);
     const mentoredTeamIds = new Set(myMentoredTeams.map((t: any) => t.id));
 
     const assignedPeriods = (per || []).filter(
       (p: any) =>
-        p.teacher_id === profile.id ||
-        (Array.isArray(p.teacher_ids) && p.teacher_ids.includes(profile.id)) ||
+        p.teacher_id === effectiveUserId ||
+        (Array.isArray(p.teacher_ids) && p.teacher_ids.includes(effectiveUserId)) ||
         (p.allow_team_mentor && p.team_id && mentoredTeamIds.has(p.team_id)) ||
         (p.allow_team_mentor && !p.team_id && myMentoredTeams.length > 0)
     );
 
+    const targetRole = effectiveUser?.role;
     const myCounterSessions = (cs || []).filter((s: any) => {
       const assignedIds = Array.isArray(s.joint_teacher_ids) ? s.joint_teacher_ids : [];
-      if (assignedIds.includes(profile.id)) return true;
-      return profile.role === "registration" || canUseCounter;
+      if (assignedIds.includes(effectiveUserId)) return true;
+      return targetRole === "registration" || targetCanUseCounter;
     });
 
     const myMonitorSessions = (ms || []).filter((s: any) => {
       const assignedIds = Array.isArray(s.joint_teacher_ids) ? s.joint_teacher_ids : [];
-      return assignedIds.includes(profile.id);
+      return assignedIds.includes(effectiveUserId);
     });
 
     setDuties(dt || []);
@@ -216,7 +256,7 @@ export default function MyScheduleAndDutiesPage() {
 
   useEffect(() => {
     load();
-  }, [profile?.id]);
+  }, [effectiveUserId, targetCanUseCounter]);
 
   const teamMap = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams]);
   const periodMap = useMemo(
@@ -224,8 +264,8 @@ export default function MyScheduleAndDutiesPage() {
     [allPeriods]
   );
   const myTeams = useMemo(
-    () => teams.filter((t) => t.mentor_id === profile?.id),
-    [teams, profile?.id]
+    () => teams.filter((t) => t.mentor_id === effectiveUserId),
+    [teams, effectiveUserId]
   );
 
   // Group taken attendance by Date + Time + Period / Session
@@ -368,6 +408,58 @@ export default function MyScheduleAndDutiesPage() {
         </div>
       </div>
 
+      {/* Admin: Preview Any Staff / Teacher's View */}
+      {isAdmin && (
+        <div className="card p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-mint-soft text-forest">
+              <UserCog size={18} />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900">
+                Inspect Another User&apos;s Duties &amp; Classes View
+              </div>
+              <div className="text-[11px] text-slate-500">
+                {isViewingOtherUser
+                  ? `Currently previewing: ${effectiveUser?.full_name || "User"} (${String(
+                      effectiveUser?.role || ""
+                    ).replaceAll("_", " ")})`
+                  : "Select any Teacher, Mentor, Counter Staff, or Invigilator to preview their screen"}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-initial justify-end">
+            <select
+              value={selectedUserId}
+              onChange={(e) => setSelectedUserId(e.target.value)}
+              className="input sm:w-72 text-xs font-semibold"
+              aria-label="Select user to view in My Duties & Classes"
+            >
+              <option value="">
+                My Own View ({profile?.full_name || "Admin"})
+              </option>
+              {staffList
+                .filter((u) => u.id !== profile?.id)
+                .map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.full_name} — {String(u.role || "").replaceAll("_", " ")}
+                  </option>
+                ))}
+            </select>
+            {isViewingOtherUser && (
+              <button
+                type="button"
+                onClick={() => setSelectedUserId("")}
+                className="btn-secondary py-2 px-3 text-xs whitespace-nowrap"
+              >
+                Back to My View
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Summary Strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="card p-4">
@@ -390,7 +482,7 @@ export default function MyScheduleAndDutiesPage() {
         </div>
         <div className="card p-4">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Sessions Marked by Me
+            {isViewingOtherUser ? "Sessions Marked" : "Sessions Marked by Me"}
           </div>
           <div className="mt-1 text-2xl font-extrabold text-slate-900">
             {attendanceGroups.length}
@@ -441,7 +533,7 @@ export default function MyScheduleAndDutiesPage() {
                   {counterDesks.length > 0 && (
                     <div className="mt-1.5 flex flex-wrap gap-2 text-[11px]">
                       {counterDesks.slice(0, 2).map((dk) => {
-                        const isMine = dk.account_user_id === profile?.id;
+                        const isMine = dk.account_user_id === effectiveUserId;
                         const staffs = [dk.staff_1_name, dk.staff_2_name].filter(Boolean).join(" & ");
                         return (
                           <span
@@ -521,10 +613,15 @@ export default function MyScheduleAndDutiesPage() {
             <Clock size={18} className="text-forest" />
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                My Assigned Periods &amp; Classes ({periods.length})
+                {isViewingOtherUser
+                  ? `${effectiveUser?.full_name}'s Assigned Periods & Classes`
+                  : "My Assigned Periods & Classes"}{" "}
+                ({periods.length})
               </h2>
               <p className="text-xs text-slate-500">
-                Sessions assigned to you as Teacher or Team Mentor
+                {isViewingOtherUser
+                  ? "Sessions assigned to this user as Teacher or Team Mentor"
+                  : "Sessions assigned to you as Teacher or Team Mentor"}
               </p>
             </div>
           </div>
@@ -539,8 +636,8 @@ export default function MyScheduleAndDutiesPage() {
           {periods.map((p) => {
             const tm = p.team_id ? teamMap.get(p.team_id) : null;
             const isAssignedTeacher =
-              p.teacher_id === profile?.id ||
-              (Array.isArray(p.teacher_ids) && p.teacher_ids.includes(profile?.id));
+              p.teacher_id === effectiveUserId ||
+              (Array.isArray(p.teacher_ids) && p.teacher_ids.includes(effectiveUserId));
             const roleLabel = isAssignedTeacher ? "Assigned Teacher" : "Team Mentor";
             return (
               <div
@@ -588,7 +685,9 @@ export default function MyScheduleAndDutiesPage() {
           })}
           {!periods.length && (
             <div className="py-8 text-center text-sm text-slate-400">
-              No periods or classes are assigned to you yet.
+              {isViewingOtherUser
+                ? "No periods or classes are assigned to this user yet."
+                : "No periods or classes are assigned to you yet."}
             </div>
           )}
         </div>
@@ -601,7 +700,10 @@ export default function MyScheduleAndDutiesPage() {
             <BriefcaseBusiness size={18} className="text-gold" />
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                My Staff Duties ({duties.length})
+                {isViewingOtherUser
+                  ? `${effectiveUser?.full_name}'s Staff Duties`
+                  : "My Staff Duties"}{" "}
+                ({duties.length})
               </h2>
               <p className="text-xs text-slate-500">Assigned camp departments &amp; shifts</p>
             </div>
@@ -633,7 +735,9 @@ export default function MyScheduleAndDutiesPage() {
                 <UsersRound size={18} className="text-forest" />
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
-                    My Mentored Teams, Halls &amp; Desks
+                    {isViewingOtherUser
+                      ? `${effectiveUser?.full_name}'s Teams, Halls & Desks`
+                      : "My Mentored Teams, Halls & Desks"}
                   </h2>
                   <p className="text-xs text-slate-500">Teams, Exam Halls &amp; Viva Desks</p>
                 </div>
@@ -719,7 +823,10 @@ export default function MyScheduleAndDutiesPage() {
       <div className="card overflow-hidden">
         <div className="border-b border-[#e8eeea] px-6 py-4">
           <h2 className="text-base font-bold text-slate-900">
-            Recent Attendance Taken by Me ({attendanceGroups.length} sessions · {myMarks.length} marks)
+            {isViewingOtherUser
+              ? `Recent Attendance Taken by ${effectiveUser?.full_name}`
+              : "Recent Attendance Taken by Me"}{" "}
+            ({attendanceGroups.length} sessions · {myMarks.length} marks)
           </h2>
           <p className="text-xs text-slate-500">
             Edit/Take attendance while the session time window is active, or inspect the submitted list after the time window ends
@@ -776,7 +883,9 @@ export default function MyScheduleAndDutiesPage() {
           ))}
           {!attendanceGroups.length && (
             <div className="py-8 text-center text-sm text-slate-400">
-              You have not recorded any attendance yet.
+              {isViewingOtherUser
+                ? "This user has not recorded any attendance yet."
+                : "You have not recorded any attendance yet."}
             </div>
           )}
         </div>
@@ -877,7 +986,9 @@ export default function MyScheduleAndDutiesPage() {
               {!attendanceGroups.length && (
                 <tr>
                   <td colSpan={5} className="py-8 text-center text-sm text-slate-400">
-                    You have not recorded any attendance yet.
+                    {isViewingOtherUser
+                      ? "This user has not recorded any attendance yet."
+                      : "You have not recorded any attendance yet."}
                   </td>
                 </tr>
               )}
