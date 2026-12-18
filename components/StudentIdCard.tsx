@@ -616,7 +616,7 @@ export async function renderStudentIdCardDataUrl(
   ctx.fillStyle = "#ffffff";
   ctx.font = `800 ${Math.round(3.1 * u)}px system-ui, -apple-system, sans-serif`;
   ctx.textAlign = "left";
-  ctx.fillText(idBrand.name, hdrTextX, oy + 8.8 * sy);
+  ctx.fillText(String(idBrand.name || "INDUCCION 5.0").toUpperCase(), hdrTextX, oy + 8.8 * sy);
 
   ctx.fillStyle = "#E3C88A";
   ctx.font = `700 ${Math.round(1.9 * u)}px system-ui, -apple-system, sans-serif`;
@@ -668,7 +668,7 @@ export async function renderStudentIdCardDataUrl(
 
   ctx.fillStyle = "#123D35";
   ctx.font = `700 ${Math.round(2.7 * u)}px ui-monospace, monospace`;
-  ctx.fillText(regNo, ox + trimW / 2, pillY + 3.7 * sy);
+  ctx.fillText(String(regNo || "PENDING").toUpperCase(), ox + trimW / 2, pillY + 3.7 * sy);
 
   // Student Name
   ctx.fillStyle = "#0F172A";
@@ -689,12 +689,12 @@ export async function renderStudentIdCardDataUrl(
   ctx.stroke();
 
   const detailPairs: [string, string][] = [
-    ["Division", String(student.division || "—").toUpperCase()],
-    ["Zone", String(student.zone || "—").toUpperCase()],
-    ["Class / Gender", `${String(student.class_grade || "—").toUpperCase()} · ${String(student.gender || "—").toUpperCase()}`],
-    ["Team", String(teamLabel || "UNASSIGNED").toUpperCase()],
-    ...(student.dorm_seat_no ? ([["Dorm Seat", String(student.dorm_seat_no).toUpperCase()]] as [string, string][]) : []),
-    ["Contact", String(student.parent_phone || student.emergency_phone || "—").toUpperCase()],
+    ["DIVISION", String(student.division || "—").toUpperCase()],
+    ["ZONE", String(student.zone || "—").toUpperCase()],
+    ["CLASS / GENDER", `${String(student.class_grade || "—").toUpperCase()} · ${String(student.gender || "—").toUpperCase()}`],
+    ["TEAM", String(teamLabel || "UNASSIGNED").toUpperCase()],
+    ...(student.dorm_seat_no ? ([["DORM SEAT", String(student.dorm_seat_no).toUpperCase()]] as [string, string][]) : []),
+    ["CONTACT", String(student.parent_phone || student.emergency_phone || "—").toUpperCase()],
   ];
 
   const rowStep = Math.min(3.9 * sy, (boxH - 2 * sy) / Math.max(detailPairs.length, 1));
@@ -703,17 +703,17 @@ export async function renderStudentIdCardDataUrl(
     if (infoY > oy + trimH - 4 * sy) break;
     ctx.textAlign = "left";
     ctx.fillStyle = "#64748B";
-    ctx.font = `600 ${Math.round(2.0 * u)}px system-ui, -apple-system, sans-serif`;
-    ctx.fillText(lbl, ox + 5.2 * sx, infoY);
+    ctx.font = `600 ${Math.round(1.85 * u)}px system-ui, -apple-system, sans-serif`;
+    ctx.fillText(lbl, ox + 5.0 * sx, infoY);
 
     ctx.textAlign = "right";
-    ctx.fillStyle = lbl === "Team" ? "#123D35" : "#0F172A";
-    ctx.font = `700 ${Math.round(2.0 * u)}px system-ui, -apple-system, sans-serif`;
-    let txt = String(val || "—");
-    while (txt.length > 3 && ctx.measureText(txt).width > trimW - 26 * sx) {
+    ctx.fillStyle = lbl === "TEAM" ? "#123D35" : "#0F172A";
+    ctx.font = `700 ${Math.round(1.95 * u)}px system-ui, -apple-system, sans-serif`;
+    let txt = String(val || "—").toUpperCase();
+    while (txt.length > 3 && ctx.measureText(txt).width > trimW - 28 * sx) {
       txt = `${txt.slice(0, -2)}…`;
     }
-    ctx.fillText(txt, ox + trimW - 5.2 * sx, infoY);
+    ctx.fillText(txt, ox + trimW - 5.0 * sx, infoY);
     infoY += rowStep;
   }
 
@@ -886,7 +886,7 @@ export function StudentIdCardPreview({
             </div>
           </div>
           {student.arrived && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/25 px-2 py-0.5 text-[9px] font-bold text-emerald-100 shrink-0">
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/25 px-2 py-0.5 text-[9px] font-bold uppercase text-emerald-100 shrink-0">
               <CheckCircle2 size={9} /> Arrived
             </span>
           )}
@@ -911,7 +911,7 @@ export function StudentIdCardPreview({
 
         {/* Registration Pill & Student Name */}
         <div className="space-y-1.5 w-full">
-          <div className="inline-block rounded-md border border-emerald-200 bg-mint-soft px-2.5 py-0.5 font-mono text-xs font-bold text-forest">
+          <div className="inline-block rounded-md border border-emerald-200 bg-mint-soft px-2.5 py-0.5 font-mono text-xs font-bold uppercase text-forest">
             {qrValue || "PENDING"}
           </div>
           <div className="font-bold text-sm text-slate-900 leading-snug break-words uppercase">

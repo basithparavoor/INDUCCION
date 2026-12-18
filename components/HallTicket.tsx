@@ -109,7 +109,7 @@ export async function exportHallTicketsPdf(
     doc.setTextColor(15, 23, 42);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(11);
-    doc.text(String(st.full_name || "Student"), x + 5, y + 26.2);
+    doc.text(String(st.full_name || "STUDENT").toUpperCase(), x + 5, y + 26.2);
 
     doc.setFillColor(236, 253, 245);
     doc.setDrawColor(167, 243, 208);
@@ -117,14 +117,14 @@ export async function exportHallTicketsPdf(
     doc.setFont("courier", "bold");
     doc.setFontSize(8.5);
     doc.setTextColor(18, 61, 53);
-    doc.text(regNo, x + 7, y + 32.7);
+    doc.text(String(regNo || "PENDING").toUpperCase(), x + 7, y + 32.7);
 
     if (st.hall_seat_no) {
       doc.setFillColor(254, 243, 199);
       doc.setDrawColor(252, 211, 77);
       doc.roundedRect(x + 44, y + 28.5, 38, 6, 1.2, 1.2, "FD");
       doc.setTextColor(146, 64, 14);
-      doc.text(`SEAT: ${st.hall_seat_no}`, x + 46, y + 32.7);
+      doc.text(`SEAT: ${String(st.hall_seat_no).toUpperCase()}`, x + 46, y + 32.7);
     }
 
     // Structured Allocation Box
@@ -136,19 +136,19 @@ export async function exportHallTicketsPdf(
     doc.setFont("helvetica", "normal");
     doc.setFontSize(7.6);
     doc.setTextColor(51, 65, 85);
-    const teamLabel = st.team_id ? teamMap.get(st.team_id) || "Assigned" : "Unassigned";
+    const teamLabel = st.team_id ? teamMap.get(st.team_id) || "ASSIGNED" : "UNASSIGNED";
     const infoLeft = [
-      `Division / Zone: ${[st.division, st.zone].filter(Boolean).join(" · ") || "—"}`,
-      `Class / Gender: ${[st.class_grade, st.gender].filter(Boolean).join(" · ") || "—"}   |   Team: ${teamLabel}`,
-      `Exam Hall: ${hall ? `${hall.hall_code} — ${hall.hall_name}` : "Not Assigned"}`,
-      `Schedule: ${
+      `DIVISION / ZONE: ${[st.division, st.zone].filter(Boolean).join(" · ").toUpperCase() || "—"}`,
+      `CLASS / GENDER: ${[st.class_grade, st.gender].filter(Boolean).join(" · ").toUpperCase() || "—"}   |   TEAM: ${String(teamLabel).toUpperCase()}`,
+      `EXAM HALL: ${hall ? `${String(hall.hall_code).toUpperCase()} — ${String(hall.hall_name).toUpperCase()}` : "NOT ASSIGNED"}`,
+      `SCHEDULE: ${
         hall?.exam_date
-          ? `${formatDateDmy(hall.exam_date)}${hall.start_time ? ` (${formatTimeRange12h(hall.start_time, hall.end_time)})` : ""}`
-          : "As per Camp Schedule"
-      }   |   Invigilator: ${hall?.invigilator_name || "—"}`,
-      `Viva Desk: ${desk ? `${desk.desk_code} — ${desk.desk_name}` : "Not Assigned"}${
+          ? `${formatDateDmy(hall.exam_date).toUpperCase()}${hall.start_time ? ` (${formatTimeRange12h(hall.start_time, hall.end_time)})` : ""}`
+          : "AS PER CAMP SCHEDULE"
+      }   |   INVIGILATOR: ${String(hall?.invigilator_name || "—").toUpperCase()}`,
+      `VIVA DESK: ${desk ? `${String(desk.desk_code).toUpperCase()} — ${String(desk.desk_name).toUpperCase()}` : "NOT ASSIGNED"}${
         desk && (desk.judge_1_name || desk.judge_2_name)
-          ? ` (Judges: ${[desk.judge_1_name, desk.judge_2_name].filter(Boolean).join(" & ")})`
+          ? ` (JUDGES: ${[desk.judge_1_name, desk.judge_2_name].filter(Boolean).join(" & ").toUpperCase()})`
           : ""
       }`,
     ];
@@ -236,7 +236,7 @@ function HallTicketCard({
       </div>
 
       <div className="p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1.5 flex-1 min-w-[220px]">
+        <div className="space-y-1.5 flex-1 min-w-[220px] uppercase">
           <div className="text-base font-bold text-slate-900">{student.full_name}</div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-md bg-mint-soft border border-emerald-200 px-2.5 py-0.5 font-mono text-xs font-bold text-forest">
