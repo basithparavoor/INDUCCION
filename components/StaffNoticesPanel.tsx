@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { useAuth } from "@/components/Providers";
 import {
   extractGoogleDriveInfo,
   formatBytes,
@@ -45,6 +46,7 @@ export function StaffNoticesPanel({
   forUserId,
   forUserRole,
 }: Props) {
+  const { session } = useAuth();
   const [notices, setNotices] = useState<StaffNotice[]>([]);
   const [staffOptions, setStaffOptions] = useState<StaffRecipientOption[]>([]);
   const [canManage, setCanManage] = useState(false);
@@ -80,22 +82,22 @@ export function StaffNoticesPanel({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadNotices = async () => {
+    const token =
+      session?.access_token ||
+      (await supabase.auth.getSession()).data.session?.access_token;
+    if (!token) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session?.access_token) {
-        setLoading(false);
-        return;
-      }
       const qs = forUserId
         ? `?forUserId=${encodeURIComponent(forUserId)}&forUserRole=${encodeURIComponent(
             forUserRole || ""
           )}`
         : "";
       const res = await fetch(`/api/staff-notices${qs}`, {
-        headers: { Authorization: `Bearer ${session.access_token}` },
+        headers: { Authorization: `Bearer ${token}` },
       });
       const json = await res.json();
       if (res.ok) {
@@ -109,8 +111,9 @@ export function StaffNoticesPanel({
   };
 
   useEffect(() => {
+    if (!session?.access_token) return;
     loadNotices();
-  }, [forUserId, forUserRole]);
+  }, [session?.access_token, forUserId, forUserRole]);
 
   const handleDownload = async (noticeId: string, att: ModuleAttachment) => {
     setDownloadingId(att.id);

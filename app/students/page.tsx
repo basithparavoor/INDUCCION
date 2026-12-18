@@ -187,7 +187,7 @@ function downloadTemplateCsv() {
 }
 
 export default function Students() {
-  const { profile, campWindow, isStudentWindowOpen, refresh } = useAuth();
+  const { profile, loading: authLoading, campWindow, isStudentWindowOpen, refresh } = useAuth();
   const isSuperAdmin = profile?.role === "super_admin";
   const isCentralAdmin = [
     "super_admin",
@@ -276,80 +276,56 @@ export default function Students() {
   const [removingGirls, setRemovingGirls] = useState(false);
 
   useEffect(() => {
-    supabase
-      .from("teams")
-      .select("id,name,code")
-      .order("code")
-      .then(({ data }) => setTeams(data || []));
-
-    supabase
-      .from("dormitories")
-      .select("id,room_name")
-      .order("display_order")
-      .then(({ data }) => setDorms(data || []));
-
-    supabase
-      .from("tgcis_campuses")
-      .select("id,campus_code,campus_name")
-      .order("display_order")
-      .then(({ data }) => setCampuses(data || []));
-
-    supabase
-      .from("divisions")
-      .select("name")
-      .order("name")
-      .then(({ data }) => {
-        setDivisionsTable(
-          (data || []).map((d: any) => String(d.name || "").trim()).filter(Boolean)
-        );
-      });
-
-    supabase
-      .from("division_zones")
-      .select("division,zone_name")
-      .order("zone_name")
-      .then(({ data }) => {
-        setDivisionZonesList(
-          ((data || []) as any[]).map((r) => ({
-            division: String(r.division || "").trim(),
-            zone_name: String(r.zone_name || "").trim(),
+    if (authLoading || !profile?.id) return;
+    Promise.all([
+      supabase.from("teams").select("id,name,code").order("code"),
+      supabase.from("dormitories").select("id,room_name").order("display_order"),
+      supabase.from("tgcis_campuses").select("id,campus_code,campus_name").order("display_order"),
+      supabase.from("divisions").select("name").order("name"),
+      supabase.from("division_zones").select("division,zone_name").order("zone_name"),
+      supabase.from("profiles").select("id,full_name,role,division,zone,parent_user_id"),
+    ]).then(([tmRes, dmRes, cmpRes, divRes, dzRes, profRes]) => {
+      setTeams(tmRes.data || []);
+      setDorms(dmRes.data || []);
+      setCampuses(cmpRes.data || []);
+      setDivisionsTable(
+        (divRes.data || []).map((d: any) => String(d.name || "").trim()).filter(Boolean)
+      );
+      setDivisionZonesList(
+        ((dzRes.data || []) as any[]).map((r) => ({
+          division: String(r.division || "").trim(),
+          zone_name: String(r.zone_name || "").trim(),
+        }))
+      );
+      const rows = profRes.data || [];
+      setRegistrarNames(new Map(rows.map((p: any) => [p.id, p.full_name])));
+      setProfileZones(
+        rows
+          .filter((p: any) => p.division || p.zone)
+          .map((p: any) => ({
+            division: String(p.division || "").trim(),
+            zone: String(p.zone || "").trim(),
           }))
+      );
+      if (profile?.role === "divisional_head") {
+        const pDiv = (profile.division || "").trim().toLowerCase();
+        setDivSubUserIds(
+          new Set(
+            rows
+              .filter(
+                (p: any) =>
+                  p.role === "sub_user" &&
+                  (p.parent_user_id === profile.id ||
+                    (pDiv && (p.division || "").trim().toLowerCase() === pDiv))
+              )
+              .map((p: any) => p.id)
+          )
         );
-      });
-
-    supabase
-      .from("profiles")
-      .select("id,full_name,role,division,zone,parent_user_id")
-      .then(({ data }) => {
-        const rows = data || [];
-        setRegistrarNames(new Map(rows.map((p: any) => [p.id, p.full_name])));
-        setProfileZones(
-          rows
-            .filter((p: any) => p.division || p.zone)
-            .map((p: any) => ({
-              division: String(p.division || "").trim(),
-              zone: String(p.zone || "").trim(),
-            }))
-        );
-        if (profile?.role === "divisional_head") {
-          const pDiv = (profile.division || "").trim().toLowerCase();
-          setDivSubUserIds(
-            new Set(
-              rows
-                .filter(
-                  (p: any) =>
-                    p.role === "sub_user" &&
-                    (p.parent_user_id === profile.id ||
-                      (pDiv && (p.division || "").trim().toLowerCase() === pDiv))
-                )
-                .map((p: any) => p.id)
-            )
-          );
-        } else {
-          setDivSubUserIds(new Set());
-        }
-      });
-  }, [profile?.id, profile?.role, profile?.division]);
+      } else {
+        setDivSubUserIds(new Set());
+      }
+    });
+  }, [authLoading, profile?.id, profile?.role, profile?.division]);
 
   const loadNoticesHistory = async () => {
     const { data } = await supabase

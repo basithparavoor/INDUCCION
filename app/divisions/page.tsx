@@ -91,7 +91,7 @@ function uniqueIds(ids: (string | null | undefined)[]): string[] {
 }
 
 export default function DivisionsPage() {
-  const { can, profile } = useAuth();
+  const { can, profile, session } = useAuth();
   const isDivHead = profile?.role === "divisional_head";
   const isSubUser = profile?.role === "sub_user";
   const isScopedDivOrZone = isDivHead || isSubUser;
@@ -152,9 +152,11 @@ export default function DivisionsPage() {
 
   const load = async () => {
     setLoading(true);
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
+    const token = isScopedDivOrZone
+      ? session?.access_token ||
+        (await supabase.auth.getSession()).data.session?.access_token ||
+        null
+      : null;
 
     const [{ data: agg }, { data: profs }, { data: divs }, { data: dz }, { data: rawStudents }, ovRes] =
       await Promise.all([
@@ -179,9 +181,9 @@ export default function DivisionsPage() {
               .from("students")
               .select("id,division,zone,status,registered_by")
           : Promise.resolve({ data: [] as any[] }),
-        session?.access_token
+        isScopedDivOrZone && token
           ? fetch("/api/divisions-overview", {
-              headers: { Authorization: `Bearer ${session.access_token}` },
+              headers: { Authorization: `Bearer ${token}` },
             })
               .then((r) => (r.ok ? r.json() : null))
               .catch(() => null)

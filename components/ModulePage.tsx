@@ -144,7 +144,7 @@ export default function ModulePage({
   ) => React.ReactNode;
   rowFilter?: (row: any) => boolean;
 }) {
-  const { can, profile } = useAuth();
+  const { can, profile, loading: authLoading } = useAuth();
   const canCreate = moduleKey ? can(moduleKey, "create") : true;
   const canEdit = moduleKey ? can(moduleKey, "edit") : true;
   const canDelete = moduleKey ? can(moduleKey, "delete") : true;
@@ -195,8 +195,9 @@ export default function ModulePage({
   const appliedDeepLinkRef = useRef<string>("");
 
   useEffect(() => {
+    if (authLoading || !profile?.id) return;
     load();
-  }, [table, refreshKey, profile?.id, profile?.role]);
+  }, [authLoading, table, refreshKey, profile?.id, profile?.role]);
 
   const scopedRows = useMemo(
     () => (rowFilter ? rows.filter(rowFilter) : rows),

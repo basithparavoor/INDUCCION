@@ -144,7 +144,7 @@ function isWithinPeriodWindow(p: PeriodRow, nowIst: { dateStr: string; timeStr: 
 }
 
 export default function Attendance() {
-  const { can, profile } = useAuth();
+  const { can, profile, session: authSession } = useAuth();
   const canEdit = can("attendance", "edit");
   const canDelete = can("attendance", "delete");
   const canExport = can("attendance", "export");
@@ -224,15 +224,17 @@ export default function Attendance() {
   }, []);
 
   const loadAllBaseData = async () => {
+    const token =
+      authSession?.access_token ||
+      (await supabase.auth.getSession()).data.session?.access_token ||
+      null;
     const [
       { data: st },
       { data: tm },
       { data: profs },
       { data: per },
       { data: sessRows },
-      {
-        data: { session: authSess },
-      },
+      tcJson,
     ] = await Promise.all([
       supabase
         .from("students")
@@ -259,22 +261,16 @@ export default function Attendance() {
         .select("id,title,session_date,start_time,end_time,session_kind,is_joint,attendance_required")
         .order("session_date", { ascending: true })
         .order("start_time", { ascending: true }),
-      supabase.auth.getSession(),
+      token
+        ? fetch("/api/teaching-classrooms", {
+            headers: { Authorization: `Bearer ${token}` },
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+        : Promise.resolve(null),
     ]);
 
-    if (authSess?.access_token) {
-      try {
-        const tcRes = await fetch("/api/teaching-classrooms", {
-          headers: { Authorization: `Bearer ${authSess.access_token}` },
-        });
-        if (tcRes.ok) {
-          const tcJson = await tcRes.json();
-          if (tcJson?.config) setTeachingConfig(tcJson.config);
-        }
-      } catch {
-        // Ignore fetch errors
-      }
-    }
+    if (tcJson?.config) setTeachingConfig(tcJson.config);
 
     setStudents(
       ((st as any[]) || []).filter(

@@ -2609,3 +2609,12 @@ as $$
   end;
 $$;
 grant execute on function public.get_division_zone_overview() to authenticated;
+
+-- Performance indexes for hot queries
+create index if not exists students_archived_created_idx on public.students(archived, created_at desc);
+create index if not exists students_division_zone_idx on public.students(division, zone);
+create index if not exists students_team_idx on public.students(team_id);
+create index if not exists students_gender_idx on public.students(gender);
+create index if not exists attendance_session_idx on public.attendance_records(session_id);
+create index if not exists attendance_marked_by_idx on public.attendance_records(marked_by);
+create index if not exists announcements_title_idx on public.announcements(title);

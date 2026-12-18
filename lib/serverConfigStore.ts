@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 
 export const CONFIG_BUCKET = "camp-config";
+let configBucketEnsured = false;
 
 export function getServiceAdminClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -12,10 +13,12 @@ export function getServiceAdminClient() {
 }
 
 export async function ensureConfigBucket(admin: any) {
+  if (configBucketEnsured) return;
   const { data: buckets } = await admin.storage.listBuckets();
   if (!(buckets || []).some((b: any) => b.name === CONFIG_BUCKET)) {
     await admin.storage.createBucket(CONFIG_BUCKET, { public: false });
   }
+  configBucketEnsured = true;
 }
 
 export async function readConfigJson<T>(
@@ -32,9 +35,9 @@ export async function readConfigJson<T>(
 
   if (admin) {
     try {
-      await ensureConfigBucket(admin);
       const { data, error } = await admin.storage.from(CONFIG_BUCKET).download(filePath);
       if (!error && data) {
+        configBucketEnsured = true;
         return normalize(JSON.parse(await data.text()));
       }
     } catch {

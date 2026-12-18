@@ -258,7 +258,7 @@ function addDaysIso(isoDate: string | null | undefined, days: number): string {
 }
 
 export default function Schedule() {
-  const { profile, roleTemplates, can } = useAuth();
+  const { profile, session, roleTemplates, can } = useAuth();
   const canCreate = can("schedule", "create");
   const canEdit = can("schedule", "edit");
   const canDelete = can("schedule", "delete");
@@ -335,6 +335,10 @@ export default function Schedule() {
 
   const loadData = async () => {
     setLoading(true);
+    const token =
+      session?.access_token ||
+      (await supabase.auth.getSession()).data.session?.access_token ||
+      null;
     const [
       { data: sess, error },
       { data: tms },
@@ -343,9 +347,8 @@ export default function Schedule() {
       { data: stRows },
       { data: hallRows },
       { data: deskRows },
-      {
-        data: { session: authSess },
-      },
+      tcJson,
+      cdJson,
     ] = await Promise.all([
       supabase
         .from("sessions")
@@ -375,22 +378,23 @@ export default function Schedule() {
         .from("viva_desks")
         .select("id,desk_code,desk_name,desk_user_id,judge_1_name,judge_2_name,room_location")
         .order("desk_code"),
-      supabase.auth.getSession(),
+      token
+        ? fetch("/api/teaching-classrooms", {
+            headers: { Authorization: `Bearer ${token}` },
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+        : Promise.resolve(null),
+      token
+        ? fetch("/api/counter-desks", {
+            headers: { Authorization: `Bearer ${token}` },
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+        : Promise.resolve(null),
     ]);
 
-    if (authSess?.access_token) {
-      try {
-        const tcRes = await fetch("/api/teaching-classrooms", {
-          headers: { Authorization: `Bearer ${authSess.access_token}` },
-        });
-        if (tcRes.ok) {
-          const tcJson = await tcRes.json();
-          if (tcJson?.config) setTeachingConfig(tcJson.config);
-        }
-      } catch {
-        // Keep default config
-      }
-    }
+    if (tcJson?.config) setTeachingConfig(tcJson.config);
     setStudentsList(
       ((stRows as any[]) || []).filter(
         (s) => String(s.gender || "").trim().toUpperCase() !== "FEMALE"
@@ -407,20 +411,7 @@ export default function Schedule() {
     setPeriods((pers as PeriodSummary[]) || []);
     setExamHalls((hallRows as ExamHallSummary[]) || []);
     setVivaDesks((deskRows as VivaDeskSummary[]) || []);
-    let loadedDesks: CounterDeskRow[] = [];
-    if (authSess?.access_token) {
-      try {
-        const cdRes = await fetch("/api/counter-desks", {
-          headers: { Authorization: `Bearer ${authSess.access_token}` },
-        });
-        if (cdRes.ok) {
-          const cdJson = await cdRes.json();
-          if (Array.isArray(cdJson.desks)) loadedDesks = cdJson.desks;
-        }
-      } catch {
-        // Fallback below
-      }
-    }
+    const loadedDesks: CounterDeskRow[] = Array.isArray(cdJson?.desks) ? cdJson.desks : [];
     if (loadedDesks.length > 0) {
       setCounterDesks(loadedDesks);
     } else {

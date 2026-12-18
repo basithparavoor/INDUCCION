@@ -73,7 +73,7 @@ function slugFieldKey(label: string) {
 }
 
 export default function ArrivalFeeCounterPage() {
-  const { profile, can } = useAuth();
+  const { profile, session, can } = useAuth();
   const isAdmin =
     profile?.role === "super_admin" ||
     profile?.role === "camp_director" ||
@@ -161,6 +161,10 @@ export default function ArrivalFeeCounterPage() {
 
   const loadData = async () => {
     setLoading(true);
+    const token =
+      session?.access_token ||
+      (await supabase.auth.getSession()).data.session?.access_token ||
+      null;
     const [
       { data: st },
       { data: tm },
@@ -169,7 +173,7 @@ export default function ArrivalFeeCounterPage() {
       { data: cu },
       { data: divs },
       { data: dz },
-      { data: { session: authSess } },
+      cdJson,
     ] = await Promise.all([
       supabase
         .from("students")
@@ -190,7 +194,13 @@ export default function ArrivalFeeCounterPage() {
         .order("full_name"),
       supabase.from("divisions").select("name").order("name"),
       supabase.from("division_zones").select("division,zone_name").order("zone_name"),
-      supabase.auth.getSession(),
+      token
+        ? fetch("/api/counter-desks", {
+            headers: { Authorization: `Bearer ${token}` },
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+        : Promise.resolve(null),
     ]);
 
     const allActive = (st as any[]) || [];
@@ -227,20 +237,7 @@ export default function ArrivalFeeCounterPage() {
           zone: String(p.zone || "").trim(),
         }))
     );
-    let loadedDesks: CounterDeskRow[] = [];
-    if (authSess?.access_token) {
-      try {
-        const cdRes = await fetch("/api/counter-desks", {
-          headers: { Authorization: `Bearer ${authSess.access_token}` },
-        });
-        if (cdRes.ok) {
-          const cdJson = await cdRes.json();
-          if (Array.isArray(cdJson.desks)) loadedDesks = cdJson.desks;
-        }
-      } catch {
-        // Fallback below
-      }
-    }
+    const loadedDesks: CounterDeskRow[] = Array.isArray(cdJson?.desks) ? cdJson.desks : [];
     if (loadedDesks.length > 0) {
       setCounterDesks(loadedDesks);
     } else {

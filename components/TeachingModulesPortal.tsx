@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { useAuth } from "@/components/Providers";
 import {
   extractGoogleDriveInfo,
   formatBytes,
@@ -115,6 +116,7 @@ export function TeachingModulesPortal({
   title = "Teaching Modules & Study Materials",
   subtitle = "Download or preview PDFs, documents, and shared Google Drive resources directly inside the portal",
 }: Props) {
+  const { session } = useAuth();
   const [modules, setModules] = useState<TeachingModule[]>([]);
   const [staffOptions, setStaffOptions] = useState<StaffRecipientOption[]>([]);
   const [canManage, setCanManage] = useState(false);
@@ -153,17 +155,17 @@ export function TeachingModulesPortal({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadModules = async () => {
+    const token =
+      session?.access_token ||
+      (await supabase.auth.getSession()).data.session?.access_token;
+    if (!token) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session?.access_token) {
-        setLoading(false);
-        return;
-      }
       const res = await fetch("/api/teaching-modules", {
-        headers: { Authorization: `Bearer ${session.access_token}` },
+        headers: { Authorization: `Bearer ${token}` },
       });
       const json = await res.json();
       if (!res.ok) {
@@ -181,8 +183,9 @@ export function TeachingModulesPortal({
   };
 
   useEffect(() => {
+    if (!session?.access_token) return;
     loadModules();
-  }, []);
+  }, [session?.access_token]);
 
   const subjectOptions = useMemo(
     () =>

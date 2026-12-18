@@ -9,7 +9,6 @@ import ModulePage, {
 } from "@/components/ModulePage";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
-import { StaffNoticesPanel } from "@/components/StaffNoticesPanel";
 import { UserCog } from "lucide-react";
 
 export default function Staff() {
@@ -125,7 +124,6 @@ export default function Staff() {
 
   return (
     <div className="space-y-6">
-      <StaffNoticesPanel compact />
       <ModulePage
         title="Staff & Duties"
         description="Assign staff duties and link records directly to portal user accounts."

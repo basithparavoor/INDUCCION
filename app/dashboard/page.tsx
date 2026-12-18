@@ -59,7 +59,7 @@ const statusStyle: Record<string, string> = {
 };
 
 export default function Dashboard() {
-  const { profile, can, isStudentWindowOpen, campWindow } = useAuth();
+  const { profile, session, can, isStudentWindowOpen, campWindow } = useAuth();
   const isDivHead = profile?.role === "divisional_head";
   const isSubUser = profile?.role === "sub_user";
   const isTeacher = profile?.role === "teacher";
@@ -205,46 +205,49 @@ export default function Dashboard() {
       }
 
       if (isTeacher && profile?.id) {
-        const [{ data: per }, { data: tm }, { data: spSess }, { data: stu }, { count: markedCnt }, { data: { session: authSess } }] =
-          await Promise.all([
-            supabase
-              .from("camp_periods")
-              .select("*")
-              .order("period_date", { ascending: true })
-              .order("start_time", { ascending: true }),
-            supabase.from("teams").select("id,code,name,mentor_id").order("code"),
-            supabase
-              .from("sessions")
-              .select("id,title,session_date,start_time,end_time,venue,lead_name,notes,joint_teacher_ids,session_kind")
-              .in("session_kind", ["non_teaching", "morning_walk"])
-              .order("session_date", { ascending: true })
-              .order("start_time", { ascending: true }),
-            supabase
-              .from("students")
-              .select("id,full_name,registration_no,class_grade,gender,team_id,arrived,is_sick,sick_reason,archived")
-              .eq("archived", false)
-              .order("full_name"),
-            supabase
-              .from("attendance_records")
-              .select("*", { count: "exact", head: true })
-              .eq("marked_by", profile.id),
-            supabase.auth.getSession(),
-          ]);
+        const token =
+          session?.access_token ||
+          (await supabase.auth.getSession()).data.session?.access_token ||
+          null;
+        const [
+          { data: per },
+          { data: tm },
+          { data: spSess },
+          { data: stu },
+          { count: markedCnt },
+          tcJson,
+        ] = await Promise.all([
+          supabase
+            .from("camp_periods")
+            .select("*")
+            .order("period_date", { ascending: true })
+            .order("start_time", { ascending: true }),
+          supabase.from("teams").select("id,code,name,mentor_id").order("code"),
+          supabase
+            .from("sessions")
+            .select("id,title,session_date,start_time,end_time,venue,lead_name,notes,joint_teacher_ids,session_kind")
+            .in("session_kind", ["non_teaching", "morning_walk"])
+            .order("session_date", { ascending: true })
+            .order("start_time", { ascending: true }),
+          supabase
+            .from("students")
+            .select("id,full_name,registration_no,class_grade,gender,team_id,arrived,is_sick,sick_reason,archived")
+            .eq("archived", false)
+            .order("full_name"),
+          supabase
+            .from("attendance_records")
+            .select("*", { count: "exact", head: true })
+            .eq("marked_by", profile.id),
+          token
+            ? fetch("/api/teaching-classrooms", {
+                headers: { Authorization: `Bearer ${token}` },
+              })
+                .then((r) => (r.ok ? r.json() : null))
+                .catch(() => null)
+            : Promise.resolve(null),
+        ]);
 
-        let teachingCfg = createEmptyTeachingClassroomsConfig();
-        if (authSess?.access_token) {
-          try {
-            const tcRes = await fetch("/api/teaching-classrooms", {
-              headers: { Authorization: `Bearer ${authSess.access_token}` },
-            });
-            if (tcRes.ok) {
-              const tcJson = await tcRes.json();
-              if (tcJson?.config) teachingCfg = tcJson.config;
-            }
-          } catch {
-            // Keep default config
-          }
-        }
+        const teachingCfg = tcJson?.config || createEmptyTeachingClassroomsConfig();
 
         const allTeams = tm || [];
         const myMentoredIds = new Set(
@@ -332,8 +335,8 @@ export default function Dashboard() {
       }
 
       // Central Admin / Other Staff Dashboard
-      const [s, t, f, a, r, sess, allStudents] = await Promise.all([
-        supabase.from("students").select("*", { count: "exact", head: true }),
+      const [allStudents, t, f, a, r, sess] = await Promise.all([
+        supabase.from("students").select("status", { count: "exact" }),
         supabase.from("teams").select("*", { count: "exact", head: true }),
         supabase.from("profiles").select("*", { count: "exact", head: true }),
         supabase
@@ -346,7 +349,6 @@ export default function Dashboard() {
           .order("created_at", { ascending: false })
           .limit(6),
         supabase.from("sessions").select("*", { count: "exact", head: true }),
-        supabase.from("students").select("status"),
       ]);
 
       const approvedCount = (allStudents.data || []).filter((st) =>
@@ -354,7 +356,7 @@ export default function Dashboard() {
       ).length;
 
       setStats({
-        students: s.count || 0,
+        students: allStudents.count ?? (allStudents.data || []).length,
         teams: t.count || 0,
         staff: f.count || 0,
         present: a.count || 0,
@@ -379,10 +381,10 @@ export default function Dashboard() {
       });
       setStatusChart(Object.entries(counts).map(([name, count]) => ({ name, count })));
 
-      if (s.error) setErr(s.error.message);
+      if (allStudents.error) setErr(allStudents.error.message);
       setLoading(false);
     })();
-  }, [profile, isDivHead, isSubUser, isTeacher, isInvigilator, isExecAnalytics]);
+  }, [profile?.id, profile?.role, profile?.division, profile?.zone, session?.access_token, isDivHead, isSubUser, isTeacher, isInvigilator, isExecAnalytics]);
 
   // Divisional Head Derived Data
   const divMetrics = useMemo(() => {

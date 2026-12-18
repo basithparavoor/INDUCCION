@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { warmCampPdfBranding } from "@/lib/pdfBranding";
 import type { Session } from "@supabase/supabase-js";
@@ -104,6 +104,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [rolesList, setRolesList] = useState<RoleDefinition[]>(ALL_ROLES);
   const [campWindow, setCampWindow] = useState<CampWindow | null>(null);
   const [loading, setLoading] = useState(true);
+  const inFlightRefreshRef = useRef<Promise<void> | null>(null);
+  const loadedUidRef = useRef<string | null>(null);
 
   const loadPreviewProfileById = async (targetId: string) => {
     const { data, error } = await supabase
@@ -115,70 +117,86 @@ export function Providers({ children }: { children: React.ReactNode }) {
     return data;
   };
 
-  const refresh = async () => {
-    const { data } = await supabase.auth.getSession();
-    setSession(data.session);
-    if (data.session) {
-      const [{ data: p }, { data: rps }, { data: camp }] = await Promise.all([
-        supabase
-          .from("profiles")
-          .select("*")
-          .eq("id", data.session.user.id)
-          .single(),
-        supabase
-          .from("role_permissions")
-          .select("role,display_name,description,is_system,permissions")
-          .order("created_at", { ascending: true }),
-        supabase
-          .from("camps")
-          .select(
-            "name,code,institution,start_date,end_date,written_exam_title,viva_exam_title,registration_window_enabled,registration_start_at,registration_end_at,registration_window_scope,registration_window_note"
-          )
-          .eq("code", "INDUCCION-2026")
-          .maybeSingle(),
-      ]);
-      setActualProfile(p || null);
+  const refresh = async (knownSession?: Session | null) => {
+    if (inFlightRefreshRef.current) {
+      return inFlightRefreshRef.current;
+    }
 
-      const savedPreviewId =
-        typeof window !== "undefined"
-          ? window.sessionStorage.getItem(PREVIEW_STORAGE_KEY)
-          : null;
-      if (savedPreviewId && p?.active && isAdminRole(p?.role) && savedPreviewId !== p.id) {
-        const target = await loadPreviewProfileById(savedPreviewId);
-        if (target) {
-          setPreviewProfile(target);
+    const run = (async () => {
+      const currentSession =
+        knownSession !== undefined
+          ? knownSession
+          : (await supabase.auth.getSession()).data.session;
+      setSession(currentSession);
+      if (currentSession) {
+        const [{ data: p }, { data: rps }, { data: camp }] = await Promise.all([
+          supabase
+            .from("profiles")
+            .select("*")
+            .eq("id", currentSession.user.id)
+            .single(),
+          supabase
+            .from("role_permissions")
+            .select("role,display_name,description,is_system,permissions")
+            .order("created_at", { ascending: true }),
+          supabase
+            .from("camps")
+            .select(
+              "name,code,institution,start_date,end_date,written_exam_title,viva_exam_title,registration_window_enabled,registration_start_at,registration_end_at,registration_window_scope,registration_window_note"
+            )
+            .eq("code", "INDUCCION-2026")
+            .maybeSingle(),
+        ]);
+        loadedUidRef.current = currentSession.user.id;
+        setActualProfile(p || null);
+
+        const savedPreviewId =
+          typeof window !== "undefined"
+            ? window.sessionStorage.getItem(PREVIEW_STORAGE_KEY)
+            : null;
+        if (savedPreviewId && p?.active && isAdminRole(p?.role) && savedPreviewId !== p.id) {
+          const target = await loadPreviewProfileById(savedPreviewId);
+          if (target) {
+            setPreviewProfile(target);
+          } else {
+            if (typeof window !== "undefined") {
+              window.sessionStorage.removeItem(PREVIEW_STORAGE_KEY);
+            }
+            setPreviewProfile(null);
+          }
         } else {
-          if (typeof window !== "undefined") {
+          if (savedPreviewId && typeof window !== "undefined" && (!p || !isAdminRole(p.role))) {
             window.sessionStorage.removeItem(PREVIEW_STORAGE_KEY);
           }
           setPreviewProfile(null);
         }
+
+        const tplMap: Record<string, PartialPermissionMatrix> = {};
+        (rps || []).forEach((row: any) => {
+          tplMap[row.role] = row.permissions || {};
+        });
+        setRoleTemplates(tplMap);
+        setRolesList(mergeRolesList(rps || []));
+        setCampWindow(camp || null);
+        warmCampPdfBranding(camp);
       } else {
-        if (savedPreviewId && typeof window !== "undefined" && (!p || !isAdminRole(p.role))) {
+        loadedUidRef.current = null;
+        if (typeof window !== "undefined") {
           window.sessionStorage.removeItem(PREVIEW_STORAGE_KEY);
         }
+        setActualProfile(null);
         setPreviewProfile(null);
+        setRoleTemplates({});
+        setRolesList(ALL_ROLES);
+        setCampWindow(null);
       }
+      setLoading(false);
+    })();
 
-      const tplMap: Record<string, PartialPermissionMatrix> = {};
-      (rps || []).forEach((row: any) => {
-        tplMap[row.role] = row.permissions || {};
-      });
-      setRoleTemplates(tplMap);
-      setRolesList(mergeRolesList(rps || []));
-      setCampWindow(camp || null);
-      warmCampPdfBranding(camp);
-    } else {
-      if (typeof window !== "undefined") {
-        window.sessionStorage.removeItem(PREVIEW_STORAGE_KEY);
-      }
-      setActualProfile(null);
-      setPreviewProfile(null);
-      setRoleTemplates({});
-      setRolesList(ALL_ROLES);
-      setCampWindow(null);
-    }
-    setLoading(false);
+    inFlightRefreshRef.current = run.finally(() => {
+      inFlightRefreshRef.current = null;
+    });
+    return inFlightRefreshRef.current;
   };
 
   const recordPresence = async (event: "login" | "heartbeat" | "logout") => {
@@ -197,7 +215,20 @@ export function Providers({ children }: { children: React.ReactNode }) {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, nextSession) => {
-      refresh();
+      const nextUid = nextSession?.user?.id || null;
+      if (event === "TOKEN_REFRESHED" && nextUid && nextUid === loadedUidRef.current) {
+        setSession(nextSession);
+        return;
+      }
+      if (
+        (event === "INITIAL_SESSION" || event === "SIGNED_IN") &&
+        nextUid &&
+        (nextUid === loadedUidRef.current || inFlightRefreshRef.current)
+      ) {
+        setSession(nextSession);
+      } else {
+        refresh(nextSession);
+      }
       if (event === "SIGNED_IN" && nextSession?.access_token) {
         const key = `induccion_login_logged_${nextSession.user.id}`;
         const already =
@@ -215,17 +246,24 @@ export function Providers({ children }: { children: React.ReactNode }) {
     return () => subscription.unsubscribe();
   }, []);
 
-  // Periodic online presence heartbeat (every 60s while authenticated)
+  // Periodic online presence heartbeat (deferred slightly on mount so initial data loads uncontended)
   useEffect(() => {
     const uid = session?.user?.id;
     if (!uid) return;
-    recordPresence("heartbeat");
+    const initTimer = window.setTimeout(() => {
+      if (document.visibilityState !== "hidden") {
+        recordPresence("heartbeat");
+      }
+    }, 4000);
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "hidden") {
         recordPresence("heartbeat");
       }
     }, 60000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(timer);
+    };
   }, [session?.user?.id]);
 
   const logoutAndTrack = async () => {
