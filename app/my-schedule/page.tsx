@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { resolvePermissions } from "@/lib/permissions";
@@ -97,16 +98,24 @@ type AttendanceSessionGroup = {
 };
 
 export default function MyScheduleAndDutiesPage() {
-  const { profile, roleTemplates, can } = useAuth();
+  const router = useRouter();
+  const {
+    profile,
+    isViewingAsUser,
+    startViewingAsUser,
+    roleTemplates,
+    can,
+  } = useAuth();
   const canViewMySchedule = can("my_schedule", "view");
   const canViewAllSchedule = can("schedule", "view");
   const canEditAttendance = can("attendance", "edit");
   const canUseCounter = can("counter", "view");
 
   const isAdmin =
-    profile?.role === "super_admin" ||
-    profile?.role === "camp_director" ||
-    profile?.role === "camp_coordinator";
+    !isViewingAsUser &&
+    (profile?.role === "super_admin" ||
+      profile?.role === "camp_director" ||
+      profile?.role === "camp_coordinator");
 
   const [staffList, setStaffList] = useState<any[]>([]);
   const [selectedUserId, setSelectedUserId] = useState<string>("");
@@ -155,7 +164,6 @@ export default function MyScheduleAndDutiesPage() {
       .from("profiles")
       .select("id,full_name,email,role,permissions")
       .eq("active", true)
-      .not("role", "in", "(divisional_head,sub_user)")
       .order("full_name")
       .then(({ data }) => setStaffList(data || []));
   }, [isAdmin]);
@@ -262,6 +270,33 @@ export default function MyScheduleAndDutiesPage() {
   useEffect(() => {
     load();
   }, [effectiveUserId, targetCanUseCounter]);
+
+  const [enteringFullView, setEnteringFullView] = useState(false);
+
+  const enterFullViewingMode = async () => {
+    if (!selectedUserId) return;
+    setEnteringFullView(true);
+    const target = await startViewingAsUser(selectedUserId);
+    setEnteringFullView(false);
+    if (!target) return;
+    setSelectedUserId("");
+    const perms = resolvePermissions(target.role, roleTemplates, target.permissions);
+    if (!perms.my_schedule?.view) {
+      const fallbackRoutes: [keyof typeof perms, string][] = [
+        ["dashboard", "/dashboard"],
+        ["students", "/students"],
+        ["counter", "/counter"],
+        ["divisions", "/divisions"],
+        ["attendance", "/attendance"],
+        ["exams", "/exams"],
+        ["schedule", "/schedule"],
+        ["campuses", "/campuses"],
+        ["reports", "/reports"],
+      ];
+      const next = fallbackRoutes.find(([mod]) => perms[mod]?.view)?.[1] || "/dashboard";
+      router.push(next);
+    }
+  };
 
   const teamMap = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams]);
   const periodMap = useMemo(
@@ -426,10 +461,10 @@ export default function MyScheduleAndDutiesPage() {
               </div>
               <div className="text-[11px] text-slate-500">
                 {isViewingOtherUser
-                  ? `Currently previewing: ${effectiveUser?.full_name || "User"} (${String(
+                  ? `Previewing duties of ${effectiveUser?.full_name || "User"} (${String(
                       effectiveUser?.role || ""
-                    ).replaceAll("_", " ")})`
-                  : "Select any Teacher, Mentor, Counter Staff, or Invigilator to preview their screen"}
+                    ).replaceAll("_", " ")}) — click "Stay in Full Viewing Mode" to view ALL tabs & options as this user until exit`
+                  : "Select any user to inspect their duties or enter Full Viewing Mode across all tabs"}
               </div>
             </div>
           </div>
@@ -453,13 +488,24 @@ export default function MyScheduleAndDutiesPage() {
                 ))}
             </select>
             {isViewingOtherUser && (
-              <button
-                type="button"
-                onClick={() => setSelectedUserId("")}
-                className="btn-secondary py-2 px-3 text-xs whitespace-nowrap"
-              >
-                Back to My View
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={enteringFullView}
+                  onClick={enterFullViewingMode}
+                  className="btn py-2 px-3 text-xs whitespace-nowrap"
+                >
+                  <Eye size={14} />{" "}
+                  {enteringFullView ? "Switching..." : "Stay in Full Viewing Mode"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedUserId("")}
+                  className="btn-secondary py-2 px-3 text-xs whitespace-nowrap"
+                >
+                  Back to My View
+                </button>
+              </>
             )}
           </div>
         </div>

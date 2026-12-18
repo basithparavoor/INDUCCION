@@ -16,9 +16,23 @@ import {
   type RoleDefinition,
 } from "@/lib/permissions";
 
+const PREVIEW_STORAGE_KEY = "induccion_preview_user_id";
+
+function isAdminRole(role?: string | null): boolean {
+  return (
+    role === "super_admin" ||
+    role === "camp_director" ||
+    role === "camp_coordinator"
+  );
+}
+
 type Ctx = {
   session: Session | null;
   profile: any;
+  actualProfile: any;
+  isViewingAsUser: boolean;
+  startViewingAsUser: (userOrId: string | any) => Promise<any | null>;
+  exitViewingAsUser: () => void;
   permissions: PermissionMatrix;
   roleTemplates: Record<string, PartialPermissionMatrix>;
   rolesList: RoleDefinition[];
@@ -35,6 +49,10 @@ const defaultPerms = resolvePermissions("viewer");
 const AuthContext = createContext<Ctx>({
   session: null,
   profile: null,
+  actualProfile: null,
+  isViewingAsUser: false,
+  startViewingAsUser: async () => null,
+  exitViewingAsUser: () => {},
   permissions: defaultPerms,
   roleTemplates: {},
   rolesList: ALL_ROLES,
@@ -78,13 +96,24 @@ export function checkWindowOpen(
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
-  const [profile, setProfile] = useState<any>(null);
+  const [actualProfile, setActualProfile] = useState<any>(null);
+  const [previewProfile, setPreviewProfile] = useState<any>(null);
   const [roleTemplates, setRoleTemplates] = useState<
     Record<string, PartialPermissionMatrix>
   >({});
   const [rolesList, setRolesList] = useState<RoleDefinition[]>(ALL_ROLES);
   const [campWindow, setCampWindow] = useState<CampWindow | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const loadPreviewProfileById = async (targetId: string) => {
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("*")
+      .eq("id", targetId)
+      .maybeSingle();
+    if (error || !data) return null;
+    return data;
+  };
 
   const refresh = async () => {
     const { data } = await supabase.auth.getSession();
@@ -108,7 +137,29 @@ export function Providers({ children }: { children: React.ReactNode }) {
           .eq("code", "INDUCCION-2026")
           .maybeSingle(),
       ]);
-      setProfile(p || null);
+      setActualProfile(p || null);
+
+      const savedPreviewId =
+        typeof window !== "undefined"
+          ? window.sessionStorage.getItem(PREVIEW_STORAGE_KEY)
+          : null;
+      if (savedPreviewId && p?.active && isAdminRole(p?.role) && savedPreviewId !== p.id) {
+        const target = await loadPreviewProfileById(savedPreviewId);
+        if (target) {
+          setPreviewProfile(target);
+        } else {
+          if (typeof window !== "undefined") {
+            window.sessionStorage.removeItem(PREVIEW_STORAGE_KEY);
+          }
+          setPreviewProfile(null);
+        }
+      } else {
+        if (savedPreviewId && typeof window !== "undefined" && (!p || !isAdminRole(p.role))) {
+          window.sessionStorage.removeItem(PREVIEW_STORAGE_KEY);
+        }
+        setPreviewProfile(null);
+      }
+
       const tplMap: Record<string, PartialPermissionMatrix> = {};
       (rps || []).forEach((row: any) => {
         tplMap[row.role] = row.permissions || {};
@@ -118,7 +169,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
       setCampWindow(camp || null);
       warmCampPdfBranding(camp);
     } else {
-      setProfile(null);
+      if (typeof window !== "undefined") {
+        window.sessionStorage.removeItem(PREVIEW_STORAGE_KEY);
+      }
+      setActualProfile(null);
+      setPreviewProfile(null);
       setRoleTemplates({});
       setRolesList(ALL_ROLES);
       setCampWindow(null);
@@ -174,31 +229,73 @@ export function Providers({ children }: { children: React.ReactNode }) {
   }, [session?.user?.id]);
 
   const logoutAndTrack = async () => {
-    if (session?.user?.id && typeof window !== "undefined") {
-      window.sessionStorage.removeItem(`induccion_login_logged_${session.user.id}`);
+    if (typeof window !== "undefined") {
+      window.sessionStorage.removeItem(PREVIEW_STORAGE_KEY);
+      if (session?.user?.id) {
+        window.sessionStorage.removeItem(`induccion_login_logged_${session.user.id}`);
+      }
     }
+    setPreviewProfile(null);
     await recordPresence("logout");
     await supabase.auth.signOut();
   };
 
+  const startViewingAsUser = async (userOrId: string | any) => {
+    if (!actualProfile?.active || !isAdminRole(actualProfile?.role)) return null;
+    const targetId = typeof userOrId === "string" ? userOrId : userOrId?.id;
+    if (!targetId || targetId === actualProfile.id) {
+      if (typeof window !== "undefined") {
+        window.sessionStorage.removeItem(PREVIEW_STORAGE_KEY);
+      }
+      setPreviewProfile(null);
+      return null;
+    }
+    const target = await loadPreviewProfileById(targetId);
+    if (!target) return null;
+    if (typeof window !== "undefined") {
+      window.sessionStorage.setItem(PREVIEW_STORAGE_KEY, target.id);
+    }
+    setPreviewProfile(target);
+    return target;
+  };
+
+  const exitViewingAsUser = () => {
+    if (typeof window !== "undefined") {
+      window.sessionStorage.removeItem(PREVIEW_STORAGE_KEY);
+    }
+    setPreviewProfile(null);
+  };
+
+  const isViewingAsUser = Boolean(
+    actualProfile?.active &&
+      isAdminRole(actualProfile?.role) &&
+      previewProfile &&
+      previewProfile.id !== actualProfile.id
+  );
+  const effectiveProfile = isViewingAsUser ? previewProfile : actualProfile;
+
   const permissions = resolvePermissions(
-    profile?.role,
+    effectiveProfile?.role,
     roleTemplates,
-    profile?.permissions
+    effectiveProfile?.permissions
   );
 
   const can = (mod: ModuleKey, action: ActionKey = "view") => {
-    if (!profile?.active) return false;
+    if (!effectiveProfile?.active) return false;
     return Boolean(permissions[mod]?.[action]);
   };
 
-  const isStudentWindowOpen = checkWindowOpen(campWindow, profile?.role);
+  const isStudentWindowOpen = checkWindowOpen(campWindow, effectiveProfile?.role);
 
   return (
     <AuthContext.Provider
       value={{
         session,
-        profile,
+        profile: effectiveProfile,
+        actualProfile,
+        isViewingAsUser,
+        startViewingAsUser,
+        exitViewingAsUser,
         permissions,
         roleTemplates,
         rolesList,

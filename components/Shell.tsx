@@ -30,6 +30,7 @@ import {
   Activity,
   HeartPulse,
   Building2,
+  Eye,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -128,7 +129,16 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   );
   const [hydrated, setHydrated] = useState(false);
 
-  const { profile, session, can, rolesList, logoutAndTrack } = useAuth();
+  const {
+    profile,
+    actualProfile,
+    isViewingAsUser,
+    exitViewingAsUser,
+    session,
+    can,
+    rolesList,
+    logoutAndTrack,
+  } = useAuth();
 
   useEffect(() => {
     setConfig(loadShortcutsConfig());
@@ -392,6 +402,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                   </div>
                   <div className="truncate text-[11px] font-medium capitalize text-emerald-200/70">
                     {roleLabel}
+                    {isViewingAsUser ? " · Viewing" : ""}
                   </div>
                 </div>
               </div>
@@ -441,7 +452,36 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       )}
 
       <main className="min-w-0 flex-1">
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-[#e4ebe7] bg-white/85 px-4 backdrop-blur-md md:px-8">
+        <div className="sticky top-0 z-30">
+          {isViewingAsUser && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-950 shadow-sm md:px-8">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-200/80 px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wide text-amber-950">
+                  <Eye size={12} /> Viewing Mode
+                </span>
+                <span className="font-medium">
+                  Viewing all tabs &amp; options as{" "}
+                  <strong className="font-bold">{displayName}</strong>{" "}
+                  <span className="capitalize opacity-85">({roleLabel})</span>
+                </span>
+                {actualProfile?.full_name && (
+                  <span className="hidden lg:inline text-[11px] opacity-75">
+                    · Signed in as {actualProfile.full_name}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={exitViewingAsUser}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-white px-3 py-1 text-xs font-bold text-amber-950 shadow-xs transition hover:bg-amber-100"
+                >
+                  <X size={13} /> Exit Viewing Mode
+                </button>
+              </div>
+            </div>
+          )}
+          <header className="flex h-16 items-center justify-between gap-3 border-b border-[#e4ebe7] bg-white/85 px-4 backdrop-blur-md md:px-8">
           <div className="flex items-center gap-3 min-w-0">
             <button
               aria-label="Open menu"
@@ -539,8 +579,9 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               <ShieldCheck size={13} />
               <span>Secure</span>
             </div>
-          </div>
-        </header>
+            </div>
+          </header>
+        </div>
 
         <div className="mx-auto max-w-[1440px] p-5 md:p-8">{children}</div>
       </main>
