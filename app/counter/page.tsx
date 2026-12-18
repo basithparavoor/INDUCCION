@@ -87,6 +87,11 @@ export default function ArrivalFeeCounterPage() {
     { id: string; code: string; name: string; max_capacity?: number | null; display_order?: number | null }[]
   >([]);
   const [dorms, setDorms] = useState<{ id: string; room_name: string }[]>([]);
+  const [divisionsTable, setDivisionsTable] = useState<string[]>([]);
+  const [divisionZonesList, setDivisionZonesList] = useState<
+    { division: string; zone_name: string }[]
+  >([]);
+  const [profileGeoList, setProfileGeoList] = useState<{ division: string; zone: string }[]>([]);
   const [counterDesks, setCounterDesks] = useState<CounterDeskRow[]>([]);
   const [counterUsers, setCounterUsers] = useState<{ id: string; full_name: string; email: string | null; role: string }[]>([]);
   const [desksOpen, setDesksOpen] = useState(false);
@@ -162,6 +167,8 @@ export default function ArrivalFeeCounterPage() {
       { data: camp },
       { data: cd, error: cdErr },
       { data: cu },
+      { data: divs },
+      { data: dz },
     ] = await Promise.all([
       supabase
         .from("students")
@@ -178,10 +185,11 @@ export default function ArrivalFeeCounterPage() {
       supabase.from("counter_desks").select("*").order("counter_code"),
       supabase
         .from("profiles")
-        .select("id,full_name,email,role")
+        .select("id,full_name,email,role,division,zone")
         .eq("active", true)
-        .not("role", "in", "(divisional_head,sub_user)")
         .order("full_name"),
+      supabase.from("divisions").select("name").order("name"),
+      supabase.from("division_zones").select("division,zone_name").order("zone_name"),
     ]);
 
     setStudents(st || []);
@@ -195,6 +203,23 @@ export default function ArrivalFeeCounterPage() {
     });
     setTeams(sortedTeams);
     setDorms(dm || []);
+    setDivisionsTable(
+      ((divs as any[]) || []).map((d) => String(d.name || "").trim()).filter(Boolean)
+    );
+    setDivisionZonesList(
+      ((dz as any[]) || []).map((z) => ({
+        division: String(z.division || "").trim(),
+        zone_name: String(z.zone_name || "").trim(),
+      }))
+    );
+    setProfileGeoList(
+      ((cu as any[]) || [])
+        .filter((p) => p.division || p.zone)
+        .map((p) => ({
+          division: String(p.division || "").trim(),
+          zone: String(p.zone || "").trim(),
+        }))
+    );
     if (!cdErr && Array.isArray(cd) && cd.length > 0) {
       setCounterDesks(cd as CounterDeskRow[]);
     } else {
@@ -217,7 +242,11 @@ export default function ArrivalFeeCounterPage() {
         },
       ]);
     }
-    setCounterUsers((cu as any[]) || []);
+    setCounterUsers(
+      ((cu as any[]) || []).filter(
+        (u) => u.role !== "divisional_head" && u.role !== "sub_user"
+      )
+    );
     if (camp) {
       setCampFeeAmount(Number(camp.camp_fee_amount || 0));
       setCampFeeRequired(Boolean(camp.camp_fee_required));
@@ -287,12 +316,40 @@ export default function ArrivalFeeCounterPage() {
   };
 
   const divisionOptions = useMemo(() => {
-    const s = new Set<string>();
+    const s = new Set<string>(divisionsTable);
+    divisionZonesList.forEach((z) => {
+      if (z.division) s.add(z.division);
+    });
+    profileGeoList.forEach((p) => {
+      if (p.division) s.add(p.division);
+    });
     students.forEach((st) => {
       if (st.division) s.add(st.division);
     });
-    return Array.from(s).sort();
-  }, [students]);
+    if (fDivision.trim()) s.add(fDivision.trim());
+    return Array.from(s).sort((a, b) => a.localeCompare(b));
+  }, [divisionsTable, divisionZonesList, profileGeoList, students, fDivision]);
+
+  const zoneOptionsForModal = useMemo(() => {
+    const s = new Set<string>();
+    const divKey = fDivision.trim().toLowerCase();
+    divisionZonesList.forEach((z) => {
+      if (!z.zone_name) return;
+      if (!divKey || z.division.toLowerCase() === divKey) s.add(z.zone_name);
+    });
+    profileGeoList.forEach((p) => {
+      if (!p.zone) return;
+      if (!divKey || p.division.toLowerCase() === divKey) s.add(p.zone);
+    });
+    students.forEach((st) => {
+      if (!st.zone) return;
+      if (!divKey || String(st.division || "").trim().toLowerCase() === divKey) {
+        s.add(st.zone);
+      }
+    });
+    if (fZone.trim()) s.add(fZone.trim());
+    return Array.from(s).sort((a, b) => a.localeCompare(b));
+  }, [divisionZonesList, profileGeoList, students, fDivision, fZone]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1492,21 +1549,61 @@ export default function ArrivalFeeCounterPage() {
                   </label>
 
                   <label className="block text-xs font-semibold text-slate-700">
-                    Division
-                    <input
+                    Division (optional)
+                    <select
                       className="input mt-1"
                       value={fDivision}
-                      onChange={(e) => setFDivision(e.target.value)}
-                    />
+                      onChange={(e) => {
+                        const nextDiv = e.target.value;
+                        setFDivision(nextDiv);
+                        if (nextDiv) {
+                          const dKey = nextDiv.trim().toLowerCase();
+                          const valid = new Set<string>();
+                          divisionZonesList.forEach((z) => {
+                            if (z.division.toLowerCase() === dKey && z.zone_name) {
+                              valid.add(z.zone_name);
+                            }
+                          });
+                          profileGeoList.forEach((p) => {
+                            if (p.division.toLowerCase() === dKey && p.zone) {
+                              valid.add(p.zone);
+                            }
+                          });
+                          students.forEach((st) => {
+                            if (
+                              String(st.division || "").trim().toLowerCase() === dKey &&
+                              st.zone
+                            ) {
+                              valid.add(st.zone);
+                            }
+                          });
+                          if (fZone && !valid.has(fZone)) setFZone("");
+                        }
+                      }}
+                    >
+                      <option value="">Select Division (Optional)…</option>
+                      {divisionOptions.map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
                   </label>
 
                   <label className="block text-xs font-semibold text-slate-700">
-                    Zone
-                    <input
+                    Zone (optional)
+                    <select
                       className="input mt-1"
                       value={fZone}
                       onChange={(e) => setFZone(e.target.value)}
-                    />
+                    >
+                      <option value="">Select Zone (Optional)…</option>
+                      {zoneOptionsForModal.map((z) => (
+                        <option key={z} value={z}>
+                          {z}
+                        </option>
+                      ))}
+                    </select>
                   </label>
 
                   {isAdmin && teams.length > 0 && (

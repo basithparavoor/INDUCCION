@@ -200,6 +200,11 @@ export default function Students() {
   const [campuses, setCampuses] = useState<{ id: string; campus_code: string; campus_name: string }[]>([]);
   const [registrarNames, setRegistrarNames] = useState<Map<string, string>>(new Map());
   const [divSubUserIds, setDivSubUserIds] = useState<Set<string>>(new Set());
+  const [divisionsTable, setDivisionsTable] = useState<string[]>([]);
+  const [divisionZonesList, setDivisionZonesList] = useState<
+    { division: string; zone_name: string }[]
+  >([]);
+  const [profileZones, setProfileZones] = useState<{ division: string; zone: string }[]>([]);
   const [refreshKey, setRefreshKey] = useState(0);
 
   // Bulk CSV Import Modal State
@@ -281,11 +286,42 @@ export default function Students() {
       .then(({ data }) => setCampuses(data || []));
 
     supabase
+      .from("divisions")
+      .select("name")
+      .order("name")
+      .then(({ data }) => {
+        setDivisionsTable(
+          (data || []).map((d: any) => String(d.name || "").trim()).filter(Boolean)
+        );
+      });
+
+    supabase
+      .from("division_zones")
+      .select("division,zone_name")
+      .order("zone_name")
+      .then(({ data }) => {
+        setDivisionZonesList(
+          ((data || []) as any[]).map((r) => ({
+            division: String(r.division || "").trim(),
+            zone_name: String(r.zone_name || "").trim(),
+          }))
+        );
+      });
+
+    supabase
       .from("profiles")
-      .select("id,full_name,role,division,parent_user_id")
+      .select("id,full_name,role,division,zone,parent_user_id")
       .then(({ data }) => {
         const rows = data || [];
         setRegistrarNames(new Map(rows.map((p: any) => [p.id, p.full_name])));
+        setProfileZones(
+          rows
+            .filter((p: any) => p.division || p.zone)
+            .map((p: any) => ({
+              division: String(p.division || "").trim(),
+              zone: String(p.zone || "").trim(),
+            }))
+        );
         if (profile?.role === "divisional_head") {
           const pDiv = (profile.division || "").trim().toLowerCase();
           setDivSubUserIds(
@@ -768,6 +804,50 @@ export default function Students() {
       : []),
   ];
 
+  const allDivisionNames = useMemo(() => {
+    const s = new Set<string>(divisionsTable);
+    divisionZonesList.forEach((z) => {
+      if (z.division) s.add(z.division);
+    });
+    profileZones.forEach((p) => {
+      if (p.division) s.add(p.division);
+    });
+    return Array.from(s).sort((a, b) => a.localeCompare(b));
+  }, [divisionsTable, divisionZonesList, profileZones]);
+
+  const zonesForDivision = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    const add = (div: string, zone: string) => {
+      const dKey = div.trim().toLowerCase();
+      const zVal = zone.trim();
+      if (!zVal) return;
+      if (!map.has(dKey)) map.set(dKey, new Set());
+      map.get(dKey)!.add(zVal);
+    };
+    divisionZonesList.forEach((dz) => add(dz.division, dz.zone_name));
+    profileZones.forEach((pz) => add(pz.division, pz.zone));
+    return map;
+  }, [divisionZonesList, profileZones]);
+
+  const getZoneOptionsForDivision = (
+    divisionVal: string | null | undefined,
+    currentZone?: string | null
+  ) => {
+    const dKey = (divisionVal || "").trim().toLowerCase();
+    const set = new Set<string>();
+    if (dKey) {
+      (zonesForDivision.get(dKey) || new Set<string>()).forEach((z) => set.add(z));
+    } else {
+      zonesForDivision.forEach((zs) => zs.forEach((z) => set.add(z)));
+    }
+    if (currentZone && currentZone.trim()) {
+      set.add(currentZone.trim());
+    }
+    return Array.from(set)
+      .sort((a, b) => a.localeCompare(b))
+      .map((z) => ({ value: z, label: z }));
+  };
+
   const fields: ModuleField[] = [
     {
       key: "registration_no",
@@ -809,6 +889,50 @@ export default function Students() {
     { key: "parent_name", label: "Parent name", required: true },
     { key: "parent_phone", label: "Parent mobile", required: true },
     { key: "emergency_phone", label: "Emergency contact", required: true },
+    ...(isDivHead
+      ? [
+          {
+            key: "zone",
+            label: "Zone (optional)",
+            type: "select" as const,
+            getOptions: (form: Record<string, any>) =>
+              getZoneOptionsForDivision(profile?.division, form?.zone),
+          },
+        ]
+      : isSubUser
+      ? [
+          {
+            key: "zone",
+            label: "Zone (Auto-filled)",
+            readOnly: true,
+            disabled: true,
+            omitFromPayload: true,
+            placeholder: profile?.zone || "Assigned Zone",
+          },
+        ]
+      : [
+          {
+            key: "division",
+            label: "Division (optional)",
+            type: "select" as const,
+            getOptions: (form: Record<string, any>) => {
+              const s = new Set(allDivisionNames);
+              if (form?.division && String(form.division).trim()) {
+                s.add(String(form.division).trim());
+              }
+              return Array.from(s)
+                .sort((a, b) => a.localeCompare(b))
+                .map((d) => ({ value: d, label: d }));
+            },
+          },
+          {
+            key: "zone",
+            label: "Zone (optional)",
+            type: "select" as const,
+            getOptions: (form: Record<string, any>) =>
+              getZoneOptionsForDivision(form?.division, form?.zone),
+          },
+        ]),
     ...(isCentralAdmin
       ? [
           {
@@ -827,11 +951,19 @@ export default function Students() {
 
   const handleFieldChange = (
     key: string,
-    _value: any,
+    value: any,
     nextForm: Record<string, any>
   ) => {
     if (key === "dob" || key === "__init__") {
       return { ...nextForm, age_calc: calcAge(nextForm.dob) };
+    }
+    if (key === "division") {
+      const validZones = new Set(
+        getZoneOptionsForDivision(String(value || "")).map((o) => o.value)
+      );
+      if (nextForm.zone && !validZones.has(nextForm.zone)) {
+        return { ...nextForm, zone: "" };
+      }
     }
     return nextForm;
   };
@@ -1144,6 +1276,13 @@ export default function Students() {
         filters={studentFilters}
         defaultFilterValues={isCentralAdmin ? { archived: "active" } : undefined}
         refreshKey={refreshKey}
+        defaultFormValues={
+          isSubUser
+            ? { division: profile?.division || "", zone: profile?.zone || "" }
+            : isDivHead
+            ? { division: profile?.division || "" }
+            : undefined
+        }
         rowFilter={
           isDivHead || isSubUser
             ? (row) => studentBelongsToUserScope(row, profile, divSubUserIds)

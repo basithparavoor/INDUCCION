@@ -51,6 +51,7 @@ export type ModuleField = {
   omitFromPayload?: boolean;
   placeholder?: string;
   options?: { value: string; label: string }[];
+  getOptions?: (form: Record<string, any>) => { value: string; label: string }[];
 };
 
 const statusColors: Record<string, string> = {
@@ -1219,7 +1220,7 @@ export default function ModulePage({
                         onChange={(e) => updateFormField(f.key, e.target.value)}
                       >
                         <option value="">Select…</option>
-                        {(f.options || []).map((opt) => (
+                        {(f.getOptions ? f.getOptions(form) : f.options || []).map((opt) => (
                           <option key={opt.value} value={opt.value}>
                             {opt.label}
                           </option>
