@@ -65,7 +65,7 @@ type TeamRow = {
   name: string;
 };
 
-type SessionKind = "team" | "joint" | "counter_staff" | "non_teaching";
+type SessionKind = "team" | "joint" | "mentor_activity" | "counter_staff" | "non_teaching";
 
 type SessionRow = {
   id: string;
@@ -96,6 +96,7 @@ type CounterDeskRow = {
 function getSessionKind(s: SessionRow): SessionKind {
   if (s.session_kind === "counter_staff") return "counter_staff";
   if (s.session_kind === "non_teaching") return "non_teaching";
+  if (s.session_kind === "mentor_activity") return "mentor_activity";
   if (s.session_kind === "joint" || s.is_joint) return "joint";
   return "team";
 }
@@ -350,6 +351,52 @@ export default function Schedule() {
       return;
     }
 
+    if (kind === "mentor_activity") {
+      const tIds = (saved.joint_teacher_ids || []).filter(Boolean);
+      const computedNames = tIds
+        .map((id) => allUsersMap.get(id)?.full_name)
+        .filter(Boolean)
+        .join(", ");
+      const finalLead = computedNames || saved.lead_name || "Team Mentors";
+
+      // Remove any per-team period rows; Team Mentors mark attendance for their own team on 1 shared period
+      const nonJointIds = existing
+        .filter((r) => r.team_id !== null || !r.is_joint)
+        .map((r) => r.id);
+      if (nonJointIds.length > 0) {
+        await supabase.from("camp_periods").delete().in("id", nonJointIds);
+      }
+
+      const existingJoint = existing.find((r) => r.team_id === null && r.is_joint);
+      const mentorActPayload = {
+        session_id: saved.id,
+        team_id: null,
+        is_joint: true,
+        period_date: saved.session_date,
+        period_name: saved.title,
+        subject: saved.title,
+        start_time: sStart,
+        end_time: sEnd,
+        venue: saved.venue || null,
+        teacher_id: tIds[0] || null,
+        teacher_ids: tIds,
+        teacher_name: finalLead,
+        allow_team_mentor: true,
+        attendance_required: attReq,
+        enforce_time_window: true,
+      };
+
+      if (existingJoint?.id) {
+        await supabase
+          .from("camp_periods")
+          .update(mentorActPayload)
+          .eq("id", existingJoint.id);
+      } else {
+        await supabase.from("camp_periods").insert(mentorActPayload);
+      }
+      return;
+    }
+
     if (kind === "joint") {
       const tIds = (saved.joint_teacher_ids || []).filter(Boolean);
       const computedNames = tIds
@@ -541,6 +588,20 @@ export default function Schedule() {
             lead_name: leadNameOverride.trim() || teacherNames || null,
             notes: notes.trim() || null,
           }
+        : sessionKind === "mentor_activity"
+        ? {
+            title: title.trim(),
+            session_date: sessionDate,
+            start_time: startTime || "09:00",
+            end_time: endTime || "10:00",
+            is_joint: true,
+            session_kind: "mentor_activity",
+            attendance_required: attendanceRequired,
+            venue: venue.trim() || null,
+            joint_teacher_ids: jointTeacherIds,
+            lead_name: leadNameOverride.trim() || teacherNames || "Team Mentors",
+            notes: notes.trim() || null,
+          }
         : sessionKind === "counter_staff"
         ? {
             title: title.trim(),
@@ -648,6 +709,8 @@ export default function Schedule() {
           ? `${editingSession ? "Updated" : "Added"} Counter Staff session "${title.trim()}" for all students before teaming.`
           : sessionKind === "non_teaching"
           ? `${editingSession ? "Updated" : "Added"} schedule block "${title.trim()}".`
+          : sessionKind === "mentor_activity"
+          ? `${editingSession ? "Updated" : "Created"} Team Activity / Ground "${title.trim()}" — Team Mentors take own-team attendance at ${venue.trim() || "Joint Venue"}.`
           : sessionKind === "joint"
           ? `${editingSession ? "Updated" : "Created"} Joint Session "${title.trim()}" & synced 1 joint period for all teams.`
           : `${editingSession ? "Updated" : "Created"} Session "${title.trim()}" & synced periods for all ${teams.length} team${teams.length === 1 ? "" : "s"}. Assign teachers, subjects & venues in Periods & Teachers.`,
@@ -769,6 +832,7 @@ export default function Schedule() {
         const k = getSessionKind(r);
         if (k === "counter_staff") return "Counter Staff · All Students (Before Teaming)";
         if (k === "non_teaching") return "Non-Teaching (Meal / Prayer / Activity)";
+        if (k === "mentor_activity") return "Team Activity / Ground (Team Mentors · Joint Venue)";
         return k === "joint" ? "Joint Session (All Teams)" : "Team-wise Periods";
       },
     },
@@ -790,6 +854,7 @@ export default function Schedule() {
           return v && v !== "Counter Staff" ? `Counter Staff (${v})` : "Counter Staff";
         }
         if (k === "non_teaching") return v ? `Monitor: ${v}` : "Non-teaching (Optional)";
+        if (k === "mentor_activity") return v && v !== "Team Mentors" ? `Team Mentors (${v})` : "Team Mentors (Own Team)";
         return k === "joint" ? v || "—" : "Per-team teachers in Periods";
       },
     },
@@ -1025,6 +1090,7 @@ export default function Schedule() {
               <option value="all">All Session Types</option>
               <option value="team">Team-wise Sessions</option>
               <option value="joint">Joint Sessions</option>
+              <option value="mentor_activity">Team Activity / Ground (Mentors)</option>
               <option value="counter_staff">Counter Staff (Before Teaming)</option>
               <option value="non_teaching">Non-Teaching (Meals / Prayer)</option>
             </select>
@@ -1058,6 +1124,8 @@ export default function Schedule() {
                             ? "bg-teal-50 text-teal-800 border border-teal-200"
                             : getSessionKind(s) === "non_teaching"
                             ? "bg-sky-50 text-sky-800 border border-sky-200"
+                            : getSessionKind(s) === "mentor_activity"
+                            ? "bg-lime-50 text-lime-800 border border-lime-200"
                             : s.is_joint
                             ? "bg-amber-50 text-amber-800 border border-amber-200"
                             : "bg-mint-soft text-forest border border-emerald-200"
@@ -1067,6 +1135,8 @@ export default function Schedule() {
                           ? "Counter Staff · Before Teaming"
                           : getSessionKind(s) === "non_teaching"
                           ? "Meal / Prayer / Break"
+                          : getSessionKind(s) === "mentor_activity"
+                          ? "Ground / Activity · Team Mentors"
                           : s.is_joint
                           ? "Joint Session"
                           : "All Teams · Per-Team Periods"}
@@ -1143,6 +1213,19 @@ export default function Schedule() {
                         <strong className="text-forest">{s.lead_name}</strong>
                       </div>
                     )}
+                  </div>
+                ) : getSessionKind(s) === "mentor_activity" ? (
+                  <div className="rounded-xl bg-[#f8faf9] p-3 text-xs space-y-1">
+                    <div>
+                      <span className="font-semibold text-slate-500">Joint Venue:</span>{" "}
+                      <span className="text-slate-800 font-medium">{s.venue || "Not set"}</span>
+                    </div>
+                    <div>
+                      <span className="font-semibold text-slate-500">Attendance By:</span>{" "}
+                      <span className="text-forest font-bold">
+                        Team Mentors (Each Mentor · Own Team)
+                      </span>
+                    </div>
                   </div>
                 ) : s.is_joint ? (
                   <div className="rounded-xl bg-[#f8faf9] p-3 text-xs space-y-1">
@@ -1246,6 +1329,10 @@ export default function Schedule() {
                           <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-800">
                             <Utensils size={11} /> Meal / Prayer / Break
                           </span>
+                        ) : getSessionKind(s) === "mentor_activity" ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-lime-200 bg-lime-50 px-2.5 py-0.5 text-xs font-semibold text-lime-800">
+                            <Users size={11} /> Ground / Activity (Mentors)
+                          </span>
                         ) : s.is_joint ? (
                           <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
                             <Users size={11} /> Joint Session
@@ -1306,6 +1393,17 @@ export default function Schedule() {
                         ) : (
                           <span className="text-slate-400">Non-teaching block</span>
                         )
+                      ) : getSessionKind(s) === "mentor_activity" ? (
+                        <div>
+                          <div className="font-bold text-forest">
+                            Team Mentors (Own Team Only)
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {s.lead_name && s.lead_name !== "Team Mentors"
+                              ? `Lead: ${s.lead_name}`
+                              : "Each mentor marks their team at joint venue"}
+                          </div>
+                        </div>
                       ) : s.is_joint ? (
                         <span className="font-medium">{s.lead_name || "Unassigned"}</span>
                       ) : (
@@ -1473,6 +1571,11 @@ export default function Schedule() {
                       key: "joint" as const,
                       label: "Joint Session",
                       desc: "1 shared venue & teacher(s)",
+                    },
+                    {
+                      key: "mentor_activity" as const,
+                      label: "Team Activity / Ground",
+                      desc: "Not a class · Joint venue · Mentors mark own team",
                     },
                     {
                       key: "counter_staff" as const,
@@ -1752,6 +1855,94 @@ export default function Schedule() {
                   </div>
                 )}
 
+                {sessionKind === "mentor_activity" && (
+                  <div className="space-y-3 pt-2 border-t border-[#e3eae6]">
+                    <div className="rounded-xl border border-lime-200 bg-lime-50 px-3.5 py-2.5 text-[11px] font-medium text-lime-900">
+                      <strong>Not a Class (Ground / Activity Session):</strong> Held at a shared{" "}
+                      <strong>Joint Venue</strong> (you can update it here anytime). Each{" "}
+                      <strong>Team Mentor</strong> automatically gets this in their schedule and marks attendance <strong>only for their own team</strong>.
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Joint Venue / Ground <span className="text-red-500">*</span>
+                        <input
+                          required={sessionKind === "mentor_activity"}
+                          className="input mt-1.5"
+                          value={venue}
+                          onChange={(e) => setVenue(e.target.value)}
+                          placeholder="e.g. TGI GROUND CHOUMINI (changeable anytime)"
+                        />
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {["TGI GROUND CHOUMINI", "Main Ground", "Main Auditorium", "Campus Ground"].map((vChip) => (
+                          <button
+                            key={vChip}
+                            type="button"
+                            onClick={() => setVenue(vChip)}
+                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold border transition ${
+                              venue === vChip
+                                ? "border-forest bg-mint-soft text-forest"
+                                : "border-[#dce4df] bg-white text-slate-600 hover:bg-mint-soft"
+                            }`}
+                          >
+                            {vChip}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <span className="text-xs font-semibold text-slate-700">
+                          Optional Coordinator / Lead ({jointTeacherIds.length} selected)
+                        </span>
+                        <input
+                          type="text"
+                          value={teacherSearch}
+                          onChange={(e) => setTeacherSearch(e.target.value)}
+                          placeholder="Filter staff..."
+                          className="rounded-full border border-[#d6e0da] bg-white px-3 py-1 text-[11px] outline-none w-36"
+                        />
+                      </div>
+
+                      <div className="max-h-32 overflow-y-auto rounded-xl border border-[#dce4df] bg-white divide-y divide-[#eef2ef]">
+                        {filteredJointTeachers.map((u) => {
+                          const checked = jointTeacherIds.includes(u.id);
+                          return (
+                            <button
+                              key={u.id}
+                              type="button"
+                              onClick={() => toggleJointTeacher(u.id)}
+                              className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition ${
+                                checked ? "bg-mint-soft text-forest font-semibold" : "hover:bg-slate-50 text-slate-700"
+                              }`}
+                            >
+                              <span>
+                                {u.full_name}{" "}
+                                <span className="text-[10px] opacity-70 capitalize">
+                                  ({u.role.replaceAll("_", " ")})
+                                </span>
+                              </span>
+                              {checked && <Check size={14} className="text-forest shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Duty Label (defaults to Team Mentors)
+                      <input
+                        className="input mt-1.5"
+                        value={leadNameOverride}
+                        onChange={(e) => setLeadNameOverride(e.target.value)}
+                        placeholder="Team Mentors"
+                      />
+                    </label>
+                  </div>
+                )}
+
                 {sessionKind === "joint" && (
                   <div className="space-y-3 pt-2 border-t border-[#e3eae6]">
                     <label className="block text-xs font-semibold text-slate-700">
@@ -1847,7 +2038,11 @@ export default function Schedule() {
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
                         {attendanceRequired
-                          ? isOvernightRange(startTime, endTime)
+                          ? sessionKind === "mentor_activity"
+                            ? isOvernightRange(startTime, endTime)
+                              ? `Enabled — each Team Mentor marks attendance ONLY for their own team from ${sessionDate} ${startTime} through ${addDaysIso(sessionDate, 1)} ${endTime} IST.`
+                              : `Enabled — each Team Mentor marks attendance ONLY for their own team during ${startTime}–${endTime} IST on ${sessionDate}.`
+                            : isOvernightRange(startTime, endTime)
                             ? `Enabled — assigned teacher(s) can mark attendance ONLY for their team students from ${sessionDate} ${startTime} through ${addDaysIso(sessionDate, 1)} ${endTime} IST.`
                             : `Enabled — assigned teacher(s) can mark attendance ONLY for their team students and ONLY during ${startTime}–${endTime} IST on ${sessionDate}.`
                           : "Unchecked — schedule entry only; teachers will not take attendance for this session."}
@@ -1926,6 +2121,8 @@ export default function Schedule() {
                       ? "Counter Staff Session — All Students (Before Teaming)"
                       : getSessionKind(viewingSession) === "non_teaching"
                       ? "Non-Teaching Schedule Block (Meal / Prayer / Break)"
+                      : getSessionKind(viewingSession) === "mentor_activity"
+                      ? "Team Activity / Ground (Joint Venue · Team Mentors Take Own-Team Attendance)"
                       : viewingSession.is_joint
                       ? "Joint Session (Single Venue & Teacher(s))"
                       : "Team-wise Session (Per-Team Subject, Teacher & Venue)"}
@@ -1961,7 +2158,21 @@ export default function Schedule() {
                     )}
                   </>
                 )}
-                {viewingSession.is_joint && (
+                {getSessionKind(viewingSession) === "mentor_activity" && (
+                  <>
+                    <div className="flex items-center gap-1.5">
+                      <MapPin size={13} className="text-slate-500" />
+                      Joint Venue: <strong>{viewingSession.venue || "Not set"}</strong>
+                    </div>
+                    <div>
+                      Attendance By:{" "}
+                      <strong className="text-forest">
+                        Team Mentors (Each Mentor Marks Own Team Only)
+                      </strong>
+                    </div>
+                  </>
+                )}
+                {viewingSession.is_joint && getSessionKind(viewingSession) === "joint" && (
                   <>
                     <div className="flex items-center gap-1.5">
                       <MapPin size={13} className="text-slate-500" />
@@ -2028,15 +2239,22 @@ export default function Schedule() {
                         >
                           <div>
                             <div className="font-bold text-slate-900">
-                              {p.is_joint
+                              {getSessionKind(viewingSession) === "mentor_activity"
+                                ? "Joint Venue · All Teams (Mentors Mark Own Team)"
+                                : p.is_joint
                                 ? "All Teams (Joint)"
                                 : tm
                                 ? `${tm.code} · ${tm.name}`
                                 : "Team"}
                             </div>
                             <div className="text-slate-500 mt-0.5">
-                              Subject: <strong className="text-slate-700">{p.subject || "—"}</strong>
-                              {" · "}Venue: <strong className="text-slate-700">{p.venue || "—"}</strong>
+                              {getSessionKind(viewingSession) !== "mentor_activity" && (
+                                <>
+                                  Subject: <strong className="text-slate-700">{p.subject || "—"}</strong>
+                                  {" · "}
+                                </>
+                              )}
+                              Venue: <strong className="text-slate-700">{p.venue || "—"}</strong>
                             </div>
                           </div>
                           <span className="text-right font-semibold text-forest">

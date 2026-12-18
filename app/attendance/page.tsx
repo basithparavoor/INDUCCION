@@ -260,6 +260,9 @@ export default function Attendance() {
       .map((id) => teacherMap.get(id)?.full_name)
       .filter(Boolean) as string[];
     if (names.length > 0) return names.join(", ");
+    if (p.is_joint && p.allow_team_mentor && (!p.teacher_name || p.teacher_name === "Team Mentors")) {
+      return "Team Mentors (Own Team)";
+    }
     return p.teacher_name || "Unassigned";
   };
 
@@ -1593,17 +1596,28 @@ export default function Attendance() {
                         · Venue: <strong>{selectedPeriod.venue}</strong>{" "}
                       </>
                     )}
-                    · Teacher(s):{" "}
-                    <strong>{formatPeriodTeachers(selectedPeriod)}</strong>
-                    {selectedPeriod.allow_team_mentor && (
+                    {getPeriodTeacherIds(selectedPeriod).length === 0 &&
+                    selectedPeriod.is_joint &&
+                    selectedPeriod.allow_team_mentor ? (
                       <>
-                        {" "}
-                        · Mentor:{" "}
-                        <strong>
-                          {selectedPeriodTeam?.mentor_id
-                            ? teacherMap.get(selectedPeriodTeam.mentor_id)?.full_name || "Assigned"
-                            : "Allowed"}
-                        </strong>
+                        · Attendance By:{" "}
+                        <strong>Team Mentors (Each Mentor Marks Own Team Only)</strong>
+                      </>
+                    ) : (
+                      <>
+                        · Teacher(s):{" "}
+                        <strong>{formatPeriodTeachers(selectedPeriod)}</strong>
+                        {selectedPeriod.allow_team_mentor && (
+                          <>
+                            {" "}
+                            · Mentor:{" "}
+                            <strong>
+                              {selectedPeriodTeam?.mentor_id
+                                ? teacherMap.get(selectedPeriodTeam.mentor_id)?.full_name || "Assigned"
+                                : "Allowed"}
+                            </strong>
+                          </>
+                        )}
                       </>
                     )}
                   </div>
