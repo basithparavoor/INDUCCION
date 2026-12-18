@@ -995,17 +995,21 @@ export default function Schedule() {
           ? `${fmtTime(v)} (Next day ${formatDateDmy(addDaysIso(r.session_date, 1))})`
           : fmtTime(v),
     },
-    { key: "title", label: "Session" },
+    {
+      key: "title",
+      label: "Session",
+      format: (v: any) => (v ? String(v).toUpperCase() : "—"),
+    },
     {
       key: "session_kind",
       label: "Mode",
       format: (_v: any, r: SessionRow) => {
         const k = getSessionKind(r);
-        if (k === "counter_staff") return "Counter Staff · All Students (Before Teaming)";
-        if (k === "non_teaching") return "Non-Teaching (Meal / Prayer / Activity)";
-        if (k === "morning_walk") return "Morning Walk & Nasweeha";
-        if (k === "mentor_activity") return "Team Activity / Ground (Team Mentors · Joint Venue)";
-        return k === "joint" ? "Joint Session (All Teams)" : "Team-wise Periods";
+        if (k === "counter_staff") return "COUNTER STAFF · ALL STUDENTS (BEFORE TEAMING)";
+        if (k === "non_teaching") return "NON-TEACHING (MEAL / PRAYER / ACTIVITY)";
+        if (k === "morning_walk") return "MORNING WALK & NASWEEHA";
+        if (k === "mentor_activity") return "TEAM ACTIVITY / GROUND (TEAM MENTORS · JOINT VENUE)";
+        return k === "joint" ? "JOINT SESSION (ALL TEAMS)" : "TEAM-WISE PERIODS";
       },
     },
     {
@@ -1013,8 +1017,8 @@ export default function Schedule() {
       label: "Venue",
       format: (v: any, r: SessionRow) => {
         const k = getSessionKind(r);
-        if (k === "team") return "Per-team venues in Periods";
-        return v || "—";
+        if (k === "team") return "PER-TEAM VENUES IN PERIODS";
+        return v ? String(v).toUpperCase() : "—";
       },
     },
     {
@@ -1023,12 +1027,12 @@ export default function Schedule() {
       format: (v: any, r: SessionRow) => {
         const k = getSessionKind(r);
         if (k === "counter_staff") {
-          return v && v !== "Counter Staff" ? `Counter Staff (${v})` : "Counter Staff";
+          return v && v !== "Counter Staff" ? `COUNTER STAFF (${String(v).toUpperCase()})` : "COUNTER STAFF";
         }
-        if (k === "non_teaching") return v ? `Monitor: ${v}` : "Non-teaching (Optional)";
-        if (k === "morning_walk") return v ? `Usthad: ${v}` : "Usthad TBA";
-        if (k === "mentor_activity") return v && v !== "Team Mentors" ? `Team Mentors (${v})` : "Team Mentors (Own Team)";
-        return k === "joint" ? v || "—" : "Per-team teachers in Periods";
+        if (k === "non_teaching") return v ? `MONITOR: ${String(v).toUpperCase()}` : "NON-TEACHING (OPTIONAL)";
+        if (k === "morning_walk") return v ? `USTHAD: ${String(v).toUpperCase()}` : "USTHAD TBA";
+        if (k === "mentor_activity") return v && v !== "Team Mentors" ? `TEAM MENTORS (${String(v).toUpperCase()})` : "TEAM MENTORS (OWN TEAM)";
+        return k === "joint" ? (v ? String(v).toUpperCase() : "—") : "PER-TEAM TEACHERS IN PERIODS";
       },
     },
   ];
@@ -1293,7 +1297,7 @@ export default function Schedule() {
               <div key={s.id} className="p-4 space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-bold text-sm text-slate-900">{s.title}</div>
+                    <div className="font-bold text-sm text-slate-900 uppercase">{s.title}</div>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
                         {isOvernightRange(s.start_time, s.end_time)
@@ -1301,7 +1305,7 @@ export default function Schedule() {
                           : `${formatDateDmy(s.session_date)} · ${fmtTime(s.start_time)}–${fmtTime(s.end_time)}`}
                       </span>
                       <span
-                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
                           getSessionKind(s) === "counter_staff"
                             ? "bg-teal-50 text-teal-800 border border-teal-200"
                             : getSessionKind(s) === "non_teaching"
@@ -1328,7 +1332,7 @@ export default function Schedule() {
                           : "All Teams · Per-Team Periods"}
                       </span>
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
                           getSessionKind(s) === "counter_staff"
                             ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                             : s.attendance_required !== false
@@ -1384,7 +1388,7 @@ export default function Schedule() {
                 </div>
 
                 {getSessionKind(s) === "counter_staff" ? (
-                  <div className="rounded-xl bg-[#f8faf9] p-3 text-xs space-y-1">
+                  <div className="rounded-xl bg-[#f8faf9] p-3 text-xs space-y-1 uppercase">
                     <div>
                       <span className="font-semibold text-slate-500">Venue:</span>{" "}
                       <span className="text-slate-800 font-medium">
@@ -1401,7 +1405,7 @@ export default function Schedule() {
                     </div>
                   </div>
                 ) : getSessionKind(s) === "non_teaching" ? (
-                  <div className="rounded-xl bg-[#f8faf9] px-3 py-2 text-xs text-slate-600 space-y-0.5">
+                  <div className="rounded-xl bg-[#f8faf9] px-3 py-2 text-xs text-slate-600 space-y-0.5 uppercase">
                     <div>{s.venue ? `Venue: ${s.venue}` : "General camp schedule block"}</div>
                     {s.lead_name && (
                       <div>
@@ -1411,7 +1415,7 @@ export default function Schedule() {
                     )}
                   </div>
                 ) : getSessionKind(s) === "morning_walk" ? (
-                  <div className="rounded-xl bg-[#f8faf9] p-3 text-xs space-y-1">
+                  <div className="rounded-xl bg-[#f8faf9] p-3 text-xs space-y-1 uppercase">
                     <div>
                       <span className="font-semibold text-slate-500">Route:</span>{" "}
                       <span className="text-slate-800 font-semibold">
@@ -1432,7 +1436,7 @@ export default function Schedule() {
                     )}
                   </div>
                 ) : getSessionKind(s) === "mentor_activity" ? (
-                  <div className="rounded-xl bg-[#f8faf9] p-3 text-xs space-y-1">
+                  <div className="rounded-xl bg-[#f8faf9] p-3 text-xs space-y-1 uppercase">
                     <div>
                       <span className="font-semibold text-slate-500">Joint Venue:</span>{" "}
                       <span className="text-slate-800 font-medium">{s.venue || "Not set"}</span>
@@ -1445,7 +1449,7 @@ export default function Schedule() {
                     </div>
                   </div>
                 ) : s.is_joint ? (
-                  <div className="rounded-xl bg-[#f8faf9] p-3 text-xs space-y-1">
+                  <div className="rounded-xl bg-[#f8faf9] p-3 text-xs space-y-1 uppercase">
                     <div>
                       <span className="font-semibold text-slate-500">Joint Venue:</span>{" "}
                       <span className="text-slate-800 font-medium">{s.venue || "—"}</span>
@@ -1456,7 +1460,7 @@ export default function Schedule() {
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-center justify-between rounded-xl bg-[#f8faf9] px-3 py-2 text-xs">
+                  <div className="flex items-center justify-between rounded-xl bg-[#f8faf9] px-3 py-2 text-xs uppercase">
                     <span className="text-slate-600">
                       Team periods configured:{" "}
                       <strong>
@@ -1529,7 +1533,7 @@ export default function Schedule() {
                       </div>
                     </td>
                     <td>
-                      <div className="font-semibold text-slate-900">{s.title}</div>
+                      <div className="font-bold text-slate-900 uppercase">{s.title}</div>
                       {s.notes && (
                         <div className="text-xs text-slate-400 truncate max-w-xs">
                           {s.notes}
@@ -1537,34 +1541,34 @@ export default function Schedule() {
                       )}
                     </td>
                     <td>
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 uppercase">
                         {getSessionKind(s) === "counter_staff" ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-xs font-semibold text-teal-800">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-teal-800 whitespace-nowrap">
                             <UserCheck size={11} /> Counter Staff · Before Teaming
                           </span>
                         ) : getSessionKind(s) === "non_teaching" ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-800">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-800 whitespace-nowrap">
                             <Utensils size={11} /> Meal / Prayer / Break
                           </span>
                         ) : getSessionKind(s) === "morning_walk" ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-xs font-semibold text-orange-800">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-[11px] font-bold text-orange-800 whitespace-nowrap">
                             <Footprints size={11} /> Morning Walk &amp; Nasweeha
                           </span>
                         ) : getSessionKind(s) === "mentor_activity" ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-lime-200 bg-lime-50 px-2.5 py-0.5 text-xs font-semibold text-lime-800">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-lime-200 bg-lime-50 px-2.5 py-0.5 text-[11px] font-bold text-lime-800 whitespace-nowrap">
                             <Users size={11} /> Ground / Activity (Mentors)
                           </span>
                         ) : s.is_joint ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 whitespace-nowrap">
                             <Users size={11} /> Joint Session
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-mint-soft px-2.5 py-0.5 text-xs font-semibold text-forest">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-mint-soft px-2.5 py-0.5 text-[11px] font-bold text-forest whitespace-nowrap">
                             <Layers size={11} /> All Teams ({linked.length || teams.length})
                           </span>
                         )}
                         <span
-                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${
                             getSessionKind(s) === "counter_staff"
                               ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                               : s.attendance_required !== false
@@ -1580,7 +1584,7 @@ export default function Schedule() {
                         </span>
                       </div>
                     </td>
-                    <td className="text-xs text-slate-700">
+                    <td className="text-xs text-slate-700 uppercase">
                       {getSessionKind(s) === "counter_staff" ? (
                         <span className="font-medium">{s.venue || "Registration Counter"}</span>
                       ) : getSessionKind(s) === "non_teaching" ? (
@@ -1607,7 +1611,7 @@ export default function Schedule() {
                         </span>
                       )}
                     </td>
-                    <td className="text-xs text-slate-700">
+                    <td className="text-xs text-slate-700 uppercase">
                       {getSessionKind(s) === "counter_staff" ? (
                         <div>
                           <div className="font-bold text-teal-800">
@@ -1615,7 +1619,7 @@ export default function Schedule() {
                               ? `Counter Staff · ${s.lead_name}`
                               : "Counter Staff"}
                           </div>
-                          <div className="text-[11px] text-slate-500">
+                          <div className="text-[11px] text-slate-500 normal-case">
                             For all arriving students (no team/teacher period)
                           </div>
                         </div>
@@ -1658,7 +1662,7 @@ export default function Schedule() {
                           {canManagePeriods && (
                             <Link
                               href="/attendance?tab=periods"
-                              className="font-semibold text-forest hover:underline"
+                              className="font-semibold text-forest hover:underline whitespace-nowrap"
                             >
                               Edit in Periods →
                             </Link>

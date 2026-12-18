@@ -1204,21 +1204,27 @@ export default function Attendance() {
                   <div key={p.id} className="p-4 space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="font-bold text-sm text-slate-900">
+                        <div className="font-bold text-sm text-slate-900 uppercase">
                           {p.subject && p.subject !== p.period_name
                             ? `${p.period_name} · ${p.subject}`
                             : p.period_name}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-[11px] font-semibold text-forest">
+                          <span
+                            className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase ${
+                              p.is_joint
+                                ? "bg-amber-50 text-amber-800 border border-amber-200"
+                                : "bg-mint-soft text-forest border border-emerald-200"
+                            }`}
+                          >
                             {p.is_joint
-                              ? "Joint Session · All Teams"
+                              ? "Joint · All Teams"
                               : tm
                               ? `${tm.code} · ${tm.name}`
                               : "All Teams"}
                           </span>
                           <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
                               p.attendance_required === false
                                 ? "bg-slate-100 text-slate-500"
                                 : openNow
@@ -1264,12 +1270,12 @@ export default function Attendance() {
                         <span className="text-[10px] uppercase text-slate-400 block">
                           Teacher(s)
                         </span>
-                        <span className="font-medium text-slate-800">
+                        <span className="font-semibold text-slate-800 uppercase">
                           {teacherLabel}
                         </span>
                       </div>
                       <div className="col-span-2 flex items-center justify-between pt-1">
-                        <span className="text-[11px] text-slate-500">
+                        <span className="text-[11px] text-slate-500 uppercase">
                           Venue: <strong>{p.venue || "Not set"}</strong> · Mentor:{" "}
                           {p.allow_team_mentor ? mentor?.full_name || "Allowed" : "Disabled"}
                         </span>
@@ -1321,12 +1327,12 @@ export default function Attendance() {
                     const openNow = isWithinPeriodWindow(p, nowIst);
                     return (
                       <tr key={p.id}>
-                        <td>
+                        <td className="whitespace-nowrap">
                           <span
-                            className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                            className={`inline-flex items-center whitespace-nowrap rounded-full px-3 py-1 text-[11px] font-bold uppercase tracking-wide ${
                               p.is_joint
                                 ? "bg-amber-50 text-amber-800 border border-amber-200"
-                                : "bg-mint-soft text-forest"
+                                : "bg-mint-soft text-forest border border-emerald-200"
                             }`}
                           >
                             {p.is_joint
@@ -1337,11 +1343,11 @@ export default function Attendance() {
                           </span>
                         </td>
                         <td>
-                          <div className="font-semibold text-slate-900">
+                          <div className="font-bold text-slate-900 uppercase">
                             {p.period_name}
                           </div>
                           {p.subject && p.subject !== p.period_name && (
-                            <div className="text-xs font-medium text-forest">
+                            <div className="text-xs font-semibold text-forest uppercase">
                               Subject: {p.subject}
                             </div>
                           )}
@@ -1349,10 +1355,10 @@ export default function Attendance() {
                         <td className="font-mono text-xs text-slate-700 whitespace-nowrap">
                           {formatDateDmy(p.period_date)} · {fmtTimeShort(p.start_time)}–{fmtTimeShort(p.end_time)}
                         </td>
-                        <td className="text-xs text-slate-700 font-medium">
+                        <td className="text-xs text-slate-700 font-semibold uppercase">
                           {p.venue || <span className="text-slate-400">Not set</span>}
                         </td>
-                        <td className="font-medium text-slate-800 text-xs">
+                        <td className="font-semibold text-slate-800 text-xs uppercase">
                           <div>{teacherLabel}</div>
                           {p.allow_team_mentor && mentor && (
                             <div className="text-[11px] text-slate-400">
@@ -1360,23 +1366,23 @@ export default function Attendance() {
                             </div>
                           )}
                         </td>
-                        <td>
+                        <td className="whitespace-nowrap">
                           {p.attendance_required === false ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-500">
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold uppercase text-slate-500">
                               No Attendance
                             </span>
                           ) : openNow ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold uppercase text-emerald-700">
                               Open Now
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold uppercase text-amber-800">
                               {p.enforce_time_window ? "Time Window" : "Always Open"}
                             </span>
                           )}
                         </td>
-                        <td>
-                          <div className="flex items-center justify-end gap-1.5">
+                        <td className="sticky right-0 z-10 bg-white whitespace-nowrap shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
+                          <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                             {p.attendance_required !== false && (
                               <button
                                 type="button"
@@ -1384,7 +1390,7 @@ export default function Attendance() {
                                   setSelectedPeriodId(p.id);
                                   setMode("session");
                                 }}
-                                className="rounded-lg bg-mint-soft px-2.5 py-1 text-xs font-semibold text-forest hover:bg-forest hover:text-white transition"
+                                className="whitespace-nowrap rounded-lg bg-mint-soft px-2.5 py-1 text-[11px] font-bold uppercase text-forest hover:bg-forest hover:text-white transition"
                               >
                                 Take Attendance
                               </button>

@@ -233,9 +233,9 @@ export default function Reports() {
     { key: "session_date", label: "Date", format: (v) => formatDateDmy(v) },
     { key: "start_time", label: "Start", format: (v) => formatTime12h(v) },
     { key: "end_time", label: "End", format: (v) => formatTime12h(v) },
-    { key: "title", label: "Session" },
-    { key: "venue", label: "Venue" },
-    { key: "lead_name", label: "Lead" },
+    { key: "title", label: "Session", format: (v) => (v ? String(v).toUpperCase() : "—") },
+    { key: "venue", label: "Venue", format: (v) => (v ? String(v).toUpperCase() : "—") },
+    { key: "lead_name", label: "Lead", format: (v) => (v ? String(v).toUpperCase() : "—") },
   ];
 
   const staffCols: ExportColumn[] = [
