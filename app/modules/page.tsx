@@ -2,6 +2,7 @@
 
 import { useAuth } from "@/components/Providers";
 import { TeachingModulesPortal } from "@/components/TeachingModulesPortal";
+import { StaffNoticesPanel } from "@/components/StaffNoticesPanel";
 import { Shield } from "lucide-react";
 
 export default function TeachingModulesPage() {
@@ -23,5 +24,10 @@ export default function TeachingModulesPage() {
     );
   }
 
-  return <TeachingModulesPortal />;
+  return (
+    <div className="space-y-6">
+      <TeachingModulesPortal />
+      <StaffNoticesPanel compact />
+    </div>
+  );
 }

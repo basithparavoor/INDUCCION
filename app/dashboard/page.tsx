@@ -33,6 +33,7 @@ import {
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { TeachingModulesPortal } from "@/components/TeachingModulesPortal";
+import { StaffNoticesPanel } from "@/components/StaffNoticesPanel";
 import {
   buildAnalyticsFromStudents,
   studentBelongsToUserScope,
@@ -1613,6 +1614,9 @@ export default function Dashboard() {
             </div>
           </div>
         </div>
+
+        {/* Notices & Duty Documents for this Teacher */}
+        <StaffNoticesPanel compact />
 
         {/* Teaching Modules & Materials (Preview & Download inside Teacher Portal) */}
         <TeachingModulesPortal compact />

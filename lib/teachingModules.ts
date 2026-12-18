@@ -24,6 +24,8 @@ export type ModuleAttachment = {
   createdAt?: string;
 };
 
+export type TargetScope = "all" | "selected";
+
 export type TeachingModule = {
   id: string;
   title: string;
@@ -31,11 +33,38 @@ export type TeachingModule = {
   sessionLabel: string;
   description: string;
   published: boolean;
+  targetScope: TargetScope;
+  targetUserIds: string[];
+  targetRoles: string[];
   displayOrder: number;
   attachments: ModuleAttachment[];
   createdAt: string;
   updatedAt: string;
   createdByName?: string | null;
+};
+
+export type StaffNoticeCategory = "duty" | "class" | "module" | "general";
+export type StaffNoticePriority = "normal" | "important" | "urgent";
+
+export type StaffNotice = {
+  id: string;
+  title: string;
+  body: string;
+  category: StaffNoticeCategory;
+  priority: StaffNoticePriority;
+  relatedLabel: string;
+  targetScope: TargetScope;
+  targetUserIds: string[];
+  targetRoles: string[];
+  attachments: ModuleAttachment[];
+  createdAt: string;
+  updatedAt: string;
+  createdByName?: string | null;
+};
+
+export type StaffNoticesStore = {
+  notices: StaffNotice[];
+  updatedAt?: string;
 };
 
 export type TeachingModulesStore = {
@@ -45,6 +74,10 @@ export type TeachingModulesStore = {
 
 export function createEmptyTeachingModulesStore(): TeachingModulesStore {
   return { modules: [] };
+}
+
+export function createEmptyStaffNoticesStore(): StaffNoticesStore {
+  return { notices: [] };
 }
 
 export function extractGoogleDriveInfo(rawUrl: string): {
@@ -219,6 +252,32 @@ export function formatBytes(bytes: number | null | undefined): string {
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function normalizeAttachmentList(raw: any): ModuleAttachment[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((a: any) => a && typeof a === "object")
+    .map((a: any, aIdx: number) => ({
+      id: String(a.id || `att_${Date.now()}_${aIdx}`),
+      title: String(a.title || a.fileName || "Material").trim(),
+      sourceType:
+        a.sourceType === "upload"
+          ? "upload"
+          : a.sourceType === "gdrive"
+          ? "gdrive"
+          : "url",
+      fileName: String(a.fileName || a.title || "material").trim(),
+      mimeType: a.mimeType ? String(a.mimeType) : null,
+      fileSize: Number.isFinite(Number(a.fileSize)) ? Number(a.fileSize) : null,
+      storagePath: a.storagePath ? String(a.storagePath) : null,
+      originalUrl: a.originalUrl ? String(a.originalUrl) : null,
+      driveKind: a.driveKind || null,
+      driveFileId: a.driveFileId || null,
+      previewUrl: a.previewUrl ? String(a.previewUrl) : null,
+      downloadUrl: a.downloadUrl ? String(a.downloadUrl) : null,
+      createdAt: a.createdAt ? String(a.createdAt) : new Date().toISOString(),
+    }));
+}
+
 export function normalizeTeachingModulesStore(raw: any): TeachingModulesStore {
   const arr = Array.isArray(raw?.modules) ? raw.modules : [];
   const modules: TeachingModule[] = arr
@@ -230,31 +289,15 @@ export function normalizeTeachingModulesStore(raw: any): TeachingModulesStore {
       sessionLabel: String(m.sessionLabel || "").trim(),
       description: String(m.description || "").trim(),
       published: m.published !== false,
-      displayOrder: Number.isFinite(Number(m.displayOrder)) ? Number(m.displayOrder) : idx + 1,
-      attachments: Array.isArray(m.attachments)
-        ? m.attachments
-            .filter((a: any) => a && typeof a === "object")
-            .map((a: any, aIdx: number) => ({
-              id: String(a.id || `att_${Date.now()}_${aIdx}`),
-              title: String(a.title || a.fileName || "Material").trim(),
-              sourceType:
-                a.sourceType === "upload"
-                  ? "upload"
-                  : a.sourceType === "gdrive"
-                  ? "gdrive"
-                  : "url",
-              fileName: String(a.fileName || a.title || "material").trim(),
-              mimeType: a.mimeType ? String(a.mimeType) : null,
-              fileSize: Number.isFinite(Number(a.fileSize)) ? Number(a.fileSize) : null,
-              storagePath: a.storagePath ? String(a.storagePath) : null,
-              originalUrl: a.originalUrl ? String(a.originalUrl) : null,
-              driveKind: a.driveKind || null,
-              driveFileId: a.driveFileId || null,
-              previewUrl: a.previewUrl ? String(a.previewUrl) : null,
-              downloadUrl: a.downloadUrl ? String(a.downloadUrl) : null,
-              createdAt: a.createdAt ? String(a.createdAt) : new Date().toISOString(),
-            }))
+      targetScope: m.targetScope === "selected" ? "selected" : "all",
+      targetUserIds: Array.isArray(m.targetUserIds)
+        ? m.targetUserIds.map((x: any) => String(x)).filter(Boolean)
         : [],
+      targetRoles: Array.isArray(m.targetRoles)
+        ? m.targetRoles.map((x: any) => String(x)).filter(Boolean)
+        : [],
+      displayOrder: Number.isFinite(Number(m.displayOrder)) ? Number(m.displayOrder) : idx + 1,
+      attachments: normalizeAttachmentList(m.attachments),
       createdAt: String(m.createdAt || new Date().toISOString()),
       updatedAt: String(m.updatedAt || new Date().toISOString()),
       createdByName: m.createdByName ? String(m.createdByName) : null,
@@ -263,6 +306,44 @@ export function normalizeTeachingModulesStore(raw: any): TeachingModulesStore {
 
   return {
     modules,
+    updatedAt: raw?.updatedAt ? String(raw.updatedAt) : undefined,
+  };
+}
+
+export function normalizeStaffNoticesStore(raw: any): StaffNoticesStore {
+  const arr = Array.isArray(raw?.notices) ? raw.notices : [];
+  const notices: StaffNotice[] = arr
+    .filter((n: any) => n && typeof n === "object")
+    .map((n: any, idx: number) => ({
+      id: String(n.id || `sn_${Date.now()}_${idx}`),
+      title: String(n.title || "Staff Notice").trim(),
+      body: String(n.body || "").trim(),
+      category:
+        n.category === "duty" || n.category === "class" || n.category === "module"
+          ? n.category
+          : "general",
+      priority:
+        n.priority === "urgent" || n.priority === "important" ? n.priority : "normal",
+      relatedLabel: String(n.relatedLabel || "").trim(),
+      targetScope: n.targetScope === "selected" ? "selected" : "all",
+      targetUserIds: Array.isArray(n.targetUserIds)
+        ? n.targetUserIds.map((x: any) => String(x)).filter(Boolean)
+        : [],
+      targetRoles: Array.isArray(n.targetRoles)
+        ? n.targetRoles.map((x: any) => String(x)).filter(Boolean)
+        : [],
+      attachments: normalizeAttachmentList(n.attachments),
+      createdAt: String(n.createdAt || new Date().toISOString()),
+      updatedAt: String(n.updatedAt || new Date().toISOString()),
+      createdByName: n.createdByName ? String(n.createdByName) : null,
+    }))
+    .sort(
+      (a: StaffNotice, b: StaffNotice) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+
+  return {
+    notices,
     updatedAt: raw?.updatedAt ? String(raw.updatedAt) : undefined,
   };
 }

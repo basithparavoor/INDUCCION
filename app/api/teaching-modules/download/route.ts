@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { readModulesStore } from "../route";
+import {
+  CONFIG_BUCKET as BUCKET,
+  readModulesStore,
+  readStaffNoticesStore,
+} from "@/lib/teachingModulesStorage";
 import { extractGoogleDriveInfo } from "@/lib/teachingModules";
-
-const BUCKET = "camp-config";
 
 function getAdminClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -60,15 +62,23 @@ export async function GET(req: NextRequest) {
   }
 
   const { searchParams } = new URL(req.url);
+  const source = String(searchParams.get("source") || "module");
   const moduleId = String(searchParams.get("moduleId") || "");
   const attId = String(searchParams.get("attId") || "");
   if (!moduleId || !attId) {
     return NextResponse.json({ error: "moduleId and attId are required." }, { status: 400 });
   }
 
-  const store = await readModulesStore(admin);
-  const mod = store.modules.find((m) => m.id === moduleId);
-  const att = mod?.attachments.find((a) => a.id === attId);
+  let att = undefined;
+  if (source === "notice") {
+    const noticeStore = await readStaffNoticesStore(admin);
+    const notice = noticeStore.notices.find((n) => n.id === moduleId);
+    att = notice?.attachments.find((a) => a.id === attId);
+  } else {
+    const store = await readModulesStore(admin);
+    const mod = store.modules.find((m) => m.id === moduleId);
+    att = mod?.attachments.find((a) => a.id === attId);
+  }
   if (!att) {
     return NextResponse.json({ error: "Attachment not found." }, { status: 404 });
   }

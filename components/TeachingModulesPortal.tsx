@@ -31,7 +31,16 @@ import {
   Loader2,
   RefreshCw,
   EyeOff,
+  Users,
+  Check,
 } from "lucide-react";
+
+export type StaffRecipientOption = {
+  id: string;
+  full_name: string;
+  email?: string | null;
+  role: string;
+};
 
 type Props = {
   compact?: boolean;
@@ -39,7 +48,7 @@ type Props = {
   subtitle?: string;
 };
 
-function getAttachmentBadge(att: ModuleAttachment) {
+export function getAttachmentBadge(att: ModuleAttachment) {
   if (att.sourceType === "gdrive") {
     if (att.driveKind === "gdoc") {
       return { label: "GOOGLE DOC", cls: "bg-blue-50 text-blue-800 border-blue-200", Icon: FileText };
@@ -67,7 +76,7 @@ function getAttachmentBadge(att: ModuleAttachment) {
   return { label: "FILE", cls: "bg-slate-100 text-slate-700 border-slate-200", Icon: FileText };
 }
 
-function resolveInlinePreviewUrl(att: ModuleAttachment): {
+export function resolveInlinePreviewUrl(att: ModuleAttachment): {
   kind: "image" | "iframe";
   url: string;
   hint?: string;
@@ -107,6 +116,7 @@ export function TeachingModulesPortal({
   subtitle = "Download or preview PDFs, documents, and shared Google Drive resources directly inside the portal",
 }: Props) {
   const [modules, setModules] = useState<TeachingModule[]>([]);
+  const [staffOptions, setStaffOptions] = useState<StaffRecipientOption[]>([]);
   const [canManage, setCanManage] = useState(false);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -130,6 +140,10 @@ export function TeachingModulesPortal({
   const [mSessionLabel, setMSessionLabel] = useState("");
   const [mDescription, setMDescription] = useState("");
   const [mPublished, setMPublished] = useState(true);
+  const [mTargetScope, setMTargetScope] = useState<"all" | "selected">("all");
+  const [mTargetUserIds, setMTargetUserIds] = useState<string[]>([]);
+  const [mTargetRoles, setMTargetRoles] = useState<string[]>([]);
+  const [staffSearch, setStaffSearch] = useState("");
   const [mAttachments, setMAttachments] = useState<ModuleAttachment[]>([]);
   const [linkUrlInput, setLinkUrlInput] = useState("");
   const [linkTitleInput, setLinkTitleInput] = useState("");
@@ -156,6 +170,7 @@ export function TeachingModulesPortal({
         setFeedback({ type: "err", text: json.error || "Unable to load teaching modules." });
       } else {
         setModules(Array.isArray(json.modules) ? json.modules : []);
+        setStaffOptions(Array.isArray(json.staffOptions) ? json.staffOptions : []);
         setCanManage(Boolean(json.canManage));
       }
     } catch (err: any) {
@@ -275,6 +290,10 @@ export function TeachingModulesPortal({
     setMSessionLabel("");
     setMDescription("");
     setMPublished(true);
+    setMTargetScope("all");
+    setMTargetUserIds([]);
+    setMTargetRoles([]);
+    setStaffSearch("");
     setMAttachments([]);
     setLinkUrlInput("");
     setLinkTitleInput("");
@@ -288,6 +307,10 @@ export function TeachingModulesPortal({
     setMSessionLabel(mod.sessionLabel);
     setMDescription(mod.description);
     setMPublished(mod.published !== false);
+    setMTargetScope(mod.targetScope === "selected" ? "selected" : "all");
+    setMTargetUserIds([...(mod.targetUserIds || [])]);
+    setMTargetRoles([...(mod.targetRoles || [])]);
+    setStaffSearch("");
     setMAttachments([...(mod.attachments || [])]);
     setLinkUrlInput("");
     setLinkTitleInput("");
@@ -381,6 +404,9 @@ export function TeachingModulesPortal({
             sessionLabel: mSessionLabel.trim(),
             description: mDescription.trim(),
             published: mPublished,
+            targetScope: mTargetScope,
+            targetUserIds: mTargetScope === "selected" ? mTargetUserIds : [],
+            targetRoles: mTargetScope === "selected" ? mTargetRoles : [],
             attachments: mAttachments,
           },
         }),
@@ -606,6 +632,12 @@ export function TeachingModulesPortal({
                   {canManage && !mod.published && (
                     <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-500">
                       Hidden Draft
+                    </span>
+                  )}
+                  {canManage && mod.targetScope === "selected" && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold uppercase text-indigo-800">
+                      <Users size={10} /> Targeted ({mod.targetUserIds.length} Staff
+                      {mod.targetRoles.length > 0 ? ` · ${mod.targetRoles.length} Role` : ""})
                     </span>
                   )}
                 </div>
@@ -973,6 +1005,128 @@ export function TeachingModulesPortal({
                         </div>
                       );
                     })}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-[#dce4df] bg-[#f8faf9] p-4 space-y-3">
+                <div className="text-xs font-bold text-slate-900">
+                  Target Audience (Who Can View This Module)
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { key: "all" as const, label: "All Staff & Teachers" },
+                    { key: "selected" as const, label: "Selected Staff / Roles Only" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setMTargetScope(opt.key)}
+                      className={`rounded-xl border py-2 px-3 text-xs font-bold transition ${
+                        mTargetScope === opt.key
+                          ? "border-forest bg-mint-soft text-forest"
+                          : "border-[#dce4df] bg-white text-slate-600"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {mTargetScope === "selected" && (
+                  <div className="space-y-3 pt-1">
+                    <div>
+                      <div className="text-[11px] font-semibold text-slate-600 mb-1.5">
+                        Target by Role (optional):
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          { value: "teacher", label: "Teacher" },
+                          { value: "team_mentor", label: "Team Mentor" },
+                          { value: "academic", label: "Academic" },
+                          { value: "invigilator", label: "Invigilator" },
+                          { value: "viva_desk", label: "Viva Desk" },
+                          { value: "registration", label: "Counter Staff" },
+                        ].map((r) => {
+                          const active = mTargetRoles.includes(r.value);
+                          return (
+                            <button
+                              key={r.value}
+                              type="button"
+                              onClick={() =>
+                                setMTargetRoles((prev) =>
+                                  prev.includes(r.value)
+                                    ? prev.filter((x) => x !== r.value)
+                                    : [...prev, r.value]
+                                )
+                              }
+                              className={`rounded-full px-2.5 py-1 text-[11px] font-semibold border transition ${
+                                active
+                                  ? "border-forest bg-forest text-white"
+                                  : "border-[#dce4df] bg-white text-slate-700 hover:bg-mint-soft"
+                              }`}
+                            >
+                              {r.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <span className="text-[11px] font-semibold text-slate-700">
+                          Selected Teachers / Staff ({mTargetUserIds.length} selected)
+                        </span>
+                        <input
+                          type="text"
+                          value={staffSearch}
+                          onChange={(e) => setStaffSearch(e.target.value)}
+                          placeholder="Search name or role..."
+                          className="rounded-full border border-[#d6e0da] bg-white px-3 py-1 text-[11px] outline-none w-44"
+                        />
+                      </div>
+                      <div className="max-h-36 overflow-y-auto rounded-xl border border-[#dce4df] bg-white divide-y divide-[#eef2ef]">
+                        {staffOptions
+                          .filter((u) => {
+                            const q = staffSearch.trim().toLowerCase();
+                            if (!q) return true;
+                            return (
+                              u.full_name.toLowerCase().includes(q) ||
+                              u.role.toLowerCase().includes(q)
+                            );
+                          })
+                          .map((u) => {
+                            const checked = mTargetUserIds.includes(u.id);
+                            return (
+                              <button
+                                key={u.id}
+                                type="button"
+                                onClick={() =>
+                                  setMTargetUserIds((prev) =>
+                                    prev.includes(u.id)
+                                      ? prev.filter((x) => x !== u.id)
+                                      : [...prev, u.id]
+                                  )
+                                }
+                                className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition ${
+                                  checked
+                                    ? "bg-mint-soft text-forest font-semibold"
+                                    : "hover:bg-slate-50 text-slate-700"
+                                }`}
+                              >
+                                <span>
+                                  {u.full_name}{" "}
+                                  <span className="text-[10px] opacity-70 capitalize">
+                                    ({u.role.replaceAll("_", " ")})
+                                  </span>
+                                </span>
+                                {checked && <Check size={14} className="text-forest shrink-0" />}
+                              </button>
+                            );
+                          })}
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>

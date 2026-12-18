@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { TeachingModulesPortal } from "@/components/TeachingModulesPortal";
+import { StaffNoticesPanel } from "@/components/StaffNoticesPanel";
 import { resolvePermissions } from "@/lib/permissions";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import {
@@ -569,6 +570,15 @@ export default function MyScheduleAndDutiesPage() {
           </div>
         </div>
       </div>
+
+      {/* Notices & Duty Documents targeted to this Staff / Teacher */}
+      {effectiveUserId && (
+        <StaffNoticesPanel
+          compact
+          forUserId={isViewingOtherUser ? effectiveUserId : undefined}
+          forUserRole={isViewingOtherUser ? effectiveUser?.role : undefined}
+        />
+      )}
 
       {/* Counter Staff Pre-Teaming Schedule */}
       {counterSessions.length > 0 && (

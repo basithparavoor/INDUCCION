@@ -9,6 +9,7 @@ import ModulePage, {
 } from "@/components/ModulePage";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
+import { StaffNoticesPanel } from "@/components/StaffNoticesPanel";
 import { UserCog } from "lucide-react";
 
 export default function Staff() {
@@ -123,21 +124,24 @@ export default function Staff() {
   ];
 
   return (
-    <ModulePage
-      title="Staff & Duties"
-      description="Assign staff duties and link records directly to portal user accounts."
-      table="staff_assignments"
-      moduleKey="staff"
-      columns={columns}
-      fields={fields}
-      filters={filters}
-      onFieldChange={handleFieldChange}
-      headerExtras={
-        <Link href="/users" className="btn-secondary">
-          <UserCog size={15} />
-          Manage Users
-        </Link>
-      }
-    />
+    <div className="space-y-6">
+      <ModulePage
+        title="Staff & Duties"
+        description="Assign staff duties and link records directly to portal user accounts."
+        table="staff_assignments"
+        moduleKey="staff"
+        columns={columns}
+        fields={fields}
+        filters={filters}
+        onFieldChange={handleFieldChange}
+        headerExtras={
+          <Link href="/users" className="btn-secondary">
+            <UserCog size={15} />
+            Manage Users
+          </Link>
+        }
+      />
+      <StaffNoticesPanel compact />
+    </div>
   );
 }

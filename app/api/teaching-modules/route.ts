@@ -1,17 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import {
-  createEmptyTeachingModulesStore,
   extractGoogleDriveInfo,
-  normalizeTeachingModulesStore,
   type ModuleAttachment,
   type TeachingModule,
-  type TeachingModulesStore,
 } from "@/lib/teachingModules";
+import {
+  CONFIG_BUCKET as BUCKET,
+  ensureConfigBucket as ensureBucket,
+  readModulesStore,
+  writeModulesStore,
+  signAttachmentList,
+} from "@/lib/teachingModulesStorage";
 import { resolvePermissions } from "@/lib/permissions";
 
-const BUCKET = "camp-config";
-const STORE_PATH = "teaching-modules.json";
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB
 
 const MANAGE_ROLES = new Set([
@@ -98,92 +100,28 @@ async function verifyCaller(req: NextRequest) {
   };
 }
 
-async function ensureBucket(admin: any) {
-  const { data: buckets } = await admin.storage.listBuckets();
-  const exists = (buckets || []).some((b: any) => b.name === BUCKET);
-  if (!exists) {
-    await admin.storage.createBucket(BUCKET, { public: false });
-  }
-}
-
-export async function readModulesStore(admin: any): Promise<TeachingModulesStore> {
-  await ensureBucket(admin);
-  const { data, error } = await admin.storage.from(BUCKET).download(STORE_PATH);
-  if (error || !data) {
-    return createEmptyTeachingModulesStore();
-  }
-  try {
-    const text = await data.text();
-    return normalizeTeachingModulesStore(JSON.parse(text));
-  } catch {
-    return createEmptyTeachingModulesStore();
-  }
-}
-
-async function writeModulesStore(admin: any, store: TeachingModulesStore) {
-  await ensureBucket(admin);
-  const normalized = normalizeTeachingModulesStore({
-    ...store,
-    updatedAt: new Date().toISOString(),
-  });
-  const payload = JSON.stringify(
-    { ...normalized, updatedAt: new Date().toISOString() },
-    null,
-    2
-  );
-  const { error } = await admin.storage
-    .from(BUCKET)
-    .upload(STORE_PATH, new Blob([payload], { type: "application/json" }), {
-      upsert: true,
-      contentType: "application/json",
-    });
-  if (error) throw new Error(error.message);
-  return normalized;
-}
-
 async function signModuleUrls(
   admin: any,
   modules: TeachingModule[]
 ): Promise<TeachingModule[]> {
   return Promise.all(
-    modules.map(async (m) => {
-      const signedAtts = await Promise.all(
-        (m.attachments || []).map(async (att) => {
-          if (att.sourceType === "upload" && att.storagePath) {
-            const [{ data: prev }, { data: dl }] = await Promise.all([
-              admin.storage
-                .from(BUCKET)
-                .createSignedUrl(att.storagePath, 60 * 60 * 12),
-              admin.storage
-                .from(BUCKET)
-                .createSignedUrl(att.storagePath, 60 * 60 * 12, {
-                  download: att.fileName || att.title || "document",
-                }),
-            ]);
-            return {
-              ...att,
-              previewUrl: prev?.signedUrl || null,
-              downloadUrl: dl?.signedUrl || prev?.signedUrl || null,
-            };
-          }
-
-          if (att.originalUrl) {
-            const info = extractGoogleDriveInfo(att.originalUrl);
-            return {
-              ...att,
-              driveKind: att.driveKind || info.driveKind,
-              driveFileId: att.driveFileId || info.fileId,
-              previewUrl: info.previewUrl,
-              downloadUrl: info.directDownloadUrl,
-            };
-          }
-
-          return att;
-        })
-      );
-      return { ...m, attachments: signedAtts };
-    })
+    modules.map(async (m) => ({
+      ...m,
+      attachments: await signAttachmentList(admin, m.attachments || []),
+    }))
   );
+}
+
+function isModuleVisibleToUser(
+  m: TeachingModule,
+  callerId: string,
+  callerRole: string
+): boolean {
+  if (m.published === false) return false;
+  if ((m.targetScope || "all") !== "selected") return true;
+  if (Array.isArray(m.targetUserIds) && m.targetUserIds.includes(callerId)) return true;
+  if (Array.isArray(m.targetRoles) && m.targetRoles.includes(callerRole)) return true;
+  return false;
 }
 
 export async function GET(req: NextRequest) {
@@ -201,14 +139,26 @@ export async function GET(req: NextRequest) {
   const store = await readModulesStore(admin);
   const visible = auth.canManage
     ? store.modules
-    : store.modules.filter((m) => m.published !== false);
+    : store.modules.filter((m) => isModuleVisibleToUser(m, auth.callerId, auth.role));
 
-  const modulesWithUrls = await signModuleUrls(admin, visible);
+  const [modulesWithUrls, staffRows] = await Promise.all([
+    signModuleUrls(admin, visible),
+    auth.canManage
+      ? admin
+          .from("profiles")
+          .select("id,full_name,email,role")
+          .eq("active", true)
+          .not("role", "in", "(divisional_head,sub_user)")
+          .order("full_name")
+          .then((r) => r.data || [])
+      : Promise.resolve([]),
+  ]);
 
   return NextResponse.json({
     ok: true,
     canManage: auth.canManage,
     modules: modulesWithUrls,
+    staffOptions: staffRows,
   });
 }
 
@@ -356,6 +306,13 @@ export async function POST(req: NextRequest) {
       sessionLabel: String(incoming.sessionLabel || "").trim(),
       description: String(incoming.description || "").trim(),
       published: incoming.published !== false,
+      targetScope: incoming.targetScope === "selected" ? "selected" : "all",
+      targetUserIds: Array.isArray(incoming.targetUserIds)
+        ? incoming.targetUserIds.map((x: any) => String(x)).filter(Boolean)
+        : [],
+      targetRoles: Array.isArray(incoming.targetRoles)
+        ? incoming.targetRoles.map((x: any) => String(x)).filter(Boolean)
+        : [],
       displayOrder:
         Number.isFinite(Number(incoming.displayOrder)) && Number(incoming.displayOrder) > 0
           ? Number(incoming.displayOrder)
