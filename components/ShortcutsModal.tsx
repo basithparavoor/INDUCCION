@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { useAuth } from "@/components/Providers";
 import {
   SHORTCUT_DEFINITIONS,
   formatKeyEvent,
@@ -10,7 +11,7 @@ import {
   type ShortcutActionId,
   type ShortcutsConfig,
 } from "@/lib/shortcuts";
-import type { ModuleKey } from "@/lib/permissions";
+import { studentBelongsToUserScope, type ModuleKey } from "@/lib/permissions";
 import {
   Command,
   Keyboard,
@@ -78,6 +79,7 @@ export default function ShortcutsModal({
   onRunAction: (id: ShortcutActionId | "logout") => void;
 }) {
   const router = useRouter();
+  const { profile } = useAuth();
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
   const [recordingId, setRecordingId] = useState<ShortcutActionId | null>(null);
@@ -121,16 +123,19 @@ export default function ShortcutsModal({
       const { data, error } = await supabase
         .from("students")
         .select(
-          "id,registration_no,full_name,class_grade,gender,division,zone,parent_phone,emergency_phone,arrived,dorm_seat_no,is_sick,result_published"
+          "id,registration_no,full_name,class_grade,gender,division,zone,registered_by,parent_phone,emergency_phone,arrived,dorm_seat_no,is_sick,result_published"
         )
         .or(
           `full_name.ilike.%${safe}%,registration_no.ilike.%${safe}%,parent_phone.ilike.%${safe}%,emergency_phone.ilike.%${safe}%,division.ilike.%${safe}%,zone.ilike.%${safe}%`
         )
         .order("full_name")
-        .limit(8);
+        .limit(30);
       if (cancelled) return;
       if (!error && data) {
-        setStudentHits(data as QuickStudentHit[]);
+        const scoped = (data as any[])
+          .filter((st) => studentBelongsToUserScope(st, profile))
+          .slice(0, 8);
+        setStudentHits(scoped as QuickStudentHit[]);
       } else {
         setStudentHits([]);
       }

@@ -32,6 +32,10 @@ import {
 } from "recharts";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
+import {
+  buildAnalyticsFromStudents,
+  studentBelongsToUserScope,
+} from "@/lib/permissions";
 import { PublishedResultsPanel } from "@/components/PublishedResultsPanel";
 
 const statusStyle: Record<string, string> = {
@@ -74,48 +78,56 @@ export default function Dashboard() {
       setLoading(true);
 
       if (isDivHead) {
-        const [{ data: agg }, { data: subs }, { data: rec }, { count: divCount }] =
-          await Promise.all([
-            supabase.rpc("get_registration_analytics"),
-            supabase
-              .from("profiles")
-              .select("id,full_name,staff_code,zone,division,active")
-              .eq("role", "sub_user")
-              .order("full_name"),
-            supabase
-              .from("students")
-              .select("id,full_name,registration_no,class_grade,zone,registered_by,created_at")
-              .order("created_at", { ascending: false })
-              .limit(6),
-            supabase.from("students").select("*", { count: "exact", head: true }),
-          ]);
+        const [{ data: subs }, { data: allStudents }] = await Promise.all([
+          supabase
+            .from("profiles")
+            .select("id,full_name,staff_code,zone,division,parent_user_id,active")
+            .eq("role", "sub_user")
+            .order("full_name"),
+          supabase
+            .from("students")
+            .select(
+              "id,full_name,registration_no,class_grade,division,zone,status,registered_by,created_at"
+            )
+            .order("created_at", { ascending: false }),
+        ]);
 
-        setAnalytics(agg || []);
-        setSubUsers(subs || []);
-        setRecent(rec || []);
+        const myDiv = (profile?.division || "").trim().toLowerCase();
+        const scopedSubs = (subs || []).filter(
+          (su: any) =>
+            su.parent_user_id === profile?.id ||
+            (myDiv && (su.division || "").trim().toLowerCase() === myDiv)
+        );
+        const subIds = new Set<string>(scopedSubs.map((su: any) => su.id));
+        const scopedStudents = (allStudents || []).filter((st: any) =>
+          studentBelongsToUserScope(st, profile, subIds)
+        );
+        const scopedAgg = buildAnalyticsFromStudents(scopedStudents);
+
+        setAnalytics(scopedAgg);
+        setSubUsers(scopedSubs);
+        setRecent(scopedStudents.slice(0, 6));
         setStats((prev) => ({
           ...prev,
-          students:
-            divCount ??
-            (agg || []).reduce((s: number, r: any) => s + Number(r.total || 0), 0),
+          students: scopedStudents.length,
         }));
         setLoading(false);
         return;
       }
 
       if (isSubUser) {
-        const [{ data: rec }, { data: allZone }] = await Promise.all([
-          supabase
-            .from("students")
-            .select("id,full_name,registration_no,class_grade,gender,institution,registered_by,created_at")
-            .order("created_at", { ascending: false })
-            .limit(8),
-          supabase
-            .from("students")
-            .select("id,class_grade,registered_by"),
-        ]);
-        setRecent(rec || []);
-        setAnalytics(allZone || []);
+        const { data: allZone } = await supabase
+          .from("students")
+          .select(
+            "id,full_name,registration_no,class_grade,gender,institution,division,zone,registered_by,created_at"
+          )
+          .order("created_at", { ascending: false });
+
+        const scopedZone = (allZone || []).filter((st: any) =>
+          studentBelongsToUserScope(st, profile)
+        );
+        setRecent(scopedZone.slice(0, 8));
+        setAnalytics(scopedZone);
         setLoading(false);
         return;
       }

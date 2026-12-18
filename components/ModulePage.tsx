@@ -91,6 +91,7 @@ export default function ModulePage({
   onExportSinglePdf,
   renderViewExtra,
   renderRowsSummary,
+  rowFilter,
 }: {
   title: string;
   description: string;
@@ -139,8 +140,9 @@ export default function ModulePage({
     filteredRows: any[],
     selectedRows: any[]
   ) => React.ReactNode;
+  rowFilter?: (row: any) => boolean;
 }) {
-  const { can } = useAuth();
+  const { can, profile } = useAuth();
   const canCreate = moduleKey ? can(moduleKey, "create") : true;
   const canEdit = moduleKey ? can(moduleKey, "edit") : true;
   const canDelete = moduleKey ? can(moduleKey, "delete") : true;
@@ -192,7 +194,12 @@ export default function ModulePage({
 
   useEffect(() => {
     load();
-  }, [table, refreshKey]);
+  }, [table, refreshKey, profile?.id, profile?.role]);
+
+  const scopedRows = useMemo(
+    () => (rowFilter ? rows.filter(rowFilter) : rows),
+    [rows, rowFilter]
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -203,8 +210,8 @@ export default function ModulePage({
       const q = params.get("search");
       const viewId = params.get("view");
       if (q) setSearch(q);
-      if (viewId && rows.length) {
-        const hit = rows.find((r) => r.id === viewId);
+      if (viewId && scopedRows.length) {
+        const hit = scopedRows.find((r) => r.id === viewId);
         if (hit) {
           setViewingRow(hit);
           appliedDeepLinkRef.current = qs;
@@ -220,13 +227,13 @@ export default function ModulePage({
       if (!detail) return;
       if (detail.search !== undefined) setSearch(detail.search);
       if (detail.id) {
-        const hit = rows.find((r) => r.id === detail.id);
+        const hit = scopedRows.find((r) => r.id === detail.id);
         if (hit) setViewingRow(hit);
       }
     };
     window.addEventListener("induccion:student-jump", onJump);
     return () => window.removeEventListener("induccion:student-jump", onJump);
-  }, [rows]);
+  }, [scopedRows]);
 
   const visibleColumns = useMemo(
     () => columns.filter((c) => visibleKeys.includes(c.key)),
@@ -240,7 +247,7 @@ export default function ModulePage({
       }
       const vals = new Set<string>();
       let hasMissing = false;
-      rows.forEach((r) => {
+      scopedRows.forEach((r) => {
         const raw = r[f.key];
         const s = raw === null || raw === undefined ? "" : String(raw).trim();
         if (!s) {
@@ -260,7 +267,7 @@ export default function ModulePage({
       }
       return { ...f, options: opts };
     });
-  }, [filters, rows]);
+  }, [filters, scopedRows]);
 
   const activeFilterCount = useMemo(() => {
     let n = 0;
@@ -279,7 +286,7 @@ export default function ModulePage({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return rows.filter((r) => {
+    return scopedRows.filter((r) => {
       if (statusFilterKey && statusFilter !== "all") {
         if (String(r[statusFilterKey] ?? "").toLowerCase() !== statusFilter.toLowerCase()) {
           return false;
@@ -306,7 +313,7 @@ export default function ModulePage({
         return display.toLowerCase().includes(q);
       });
     });
-  }, [rows, search, statusFilter, statusFilterKey, columns, resolvedFilters, filterValues]);
+  }, [scopedRows, search, statusFilter, statusFilterKey, columns, resolvedFilters, filterValues]);
 
   const {
     page,
@@ -839,8 +846,8 @@ export default function ModulePage({
             </div>
 
             <span className="rounded-full bg-mint-soft px-3 py-1 text-xs font-semibold text-forest">
-              {filtered.length !== rows.length
-                ? `${filtered.length} of ${rows.length}`
+              {filtered.length !== scopedRows.length
+                ? `${filtered.length} of ${scopedRows.length}`
                 : `${filtered.length}`}{" "}
               {filtered.length === 1 ? "record" : "records"}
             </span>
@@ -892,7 +899,7 @@ export default function ModulePage({
           </div>
         )}
 
-        {renderRowsSummary?.(rows, filtered, selectedRowsList)}
+        {renderRowsSummary?.(scopedRows, filtered, selectedRowsList)}
 
         {/* Mobile Card View (no horizontal scroll) */}
         <div className="md:hidden">

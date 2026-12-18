@@ -3,6 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
+import {
+  buildAnalyticsFromStudents,
+  studentBelongsToUserScope,
+} from "@/lib/permissions";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import {
   Download,
@@ -34,6 +38,7 @@ export default function Reports() {
   const isScoped =
     profile?.role === "divisional_head" || profile?.role === "sub_user";
   const isDivHead = profile?.role === "divisional_head";
+  const isSubUser = profile?.role === "sub_user";
 
   const [students, setStudents] = useState<any[]>([]);
   const [zoneSummary, setZoneSummary] = useState<any[]>([]);
@@ -52,30 +57,55 @@ export default function Reports() {
 
     (async () => {
       setLoading(true);
-      const { data: s } = await supabase
-        .from("students")
-        .select(
-          "registration_no,full_name,dob,gender,class_grade,institution,division,zone,parent_name,parent_phone,emergency_phone"
-        )
-        .order("full_name");
+      const [{ data: s }, { data: subProfs }] = await Promise.all([
+        supabase
+          .from("students")
+          .select(
+            "registration_no,full_name,dob,gender,class_grade,institution,division,zone,registered_by,parent_name,parent_phone,emergency_phone"
+          )
+          .order("full_name"),
+        isDivHead
+          ? supabase
+              .from("profiles")
+              .select("id,division,parent_user_id")
+              .eq("role", "sub_user")
+          : Promise.resolve({ data: [] as any[] }),
+      ]);
+
+      const myDiv = (profile?.division || "").trim().toLowerCase();
+      const subIds = new Set<string>(
+        (subProfs || [])
+          .filter(
+            (su: any) =>
+              su.parent_user_id === profile?.id ||
+              (myDiv && (su.division || "").trim().toLowerCase() === myDiv)
+          )
+          .map((su: any) => su.id)
+      );
+
+      const scopedRows = (s || []).filter((row: any) =>
+        studentBelongsToUserScope(row, profile, subIds)
+      );
 
       setStudents(
-        (s || []).map((row: any) => ({
+        scopedRows.map((row: any) => ({
           ...row,
           age_calc: calcAge(row.dob),
         }))
       );
 
       if (isDivHead) {
-        const { data: agg } = await supabase.rpc("get_registration_analytics");
+        const agg = buildAnalyticsFromStudents(scopedRows);
         const zMap = new Map<string, { zone: string; total: number }>();
-        (agg || []).forEach((r: any) => {
+        agg.forEach((r) => {
           const z = r.zone && r.zone !== "Unassigned" ? r.zone : "Division Direct";
           const cur = zMap.get(z) || { zone: z, total: 0 };
           cur.total += Number(r.total || 0);
           zMap.set(z, cur);
         });
         setZoneSummary(Array.from(zMap.values()));
+      } else {
+        setZoneSummary([]);
       }
 
       if (!isScoped) {
@@ -306,7 +336,11 @@ export default function Reports() {
           </div>
           <div>
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Filtered Students
+              {isDivHead
+                ? "Division Students"
+                : isSubUser
+                ? "Zone Students"
+                : "Filtered Students"}
             </div>
             <div className="text-2xl font-extrabold text-slate-900">
               {loading ? "—" : filteredStudents.length}

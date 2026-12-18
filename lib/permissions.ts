@@ -367,3 +367,95 @@ export function mergeRolesList(
   });
   return Array.from(map.values());
 }
+
+function normText(v: string | null | undefined): string {
+  return (v || "").trim().toLowerCase();
+}
+
+export function isDivisionOrZoneRole(role?: string | null): boolean {
+  return role === "divisional_head" || role === "sub_user";
+}
+
+export function studentBelongsToUserScope(
+  student: {
+    division?: string | null;
+    zone?: string | null;
+    registered_by?: string | null;
+  },
+  user:
+    | {
+        id?: string | null;
+        role?: string | null;
+        division?: string | null;
+        zone?: string | null;
+      }
+    | null
+    | undefined,
+  subUserIds?: Set<string>
+): boolean {
+  if (!user || !isDivisionOrZoneRole(user.role)) return true;
+
+  if (user.role === "divisional_head") {
+    if (user.id && student.registered_by === user.id) return true;
+    if (subUserIds && student.registered_by && subUserIds.has(student.registered_by)) {
+      return true;
+    }
+    const uDiv = normText(user.division);
+    const sDiv = normText(student.division);
+    return Boolean(uDiv && sDiv && uDiv === sDiv);
+  }
+
+  if (user.role === "sub_user") {
+    if (user.id && student.registered_by === user.id) return true;
+    const uZone = normText(user.zone);
+    const sZone = normText(student.zone);
+    if (!uZone || !sZone || uZone !== sZone) return false;
+    const uDiv = normText(user.division);
+    const sDiv = normText(student.division);
+    return !uDiv || !sDiv || uDiv === sDiv;
+  }
+
+  return true;
+}
+
+export function buildAnalyticsFromStudents(
+  rows: {
+    division?: string | null;
+    zone?: string | null;
+    registered_by?: string | null;
+    status?: string | null;
+  }[]
+) {
+  const map = new Map<
+    string,
+    {
+      division: string;
+      zone: string;
+      registered_by: string | null;
+      status: string;
+      total: number;
+    }
+  >();
+
+  for (const r of rows) {
+    const div = (r.division || "").trim() || "Unassigned";
+    const zone = (r.zone || "").trim() || "Unassigned";
+    const reg = r.registered_by || null;
+    const status = (r.status || "pending").toLowerCase();
+    const key = `${div}|||${zone}|||${reg || ""}|||${status}`;
+    const prev = map.get(key);
+    if (prev) {
+      prev.total += 1;
+    } else {
+      map.set(key, {
+        division: div,
+        zone,
+        registered_by: reg,
+        status,
+        total: 1,
+      });
+    }
+  }
+
+  return Array.from(map.values());
+}

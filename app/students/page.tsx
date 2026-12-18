@@ -13,6 +13,7 @@ import { ExamMarksModal } from "@/components/ExamMarksModal";
 import { StudentTimelinePanel } from "@/components/StudentTimelinePanel";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
+import { studentBelongsToUserScope } from "@/lib/permissions";
 import {
   Upload,
   Download,
@@ -198,6 +199,7 @@ export default function Students() {
   const [dorms, setDorms] = useState<{ id: string; room_name: string }[]>([]);
   const [campuses, setCampuses] = useState<{ id: string; campus_code: string; campus_name: string }[]>([]);
   const [registrarNames, setRegistrarNames] = useState<Map<string, string>>(new Map());
+  const [divSubUserIds, setDivSubUserIds] = useState<Set<string>>(new Set());
   const [refreshKey, setRefreshKey] = useState(0);
 
   // Bulk CSV Import Modal State
@@ -280,11 +282,29 @@ export default function Students() {
 
     supabase
       .from("profiles")
-      .select("id,full_name")
+      .select("id,full_name,role,division,parent_user_id")
       .then(({ data }) => {
-        setRegistrarNames(new Map((data || []).map((p: any) => [p.id, p.full_name])));
+        const rows = data || [];
+        setRegistrarNames(new Map(rows.map((p: any) => [p.id, p.full_name])));
+        if (profile?.role === "divisional_head") {
+          const pDiv = (profile.division || "").trim().toLowerCase();
+          setDivSubUserIds(
+            new Set(
+              rows
+                .filter(
+                  (p: any) =>
+                    p.role === "sub_user" &&
+                    (p.parent_user_id === profile.id ||
+                      (pDiv && (p.division || "").trim().toLowerCase() === pDiv))
+                )
+                .map((p: any) => p.id)
+            )
+          );
+        } else {
+          setDivSubUserIds(new Set());
+        }
       });
-  }, []);
+  }, [profile?.id, profile?.role, profile?.division]);
 
   const loadNoticesHistory = async () => {
     const { data } = await supabase
@@ -1124,6 +1144,11 @@ export default function Students() {
         filters={studentFilters}
         defaultFilterValues={isCentralAdmin ? { archived: "active" } : undefined}
         refreshKey={refreshKey}
+        rowFilter={
+          isDivHead || isSubUser
+            ? (row) => studentBelongsToUserScope(row, profile, divSubUserIds)
+            : undefined
+        }
         hiddenCreatePayload={hiddenCreatePayload}
         onFieldChange={handleFieldChange}
         onExportSinglePdf={(row) => exportStudentForms([row])}
@@ -1211,7 +1236,12 @@ export default function Students() {
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded-lg bg-white border border-[#dce4df] px-2.5 py-1 font-semibold text-slate-700">
-                    Total Students: <strong className="text-slate-900">{allRows.length}</strong>
+                    {isDivHead
+                      ? "Division Students"
+                      : isSubUser
+                      ? "Zone Students"
+                      : "Total Students"}
+                    : <strong className="text-slate-900">{allRows.length}</strong>
                   </span>
                   <span className="rounded-lg bg-mint-soft border border-emerald-200 px-2.5 py-1 font-semibold text-forest">
                     Filtered: <strong>{filteredRows.length}</strong>

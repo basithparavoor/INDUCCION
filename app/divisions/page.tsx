@@ -3,6 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
+import {
+  buildAnalyticsFromStudents,
+  studentBelongsToUserScope,
+} from "@/lib/permissions";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import { PublishedResultsPanel } from "@/components/PublishedResultsPanel";
 import { TablePagination, usePagination } from "@/components/TablePagination";
@@ -127,9 +131,11 @@ export default function DivisionsPage() {
 
   const load = async () => {
     setLoading(true);
-    const [{ data: agg }, { data: profs }, { data: divs }, { data: dz }] =
+    const [{ data: agg }, { data: profs }, { data: divs }, { data: dz }, { data: rawStudents }] =
       await Promise.all([
-        supabase.rpc("get_registration_analytics"),
+        isDivHead
+          ? Promise.resolve({ data: [] as any[] })
+          : supabase.rpc("get_registration_analytics"),
         supabase
           .from("profiles")
           .select("id,full_name,email,role,staff_code,division,zone,parent_user_id,active")
@@ -143,18 +149,41 @@ export default function DivisionsPage() {
           .from("division_zones")
           .select("id,division,head_id,head_ids,zone_name")
           .order("zone_name", { ascending: true }),
+        isDivHead
+          ? supabase
+              .from("students")
+              .select("id,division,zone,status,registered_by")
+          : Promise.resolve({ data: [] as any[] }),
       ]);
 
-    setAnalytics(
-      (agg || []).map((r: any) => ({
-        division: r.division || "Unassigned",
-        zone: r.zone || "Unassigned",
-        registered_by: r.registered_by || null,
-        status: (r.status || "pending").toLowerCase(),
-        total: Number(r.total || 0),
-      }))
-    );
-    setProfiles((profs as ProfileRow[]) || []);
+    const profRows = (profs as ProfileRow[]) || [];
+    if (isDivHead) {
+      const subIds = new Set<string>(
+        profRows
+          .filter(
+            (p) =>
+              p.role === "sub_user" &&
+              (p.parent_user_id === profile?.id ||
+                (myDivision && (p.division || "").trim().toLowerCase() === myDivision.toLowerCase()))
+          )
+          .map((p) => p.id)
+      );
+      const scopedStudents = (rawStudents || []).filter((st: any) =>
+        studentBelongsToUserScope(st, profile, subIds)
+      );
+      setAnalytics(buildAnalyticsFromStudents(scopedStudents));
+    } else {
+      setAnalytics(
+        (agg || []).map((r: any) => ({
+          division: r.division || "Unassigned",
+          zone: r.zone || "Unassigned",
+          registered_by: r.registered_by || null,
+          status: (r.status || "pending").toLowerCase(),
+          total: Number(r.total || 0),
+        }))
+      );
+    }
+    setProfiles(profRows);
     setDivisionsTable((divs as DivisionRow[]) || []);
     setDivisionZones((dz as DivisionZoneRow[]) || []);
     setLoading(false);
@@ -162,7 +191,7 @@ export default function DivisionsPage() {
 
   useEffect(() => {
     if (canView) load();
-  }, [canView]);
+  }, [canView, profile?.id, profile?.role]);
 
   const profileMap = useMemo(
     () => new Map(profiles.map((p) => [p.id, p])),
@@ -253,6 +282,10 @@ export default function DivisionsPage() {
     });
 
     return Array.from(map.values())
+      .filter((item) => {
+        if (!isDivHead || !myDivision) return true;
+        return item.division.toLowerCase() === myDivision.toLowerCase();
+      })
       .map((item) => ({
         ...item,
         headIdsArr: Array.from(item.headIds),
@@ -261,7 +294,7 @@ export default function DivisionsPage() {
           .filter((n): n is string => Boolean(n)),
       }))
       .sort((a, b) => b.total - a.total || a.division.localeCompare(b.division));
-  }, [analytics, profiles, divisionZones, divisionsTable, divisionRowByName, profileMap]);
+  }, [analytics, profiles, divisionZones, divisionsTable, divisionRowByName, profileMap, isDivHead, myDivision]);
 
   // Zone-level aggregation (handles multiple heads and multiple sub-users in same zone)
   const zoneSummary = useMemo(() => {

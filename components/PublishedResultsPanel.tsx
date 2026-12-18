@@ -3,6 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "./Providers";
+import {
+  isDivisionOrZoneRole,
+  studentBelongsToUserScope,
+} from "@/lib/permissions";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import { TablePagination, usePagination } from "./TablePagination";
 import {
@@ -59,7 +63,7 @@ export function PublishedResultsPanel({
   title?: string;
   subtitle?: string;
 }) {
-  const { profile } = useAuth();
+  const { profile, isViewingAsUser } = useAuth();
   const [rows, setRows] = useState<PublishedStudentResult[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -69,6 +73,39 @@ export function PublishedResultsPanel({
 
   const loadResults = async () => {
     setLoading(true);
+    if (isViewingAsUser && isDivisionOrZoneRole(profile?.role)) {
+      const [{ data: stu }, { data: subs }] = await Promise.all([
+        supabase
+          .from("students")
+          .select(
+            "id,registration_no,full_name,class_grade,gender,division,zone,institution,registered_by,result_published,result_published_at,eligibility_status,eligibility_remarks,written_exam_marks,viva_marks,final_pass_status"
+          )
+          .eq("result_published", true),
+        supabase.from("profiles").select("id,full_name,role,division,parent_user_id"),
+      ]);
+      const pMap = new Map((subs || []).map((p: any) => [p.id, p.full_name]));
+      const myDiv = (profile?.division || "").trim().toLowerCase();
+      const subIds = new Set<string>(
+        (subs || [])
+          .filter(
+            (p: any) =>
+              p.role === "sub_user" &&
+              (p.parent_user_id === profile?.id ||
+                (myDiv && (p.division || "").trim().toLowerCase() === myDiv))
+          )
+          .map((p: any) => p.id)
+      );
+      const scoped = (stu || [])
+        .filter((r: any) => studentBelongsToUserScope(r, profile, subIds))
+        .map((r: any) => ({
+          ...r,
+          registered_by_name: r.registered_by ? pMap.get(r.registered_by) || null : null,
+        }));
+      setRows(scoped as PublishedStudentResult[]);
+      setLoading(false);
+      return;
+    }
+
     const { data, error } = await supabase.rpc("get_my_published_student_results");
     if (!error && Array.isArray(data)) {
       setRows(data as PublishedStudentResult[]);
@@ -78,7 +115,7 @@ export function PublishedResultsPanel({
 
   useEffect(() => {
     if (profile?.id) loadResults();
-  }, [profile?.id]);
+  }, [profile?.id, profile?.role, isViewingAsUser]);
 
   const zoneOptions = useMemo(() => {
     const s = new Set<string>();
