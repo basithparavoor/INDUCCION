@@ -7,6 +7,11 @@ import { useAuth } from "@/components/Providers";
 import { resolvePermissions } from "@/lib/permissions";
 import { exportRowsToCsv, exportRowsToPdf } from "@/lib/export";
 import { formatDateDmy, formatTime12h } from "@/lib/dateTime";
+import {
+  createEmptyTeachingClassroomsConfig,
+  type TeachingClassroomsConfig,
+} from "@/lib/teachingClassrooms";
+import { TeachingClassroomsModal } from "@/components/TeachingClassroomsModal";
 import { TablePagination, usePagination } from "@/components/TablePagination";
 import {
   Plus,
@@ -275,6 +280,14 @@ export default function Schedule() {
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
+  // Teaching Classrooms (Mixed Groups for Teaching Sessions ONLY)
+  const [teachingConfig, setTeachingConfig] = useState<TeachingClassroomsConfig>(
+    createEmptyTeachingClassroomsConfig
+  );
+  const [teamGroupingMode, setTeamGroupingMode] = useState<"team" | "classroom">("team");
+  const [classroomsOpen, setClassroomsOpen] = useState(false);
+  const [studentsList, setStudentsList] = useState<any[]>([]);
+
   // View Drawer & Delete Confirm
   const [viewingSession, setViewingSession] = useState<SessionRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SessionRow | null>(null);
@@ -293,6 +306,10 @@ export default function Schedule() {
       { data: profs },
       { data: pers },
       { data: cds, error: cdErr },
+      { data: stRows },
+      {
+        data: { session: authSess },
+      },
     ] = await Promise.all([
       supabase
         .from("sessions")
@@ -310,7 +327,28 @@ export default function Schedule() {
         .from("camp_periods")
         .select("id,session_id,team_id,teacher_id,teacher_ids,teacher_name,venue,subject,is_joint,allow_team_mentor"),
       supabase.from("counter_desks").select("*").order("counter_code"),
+      supabase
+        .from("students")
+        .select("id,full_name,registration_no,team_id,arrived,archived")
+        .eq("archived", false)
+        .order("full_name"),
+      supabase.auth.getSession(),
     ]);
+
+    if (authSess?.access_token) {
+      try {
+        const tcRes = await fetch("/api/teaching-classrooms", {
+          headers: { Authorization: `Bearer ${authSess.access_token}` },
+        });
+        if (tcRes.ok) {
+          const tcJson = await tcRes.json();
+          if (tcJson?.config) setTeachingConfig(tcJson.config);
+        }
+      } catch {
+        // Keep default config
+      }
+    }
+    setStudentsList(stRows || []);
 
     if (error) {
       setFeedback({ type: "err", text: error.message });
@@ -362,11 +400,31 @@ export default function Schedule() {
     return map;
   }, [periods]);
 
+  const callTeachingApi = async (payload: any) => {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const res = await fetch("/api/teaching-classrooms", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || "Teaching classrooms update failed.");
+    if (json.config) setTeachingConfig(json.config);
+    return json.config as TeachingClassroomsConfig;
+  };
+
   const syncSessionToPeriods = async (
     saved: SessionRow,
     allTeams: TeamRow[],
     allUsersMap: Map<string, StaffUser>,
-    overrideJointAllowMentor?: boolean
+    overrideJointAllowMentor?: boolean,
+    overrideTeamGrouping?: "team" | "classroom",
+    cfgOverride?: TeachingClassroomsConfig
   ) => {
     const sStart = saved.start_time || "09:00";
     const sEnd = saved.end_time || "10:00";
@@ -537,10 +595,120 @@ export default function Schedule() {
       return;
     }
 
-    // Non-joint session: generate/sync 1 period per team (preserve existing team's teacher/subject/venue!)
-    const jointIdsToDelete = existing.filter((r) => r.team_id === null).map((r) => r.id);
+    // Non-joint session: either Mixed Classrooms (if teaching session set to classroom mode) OR 1 period per team
+    const activeCfg = cfgOverride || teachingConfig;
+    const groupingMode =
+      overrideTeamGrouping ||
+      (activeCfg.sessionModes?.[saved.id] === "classroom" ? "classroom" : "team");
+
+    const jointIdsToDelete = existing.filter((r) => r.is_joint).map((r) => r.id);
     if (jointIdsToDelete.length > 0) {
       await supabase.from("camp_periods").delete().in("id", jointIdsToDelete);
+    }
+
+    if (groupingMode === "classroom") {
+      // Remove any old team-based rows for this session
+      const teamRowIds = existing.filter((r) => r.team_id !== null).map((r) => r.id);
+      if (teamRowIds.length > 0) {
+        await supabase.from("camp_periods").delete().in("id", teamRowIds);
+      }
+
+      const periodMapCopy = activeCfg.periodClassroomMap || {};
+      const existingByClassroom = new Map<string, any>();
+      const orphanClassroomIds: string[] = [];
+      existing
+        .filter((r) => r.team_id === null && !r.is_joint)
+        .forEach((r) => {
+          const cid = periodMapCopy[r.id];
+          if (cid && activeCfg.classrooms.some((c) => c.id === cid) && !existingByClassroom.has(cid)) {
+            existingByClassroom.set(cid, r);
+          } else {
+            orphanClassroomIds.push(r.id);
+          }
+        });
+
+      if (orphanClassroomIds.length > 0) {
+        await supabase.from("camp_periods").delete().in("id", orphanClassroomIds);
+      }
+
+      const nextPeriodMapPatch: Record<string, string> = {};
+      for (const cls of activeCfg.classrooms) {
+        const prev = existingByClassroom.get(cls.id);
+        const clsTeachers = (cls.teacher_ids || []).filter(Boolean);
+        const clsTeacherNames = clsTeachers
+          .map((id) => allUsersMap.get(id)?.full_name)
+          .filter(Boolean)
+          .join(", ");
+
+        if (prev) {
+          await supabase
+            .from("camp_periods")
+            .update({
+              period_date: saved.session_date,
+              period_name: saved.title,
+              subject: prev.subject || saved.title,
+              start_time: sStart,
+              end_time: sEnd,
+              is_joint: false,
+              allow_team_mentor: false,
+              attendance_required: attReq,
+              enforce_time_window: true,
+              venue: prev.venue || cls.venue || null,
+            })
+            .eq("id", prev.id);
+          nextPeriodMapPatch[prev.id] = cls.id;
+        } else {
+          const { data: insertedPeriod, error: pErr } = await supabase
+            .from("camp_periods")
+            .insert({
+              session_id: saved.id,
+              team_id: null,
+              is_joint: false,
+              period_date: saved.session_date,
+              period_name: saved.title,
+              subject: saved.title,
+              start_time: sStart,
+              end_time: sEnd,
+              venue: cls.venue || null,
+              teacher_id: clsTeachers[0] || null,
+              teacher_ids: clsTeachers,
+              teacher_name: clsTeacherNames || null,
+              allow_team_mentor: false,
+              attendance_required: attReq,
+              enforce_time_window: true,
+            })
+            .select("id")
+            .single();
+          if (pErr) throw pErr;
+          if (insertedPeriod?.id) {
+            nextPeriodMapPatch[insertedPeriod.id] = cls.id;
+          }
+        }
+      }
+
+      await callTeachingApi({
+        action: "set_session_mapping",
+        sessionId: saved.id,
+        mode: "classroom",
+        removePeriodIds: [...jointIdsToDelete, ...teamRowIds, ...orphanClassroomIds],
+        periodClassroomMap: nextPeriodMapPatch,
+      });
+      return;
+    }
+
+    // Team-based mode: remove any leftover classroom (team_id === null) rows
+    const nonTeamIdsToDelete = existing.filter((r) => r.team_id === null).map((r) => r.id);
+    if (nonTeamIdsToDelete.length > 0) {
+      await supabase.from("camp_periods").delete().in("id", nonTeamIdsToDelete);
+    }
+
+    if (activeCfg.sessionModes?.[saved.id] === "classroom" || nonTeamIdsToDelete.length > 0) {
+      await callTeachingApi({
+        action: "set_session_mapping",
+        sessionId: saved.id,
+        mode: "team",
+        removePeriodIds: [...jointIdsToDelete, ...nonTeamIdsToDelete],
+      });
     }
 
     const existingByTeam = new Map<string, any>();
@@ -594,6 +762,7 @@ export default function Schedule() {
     setStartTime("09:00");
     setEndTime("10:00");
     setSessionKind("team");
+    setTeamGroupingMode("team");
     setAttendanceRequired(true);
     setJointMentorAttendance(false);
     setVenue("");
@@ -622,6 +791,11 @@ export default function Schedule() {
     const linked = periodsBySession.get(s.id) || [];
     const hasLinkedMentorDuty = linked.some((p) => Boolean(p.allow_team_mentor));
     setSessionKind(k);
+    setTeamGroupingMode(
+      k === "team" && teachingConfig.sessionModes?.[s.id] === "classroom"
+        ? "classroom"
+        : "team"
+    );
     setAttendanceRequired(s.attendance_required !== false);
     setJointMentorAttendance(
       k === "joint" && s.attendance_required !== false
@@ -850,7 +1024,8 @@ export default function Schedule() {
         res.data as SessionRow,
         teams,
         userMap,
-        sessionKind === "joint" ? attendanceRequired && jointMentorAttendance : undefined
+        sessionKind === "joint" ? attendanceRequired && jointMentorAttendance : undefined,
+        sessionKind === "team" ? teamGroupingMode : undefined
       );
     } catch (err: any) {
       setFeedback({
@@ -1191,9 +1366,18 @@ export default function Schedule() {
             </>
           )}
           {canManagePeriods && (
-            <Link href="/attendance?tab=periods" className="btn-secondary">
-              <Layers size={15} /> Periods &amp; Teachers <ArrowUpRight size={14} />
-            </Link>
+            <>
+              <button
+                type="button"
+                onClick={() => setClassroomsOpen(true)}
+                className="btn-secondary border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+              >
+                <Users size={15} /> Teaching Classrooms ({teachingConfig.classrooms.length})
+              </button>
+              <Link href="/attendance?tab=periods" className="btn-secondary">
+                <Layers size={15} /> Periods &amp; Teachers <ArrowUpRight size={14} />
+              </Link>
+            </>
           )}
           {isAdmin && (
             <button
@@ -1351,6 +1535,8 @@ export default function Schedule() {
                           ? "Ground / Activity · Team Mentors"
                           : s.is_joint
                           ? "Joint Session"
+                          : teachingConfig.sessionModes?.[s.id] === "classroom"
+                          ? `Mixed Classrooms (${teachingConfig.classrooms.length})`
                           : "All Teams · Per-Team Periods"}
                       </span>
                       <span
@@ -1593,7 +1779,10 @@ export default function Schedule() {
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-mint-soft px-2.5 py-0.5 text-[11px] font-bold text-forest whitespace-nowrap">
-                            <Layers size={11} /> All Teams ({linked.length || teams.length})
+                            <Layers size={11} />{" "}
+                            {teachingConfig.sessionModes?.[s.id] === "classroom"
+                              ? `Classrooms (${teachingConfig.classrooms.length} Mixed)`
+                              : `All Teams (${linked.length || teams.length})`}
                           </span>
                         )}
                         <span
@@ -2167,11 +2356,58 @@ export default function Schedule() {
                 )}
 
                 {sessionKind === "team" && (
-                  <div className="text-[11px] text-slate-600 pt-1">
-                    Venue &amp; teacher are NOT asked here. Period rows are created for all{" "}
-                    <strong>{teams.length}</strong> team{teams.length === 1 ? "" : "s"} — set
-                    each team&apos;s Teacher, Subject, and Venue in{" "}
-                    <strong>Periods &amp; Teachers</strong>.
+                  <div className="space-y-3 pt-2 border-t border-[#e3eae6]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-700">
+                        Student Grouping for this Teaching Session
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setClassroomsOpen(true)}
+                        className="text-[11px] font-bold text-forest hover:underline"
+                      >
+                        Manage {teachingConfig.classrooms.length} Classrooms &amp; Mix Students →
+                      </button>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => setTeamGroupingMode("team")}
+                        className={`rounded-xl border px-3 py-2.5 text-left transition ${
+                          teamGroupingMode === "team"
+                            ? "border-forest bg-mint-soft/70 text-forest ring-1 ring-forest/20"
+                            : "border-[#dce4df] bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        <div className="text-xs font-bold uppercase">
+                          Camp Teams ({teams.length} Teams)
+                        </div>
+                        <div className="text-[10px] opacity-80 mt-0.5">
+                          Each team has its own period, teacher &amp; venue
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTeamGroupingMode("classroom")}
+                        className={`rounded-xl border px-3 py-2.5 text-left transition ${
+                          teamGroupingMode === "classroom"
+                            ? "border-forest bg-mint-soft/70 text-forest ring-1 ring-forest/20"
+                            : "border-[#dce4df] bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        <div className="text-xs font-bold uppercase">
+                          Mixed Classrooms ({teachingConfig.classrooms.length} Classes)
+                        </div>
+                        <div className="text-[10px] opacity-80 mt-0.5">
+                          Mixes teams equally across {teachingConfig.classrooms.length} classrooms; Teacher marks classroom attendance
+                        </div>
+                      </button>
+                    </div>
+                    <div className="text-[11px] text-slate-600">
+                      {teamGroupingMode === "classroom"
+                        ? `Creates ${teachingConfig.classrooms.length} Classroom period(s) using your Mixed Classrooms roster. Assign Teacher & Venue per classroom in Teaching Classrooms or Periods.`
+                        : `Creates ${teams.length} Team period(s) — set each team's Teacher, Subject, and Venue in Periods & Teachers.`}
+                    </div>
                   </div>
                 )}
 
@@ -2924,6 +3160,42 @@ export default function Schedule() {
             </div>
           </div>
         </div>
+      )}
+      {classroomsOpen && (
+        <TeachingClassroomsModal
+          config={teachingConfig}
+          students={studentsList}
+          teams={teams}
+          teachers={users}
+          teachingSessions={sessions.filter((s) => getSessionKind(s) === "team")}
+          onSave={async (nextCfg) => {
+            const savedCfg = await callTeachingApi({
+              action: "save_config",
+              config: nextCfg,
+            });
+            const teachingTargets = sessions.filter((s) => getSessionKind(s) === "team");
+            for (const s of teachingTargets) {
+              const mode =
+                savedCfg.sessionModes?.[s.id] === "classroom" ? "classroom" : "team";
+              if (mode === "classroom" || (periodsBySession.get(s.id) || []).some((p) => savedCfg.periodClassroomMap?.[p.id])) {
+                await syncSessionToPeriods(
+                  s,
+                  teams,
+                  userMap,
+                  undefined,
+                  mode,
+                  savedCfg
+                );
+              }
+            }
+            setFeedback({
+              type: "ok",
+              text: `Saved ${savedCfg.classrooms.length} Teaching Classrooms & synced Teaching Session periods.`,
+            });
+            await loadData();
+          }}
+          onClose={() => setClassroomsOpen(false)}
+        />
       )}
     </div>
   );

@@ -10,6 +10,12 @@ import {
   formatIstTimeOnly12h,
   formatTime12h,
 } from "@/lib/dateTime";
+import {
+  createEmptyTeachingClassroomsConfig,
+  getPeriodCustomRosterIds,
+  type TeachingClassroomsConfig,
+} from "@/lib/teachingClassrooms";
+import { TeachingClassroomsModal } from "@/components/TeachingClassroomsModal";
 import { QrCameraScannerModal, type QrScanStatusMessage } from "@/components/QrCameraScanner";
 import { TablePagination, usePagination } from "@/components/TablePagination";
 import { announceScanResult, unlockScanAudio } from "@/lib/scan-audio";
@@ -161,6 +167,11 @@ export default function Attendance() {
   const [teams, setTeams] = useState<TeamRow[]>([]);
   const [teachers, setTeachers] = useState<TeacherProfile[]>([]);
   const [periods, setPeriods] = useState<PeriodRow[]>([]);
+  const [sessionsList, setSessionsList] = useState<any[]>([]);
+  const [teachingConfig, setTeachingConfig] = useState<TeachingClassroomsConfig>(
+    createEmptyTeachingClassroomsConfig
+  );
+  const [classroomsOpen, setClassroomsOpen] = useState(false);
 
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>("custom");
   const [session, setSession] = useState("General attendance");
@@ -213,34 +224,63 @@ export default function Attendance() {
   }, []);
 
   const loadAllBaseData = async () => {
-    const [{ data: st }, { data: tm }, { data: profs }, { data: per }] =
-      await Promise.all([
-        supabase
-          .from("students")
-          .select("id,full_name,registration_no,gender,division,zone,team_id,arrived,arrived_at,is_sick,sick_reason,sick_since")
-          .eq("archived", false)
-          .order("full_name"),
-        supabase
-          .from("teams")
-          .select("id,code,name,mentor_id")
-          .order("code"),
-        supabase
-          .from("profiles")
-          .select("id,full_name,email,role")
-          .eq("active", true)
-          .not("role", "in", "(divisional_head,sub_user)")
-          .order("full_name"),
-        supabase
-          .from("camp_periods")
-          .select("*")
-          .order("period_date", { ascending: true })
-          .order("start_time", { ascending: true }),
-      ]);
+    const [
+      { data: st },
+      { data: tm },
+      { data: profs },
+      { data: per },
+      { data: sessRows },
+      {
+        data: { session: authSess },
+      },
+    ] = await Promise.all([
+      supabase
+        .from("students")
+        .select("id,full_name,registration_no,gender,division,zone,team_id,arrived,arrived_at,is_sick,sick_reason,sick_since")
+        .eq("archived", false)
+        .order("full_name"),
+      supabase
+        .from("teams")
+        .select("id,code,name,mentor_id")
+        .order("code"),
+      supabase
+        .from("profiles")
+        .select("id,full_name,email,role")
+        .eq("active", true)
+        .not("role", "in", "(divisional_head,sub_user)")
+        .order("full_name"),
+      supabase
+        .from("camp_periods")
+        .select("*")
+        .order("period_date", { ascending: true })
+        .order("start_time", { ascending: true }),
+      supabase
+        .from("sessions")
+        .select("id,title,session_date,start_time,end_time,session_kind,is_joint,attendance_required")
+        .order("session_date", { ascending: true })
+        .order("start_time", { ascending: true }),
+      supabase.auth.getSession(),
+    ]);
+
+    if (authSess?.access_token) {
+      try {
+        const tcRes = await fetch("/api/teaching-classrooms", {
+          headers: { Authorization: `Bearer ${authSess.access_token}` },
+        });
+        if (tcRes.ok) {
+          const tcJson = await tcRes.json();
+          if (tcJson?.config) setTeachingConfig(tcJson.config);
+        }
+      } catch {
+        // Ignore fetch errors
+      }
+    }
 
     setStudents(st || []);
     setTeams((tm as TeamRow[]) || []);
     setTeachers((profs as TeacherProfile[]) || []);
     setPeriods((per as PeriodRow[]) || []);
+    setSessionsList(sessRows || []);
   };
 
   useEffect(() => {
@@ -264,6 +304,10 @@ export default function Attendance() {
   const teacherMap = useMemo(
     () => new Map(teachers.map((t) => [t.id, t])),
     [teachers]
+  );
+  const classroomMap = useMemo(
+    () => new Map(teachingConfig.classrooms.map((c) => [c.id, c])),
+    [teachingConfig.classrooms]
   );
 
   const formatPeriodTeachers = (p: PeriodRow): string => {
@@ -330,6 +374,12 @@ export default function Attendance() {
     ? teamMap.get(selectedPeriod.team_id) || null
     : null;
 
+  const selectedPeriodRosterInfo = useMemo(
+    () => getPeriodCustomRosterIds(selectedPeriod?.id, teachingConfig),
+    [selectedPeriod?.id, teachingConfig]
+  );
+  const selectedPeriodClassroom = selectedPeriodRosterInfo.classroom;
+
   const isPeriodOpenNow = selectedPeriod
     ? isWithinPeriodWindow(selectedPeriod, nowIst)
     : true;
@@ -356,7 +406,13 @@ export default function Attendance() {
     : canUseCustomSession;
 
   const effectiveSessionLabel = selectedPeriod
-    ? `${selectedPeriod.period_name}${selectedPeriodTeam ? ` · ${selectedPeriodTeam.code}` : ""}`
+    ? `${selectedPeriod.period_name}${
+        selectedPeriodTeam
+          ? ` · ${selectedPeriodTeam.code}`
+          : selectedPeriodClassroom
+          ? ` · ${selectedPeriodClassroom.code}`
+          : ""
+      }`
     : session.trim() || "General attendance";
 
   const effectiveDate = selectedPeriod ? selectedPeriod.period_date : date;
@@ -566,14 +622,26 @@ export default function Attendance() {
       return false;
     }
 
-    const s = (mode === "arrival" || isFullAttendanceAdmin ? students : sessionRoster).find(
+    const qrSearchPool =
+      mode === "arrival"
+        ? students
+        : isFullAttendanceAdmin && !selectedPeriodTeam && !selectedPeriodClassroom
+        ? students
+        : sessionRoster;
+    const s = qrSearchPool.find(
       (x) =>
         x.registration_no?.toLowerCase() === code.toLowerCase() || x.id === code
     );
     if (!s) {
       const msg =
-        mode === "session" && !isFullAttendanceAdmin
-          ? `Student "${code}" is not in your assigned roster (${selectedPeriodTeam ? selectedPeriodTeam.name : "this period"}).`
+        mode === "session" && (selectedPeriodTeam || selectedPeriodClassroom || !isFullAttendanceAdmin)
+          ? `Student "${code}" is not in ${
+              selectedPeriodClassroom
+                ? `${selectedPeriodClassroom.code} · ${selectedPeriodClassroom.name}`
+                : selectedPeriodTeam
+                ? selectedPeriodTeam.name
+                : "your assigned"
+            } roster.`
           : `No student found for ID "${code}".`;
       setFeedback({ type: "err", text: msg });
       setCamScanFeedback({ type: "err", text: msg });
@@ -846,6 +914,12 @@ export default function Attendance() {
       return [];
     }
 
+    // If this period uses a Mixed Classroom (or custom period roster), restrict strictly to those students
+    if (selectedPeriodRosterInfo.studentIds !== null) {
+      const allowedSet = new Set(selectedPeriodRosterInfo.studentIds);
+      return arrivedStudents.filter((s) => allowedSet.has(s.id));
+    }
+
     return arrivedStudents.filter((s) => {
       if (selectedPeriod.team_id) {
         return s.team_id === selectedPeriod.team_id;
@@ -866,6 +940,7 @@ export default function Attendance() {
   }, [
     arrivedStudents,
     selectedPeriod,
+    selectedPeriodRosterInfo,
     isFullAttendanceAdmin,
     isAssignedToSelectedPeriod,
     profile?.id,
@@ -951,8 +1026,15 @@ export default function Attendance() {
 
   const filteredPeriods = useMemo(() => {
     return periods.filter((p) => {
-      if (periodTeamFilter !== "all" && (p.team_id || "__all__") !== periodTeamFilter) {
-        return false;
+      const clsId = teachingConfig.periodClassroomMap?.[p.id];
+      if (periodTeamFilter !== "all") {
+        if (periodTeamFilter.startsWith("cls:")) {
+          if (clsId !== periodTeamFilter.slice(4)) return false;
+        } else if (periodTeamFilter === "__all__") {
+          if (p.team_id || clsId) return false;
+        } else if ((p.team_id || "") !== periodTeamFilter) {
+          return false;
+        }
       }
       if (periodDateFilter !== "all" && p.period_date !== periodDateFilter) {
         return false;
@@ -965,7 +1047,7 @@ export default function Attendance() {
       }
       return true;
     });
-  }, [periods, periodTeamFilter, periodDateFilter, periodSessionFilter]);
+  }, [periods, periodTeamFilter, periodDateFilter, periodSessionFilter, teachingConfig.periodClassroomMap]);
 
   const exportRows = filtered.map((s) => {
     const tm = s.team_id ? teamMap.get(s.team_id) : null;
@@ -1150,13 +1232,24 @@ export default function Attendance() {
                 onChange={(e) => setPeriodTeamFilter(e.target.value)}
                 className="input w-auto text-xs font-semibold"
               >
-                <option value="all">All Teams</option>
-                <option value="__all__">All Teams (Shared Period)</option>
-                {teams.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.code} · {t.name}
-                  </option>
-                ))}
+                <option value="all">All Teams &amp; Classrooms</option>
+                <option value="__all__">Joint / Shared Period</option>
+                {teachingConfig.classrooms.length > 0 && (
+                  <optgroup label="Teaching Classrooms (Mixed)">
+                    {teachingConfig.classrooms.map((c) => (
+                      <option key={c.id} value={`cls:${c.id}`}>
+                        {c.code} · {c.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <optgroup label="Camp Teams">
+                  {teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.code} · {t.name}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
 
               <select
@@ -1167,7 +1260,7 @@ export default function Attendance() {
                 <option value="all">All Dates</option>
                 {periodDates.map((d) => (
                   <option key={d} value={d}>
-                    {d}
+                    {formatDateDmy(d)}
                   </option>
                 ))}
               </select>
@@ -1187,9 +1280,18 @@ export default function Attendance() {
                 </select>
               )}
             </div>
-            <button type="button" onClick={openCreatePeriod} className="btn text-xs">
-              <Plus size={14} /> Add Period & Teacher
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setClassroomsOpen(true)}
+                className="btn-secondary text-xs border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+              >
+                <UserCheck size={14} /> Teaching Classrooms ({teachingConfig.classrooms.length})
+              </button>
+              <button type="button" onClick={openCreatePeriod} className="btn text-xs">
+                <Plus size={14} /> Add Period & Teacher
+              </button>
+            </div>
           </div>
 
           <div className="card overflow-hidden">
@@ -1197,6 +1299,8 @@ export default function Attendance() {
             <div className="md:hidden divide-y divide-[#eef2ef]">
               {filteredPeriods.map((p) => {
                 const tm = p.team_id ? teamMap.get(p.team_id) : null;
+                const clsId = teachingConfig.periodClassroomMap?.[p.id];
+                const cls = clsId ? classroomMap.get(clsId) || null : null;
                 const mentor = tm?.mentor_id ? teacherMap.get(tm.mentor_id) : null;
                 const teacherLabel = formatPeriodTeachers(p);
                 const openNow = isWithinPeriodWindow(p, nowIst);
@@ -1214,11 +1318,15 @@ export default function Attendance() {
                             className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase ${
                               p.is_joint
                                 ? "bg-amber-50 text-amber-800 border border-amber-200"
+                                : cls
+                                ? "bg-indigo-50 text-indigo-800 border border-indigo-200"
                                 : "bg-mint-soft text-forest border border-emerald-200"
                             }`}
                           >
                             {p.is_joint
                               ? "Joint · All Teams"
+                              : cls
+                              ? `${cls.code} · ${cls.name} (${(cls.student_ids || []).length})`
                               : tm
                               ? `${tm.code} · ${tm.name}`
                               : "All Teams"}
@@ -1322,6 +1430,8 @@ export default function Attendance() {
                 <tbody>
                   {filteredPeriods.map((p) => {
                     const tm = p.team_id ? teamMap.get(p.team_id) : null;
+                    const clsId = teachingConfig.periodClassroomMap?.[p.id];
+                    const cls = clsId ? classroomMap.get(clsId) || null : null;
                     const teacherLabel = formatPeriodTeachers(p);
                     const mentor = tm?.mentor_id ? teacherMap.get(tm.mentor_id) : null;
                     const openNow = isWithinPeriodWindow(p, nowIst);
@@ -1332,11 +1442,15 @@ export default function Attendance() {
                             className={`inline-flex items-center whitespace-nowrap rounded-full px-3 py-1 text-[11px] font-bold uppercase tracking-wide ${
                               p.is_joint
                                 ? "bg-amber-50 text-amber-800 border border-amber-200"
+                                : cls
+                                ? "bg-indigo-50 text-indigo-800 border border-indigo-200"
                                 : "bg-mint-soft text-forest border border-emerald-200"
                             }`}
                           >
                             {p.is_joint
                               ? "Joint · All Teams"
+                              : cls
+                              ? `${cls.code} · ${cls.name} (${(cls.student_ids || []).length})`
                               : tm
                               ? `${tm.code} · ${tm.name}`
                               : "All Teams"}
@@ -1563,6 +1677,8 @@ export default function Attendance() {
                 )}
                 {visiblePeriods.map((p) => {
                   const tm = p.team_id ? teamMap.get(p.team_id) : null;
+                  const clsId = teachingConfig.periodClassroomMap?.[p.id];
+                  const cls = clsId ? classroomMap.get(clsId) || null : null;
                   const teacherLabel = formatPeriodTeachers(p);
                   return (
                     <option key={p.id} value={p.id}>
@@ -1572,6 +1688,8 @@ export default function Attendance() {
                         : p.period_name}
                       {p.is_joint
                         ? " [Joint Session]"
+                        : cls
+                        ? ` (${cls.code} · ${cls.name})`
                         : tm
                         ? ` (${tm.code} ${tm.name})`
                         : " (All Teams)"}
@@ -1616,10 +1734,12 @@ export default function Attendance() {
                     </span>
                   </div>
                   <div className="text-[11px] opacity-90">
-                    Team:{" "}
-                    <strong>
+                    {selectedPeriodClassroom ? "Classroom:" : "Team:"}{" "}
+                    <strong className="uppercase">
                       {selectedPeriod.is_joint
                         ? "Joint Session (All Teams)"
+                        : selectedPeriodClassroom
+                        ? `${selectedPeriodClassroom.code} · ${selectedPeriodClassroom.name} (Mixed Teams)`
                         : selectedPeriodTeam
                         ? `${selectedPeriodTeam.code} · ${selectedPeriodTeam.name}`
                         : "All Teams"}
@@ -2444,6 +2564,8 @@ export default function Attendance() {
           subtitle={
             mode === "arrival"
               ? "Point camera at student ID card QR code to mark Arrived."
+              : selectedPeriodClassroom
+              ? `Only arrived students in ${selectedPeriodClassroom.code} · ${selectedPeriodClassroom.name} will be marked Present.`
               : selectedPeriodTeam
               ? `Only arrived students in ${selectedPeriodTeam.code} · ${selectedPeriodTeam.name} will be marked Present.`
               : "Only arrived students assigned to you will be marked Present."
@@ -2455,6 +2577,198 @@ export default function Attendance() {
             await processQrCode(code);
           }}
           onClose={() => setCameraOpen(false)}
+        />
+      )}
+      {classroomsOpen && (
+        <TeachingClassroomsModal
+          config={teachingConfig}
+          students={students}
+          teams={teams}
+          teachers={teachers}
+          teachingSessions={sessionsList.filter(
+            (s) =>
+              (s.session_kind === "team" || (!s.session_kind && !s.is_joint)) &&
+              s.session_kind !== "non_teaching" &&
+              s.session_kind !== "counter_staff" &&
+              s.session_kind !== "morning_walk" &&
+              s.session_kind !== "mentor_activity"
+          )}
+          onSave={async (nextCfg) => {
+            const {
+              data: { session: authSess },
+            } = await supabase.auth.getSession();
+            const tcRes = await fetch("/api/teaching-classrooms", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                ...(authSess?.access_token
+                  ? { Authorization: `Bearer ${authSess.access_token}` }
+                  : {}),
+              },
+              body: JSON.stringify({ action: "save_config", config: nextCfg }),
+            });
+            const tcJson = await tcRes.json();
+            if (!tcRes.ok) throw new Error(tcJson.error || "Failed to save classrooms.");
+            const savedCfg: TeachingClassroomsConfig = tcJson.config || nextCfg;
+
+            // Sync periods for every Teaching Session matching savedCfg.sessionModes
+            const nextPeriodMap: Record<string, string> = {
+              ...(savedCfg.periodClassroomMap || {}),
+            };
+            const teachingTargets = sessionsList.filter(
+              (s) =>
+                (s.session_kind === "team" || (!s.session_kind && !s.is_joint)) &&
+                s.session_kind !== "non_teaching" &&
+                s.session_kind !== "counter_staff" &&
+                s.session_kind !== "morning_walk" &&
+                s.session_kind !== "mentor_activity"
+            );
+
+            for (const s of teachingTargets) {
+              const targetMode =
+                savedCfg.sessionModes?.[s.id] === "classroom" ? "classroom" : "team";
+              const existing = periods.filter((p) => p.session_id === s.id);
+              const attReq = s.attendance_required !== false;
+
+              if (targetMode === "classroom") {
+                const toDelete = existing
+                  .filter((r) => r.team_id !== null || r.is_joint)
+                  .map((r) => r.id);
+                if (toDelete.length > 0) {
+                  await supabase.from("camp_periods").delete().in("id", toDelete);
+                  toDelete.forEach((id) => delete nextPeriodMap[id]);
+                }
+
+                const existingByCls = new Map<string, PeriodRow>();
+                const orphans: string[] = [];
+                existing
+                  .filter((r) => r.team_id === null && !r.is_joint)
+                  .forEach((r) => {
+                    const cid = nextPeriodMap[r.id];
+                    if (
+                      cid &&
+                      savedCfg.classrooms.some((c) => c.id === cid) &&
+                      !existingByCls.has(cid)
+                    ) {
+                      existingByCls.set(cid, r);
+                    } else {
+                      orphans.push(r.id);
+                    }
+                  });
+                if (orphans.length > 0) {
+                  await supabase.from("camp_periods").delete().in("id", orphans);
+                  orphans.forEach((id) => delete nextPeriodMap[id]);
+                }
+
+                for (const cls of savedCfg.classrooms) {
+                  const prev = existingByCls.get(cls.id);
+                  const clsTeachers = (cls.teacher_ids || []).filter(Boolean);
+                  const clsTeacherNames = clsTeachers
+                    .map((id) => teacherMap.get(id)?.full_name)
+                    .filter(Boolean)
+                    .join(", ");
+
+                  if (prev) {
+                    await supabase
+                      .from("camp_periods")
+                      .update({
+                        period_date: s.session_date,
+                        period_name: s.title,
+                        subject: prev.subject || s.title,
+                        start_time: s.start_time || "09:00",
+                        end_time: s.end_time || "10:00",
+                        is_joint: false,
+                        allow_team_mentor: false,
+                        attendance_required: attReq,
+                        enforce_time_window: true,
+                        venue: prev.venue || cls.venue || null,
+                      })
+                      .eq("id", prev.id);
+                    nextPeriodMap[prev.id] = cls.id;
+                  } else {
+                    const { data: inserted } = await supabase
+                      .from("camp_periods")
+                      .insert({
+                        session_id: s.id,
+                        team_id: null,
+                        is_joint: false,
+                        period_date: s.session_date,
+                        period_name: s.title,
+                        subject: s.title,
+                        start_time: s.start_time || "09:00",
+                        end_time: s.end_time || "10:00",
+                        venue: cls.venue || null,
+                        teacher_id: clsTeachers[0] || null,
+                        teacher_ids: clsTeachers,
+                        teacher_name: clsTeacherNames || null,
+                        allow_team_mentor: false,
+                        attendance_required: attReq,
+                        enforce_time_window: true,
+                      })
+                      .select("id")
+                      .single();
+                    if (inserted?.id) {
+                      nextPeriodMap[inserted.id] = cls.id;
+                    }
+                  }
+                }
+              } else {
+                // Switch back to Camp Teams if it currently has classroom-mapped periods
+                const hasCls = existing.some((r) => Boolean(nextPeriodMap[r.id]));
+                if (hasCls) {
+                  const nonTeamIds = existing
+                    .filter((r) => r.team_id === null)
+                    .map((r) => r.id);
+                  if (nonTeamIds.length > 0) {
+                    await supabase.from("camp_periods").delete().in("id", nonTeamIds);
+                    nonTeamIds.forEach((id) => delete nextPeriodMap[id]);
+                  }
+                  const existingTeamIds = new Set(
+                    existing.filter((r) => r.team_id).map((r) => r.team_id)
+                  );
+                  const missingTeams = teams.filter((t) => !existingTeamIds.has(t.id));
+                  if (missingTeams.length > 0) {
+                    await supabase.from("camp_periods").insert(
+                      missingTeams.map((tm) => ({
+                        session_id: s.id,
+                        team_id: tm.id,
+                        is_joint: false,
+                        period_date: s.session_date,
+                        period_name: s.title,
+                        subject: s.title,
+                        start_time: s.start_time || "09:00",
+                        end_time: s.end_time || "10:00",
+                        allow_team_mentor: true,
+                        attendance_required: attReq,
+                        enforce_time_window: true,
+                      }))
+                    );
+                  }
+                }
+              }
+            }
+
+            await fetch("/api/teaching-classrooms", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                ...(authSess?.access_token
+                  ? { Authorization: `Bearer ${authSess.access_token}` }
+                  : {}),
+              },
+              body: JSON.stringify({
+                action: "save_config",
+                config: { ...savedCfg, periodClassroomMap: nextPeriodMap },
+              }),
+            });
+
+            setFeedback({
+              type: "ok",
+              text: `Saved ${savedCfg.classrooms.length} Teaching Classrooms & synced Teaching Session periods.`,
+            });
+            await loadAllBaseData();
+          }}
+          onClose={() => setClassroomsOpen(false)}
         />
       )}
     </div>

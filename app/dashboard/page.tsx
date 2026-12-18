@@ -42,6 +42,11 @@ import {
   formatIstDateTime12h,
   formatTimeRange12h,
 } from "@/lib/dateTime";
+import {
+  createEmptyTeachingClassroomsConfig,
+  getPeriodCustomRosterIds,
+  type TeachingClassroomsConfig,
+} from "@/lib/teachingClassrooms";
 
 const statusStyle: Record<string, string> = {
   approved: "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -83,6 +88,7 @@ export default function Dashboard() {
     assignedStudents: any[];
     sickStudents: any[];
     markedCount: number;
+    teachingConfig: TeachingClassroomsConfig;
   }>({
     periods: [],
     specialSessions: [],
@@ -90,6 +96,7 @@ export default function Dashboard() {
     assignedStudents: [],
     sickStudents: [],
     markedCount: 0,
+    teachingConfig: createEmptyTeachingClassroomsConfig(),
   });
   const [invigilatorData, setInvigilatorData] = useState<{
     halls: any[];
@@ -196,7 +203,7 @@ export default function Dashboard() {
       }
 
       if (isTeacher && profile?.id) {
-        const [{ data: per }, { data: tm }, { data: spSess }, { data: stu }, { count: markedCnt }] =
+        const [{ data: per }, { data: tm }, { data: spSess }, { data: stu }, { count: markedCnt }, { data: { session: authSess } }] =
           await Promise.all([
             supabase
               .from("camp_periods")
@@ -219,7 +226,23 @@ export default function Dashboard() {
               .from("attendance_records")
               .select("*", { count: "exact", head: true })
               .eq("marked_by", profile.id),
+            supabase.auth.getSession(),
           ]);
+
+        let teachingCfg = createEmptyTeachingClassroomsConfig();
+        if (authSess?.access_token) {
+          try {
+            const tcRes = await fetch("/api/teaching-classrooms", {
+              headers: { Authorization: `Bearer ${authSess.access_token}` },
+            });
+            if (tcRes.ok) {
+              const tcJson = await tcRes.json();
+              if (tcJson?.config) teachingCfg = tcJson.config;
+            }
+          } catch {
+            // Keep default config
+          }
+        }
 
         const allTeams = tm || [];
         const myMentoredIds = new Set(
@@ -237,10 +260,15 @@ export default function Dashboard() {
         );
 
         const assignedTeamIds = new Set<string>(myMentoredIds);
+        const assignedClassroomStudentIds = new Set<string>();
         let hasJointClass = false;
         myPeriods.forEach((p: any) => {
-          if (p.team_id) assignedTeamIds.add(p.team_id);
-          else if (
+          const customRoster = getPeriodCustomRosterIds(p.id, teachingCfg);
+          if (customRoster.studentIds !== null) {
+            customRoster.studentIds.forEach((sid) => assignedClassroomStudentIds.add(sid));
+          } else if (p.team_id) {
+            assignedTeamIds.add(p.team_id);
+          } else if (
             p.is_joint &&
             (p.teacher_id === profile.id ||
               (Array.isArray(p.teacher_ids) && p.teacher_ids.includes(profile.id)))
@@ -251,6 +279,7 @@ export default function Dashboard() {
 
         const assignedTeams = allTeams.filter((t: any) => assignedTeamIds.has(t.id));
         const assignedStudents = (stu || []).filter((st: any) => {
+          if (assignedClassroomStudentIds.has(st.id)) return true;
           if (st.team_id && assignedTeamIds.has(st.team_id)) return true;
           if (hasJointClass && st.arrived) return true;
           return false;
@@ -264,6 +293,7 @@ export default function Dashboard() {
           assignedStudents,
           sickStudents,
           markedCount: markedCnt || 0,
+          teachingConfig: teachingCfg,
         });
         setLoading(false);
         return;
@@ -1458,17 +1488,24 @@ export default function Dashboard() {
             <div className="divide-y divide-[#eef2ef]">
               {teacherData.periods.map((p) => {
                 const tm = p.team_id ? teamById.get(p.team_id) : null;
+                const cls = getPeriodCustomRosterIds(p.id, teacherData.teachingConfig).classroom;
                 return (
                   <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
                     <div className="min-w-0">
-                      <div className="font-bold text-sm text-slate-900">
+                      <div className="font-bold text-sm text-slate-900 uppercase">
                         {p.subject && p.subject !== p.period_name
                           ? `${p.period_name} · ${p.subject}`
                           : p.period_name}
                       </div>
                       <div className="mt-1 text-xs text-slate-500 font-mono">
                         {formatDateDmy(p.period_date)} · {formatTimeRange12h(p.start_time, p.end_time)} IST
-                        {tm ? ` · ${tm.code} ${tm.name}` : p.is_joint ? " · Joint Session" : ""}
+                        {cls
+                          ? ` · ${cls.code} ${cls.name} (MIXED)`
+                          : tm
+                          ? ` · ${tm.code} ${tm.name}`
+                          : p.is_joint
+                          ? " · JOINT SESSION"
+                          : ""}
                         {p.venue ? ` · ${p.venue}` : ""}
                       </div>
                     </div>

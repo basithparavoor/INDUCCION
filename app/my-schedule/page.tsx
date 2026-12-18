@@ -14,6 +14,11 @@ import {
   formatTimeRange12h,
 } from "@/lib/dateTime";
 import {
+  createEmptyTeachingClassroomsConfig,
+  getPeriodCustomRosterIds,
+  type TeachingClassroomsConfig,
+} from "@/lib/teachingClassrooms";
+import {
   BriefcaseBusiness,
   CalendarDays,
   Clock,
@@ -141,6 +146,9 @@ export default function MyScheduleAndDutiesPage() {
   const [teams, setTeams] = useState<any[]>([]);
   const [allPeriods, setAllPeriods] = useState<any[]>([]);
   const [periods, setPeriods] = useState<any[]>([]);
+  const [teachingConfig, setTeachingConfig] = useState<TeachingClassroomsConfig>(
+    createEmptyTeachingClassroomsConfig
+  );
   const [counterSessions, setCounterSessions] = useState<any[]>([]);
   const [monitorSessions, setMonitorSessions] = useState<any[]>([]);
   const [morningWalkSessions, setMorningWalkSessions] = useState<any[]>([]);
@@ -263,6 +271,22 @@ export default function MyScheduleAndDutiesPage() {
     setHalls(hl || []);
     setDesks(dk || []);
     setMyMarks(att || []);
+    try {
+      const {
+        data: { session: s },
+      } = await supabase.auth.getSession();
+      if (s?.access_token) {
+        const tcRes = await fetch("/api/teaching-classrooms", {
+          headers: { Authorization: `Bearer ${s.access_token}` },
+        });
+        if (tcRes.ok) {
+          const tcJson = await tcRes.json();
+          if (tcJson?.config) setTeachingConfig(tcJson.config);
+        }
+      }
+    } catch {
+      // Ignore
+    }
     setLoading(false);
   };
 
@@ -726,6 +750,7 @@ export default function MyScheduleAndDutiesPage() {
         <div className="divide-y divide-[#eef2ef]">
           {periods.map((p) => {
             const tm = p.team_id ? teamMap.get(p.team_id) : null;
+            const cls = getPeriodCustomRosterIds(p.id, teachingConfig).classroom;
             const isAssignedTeacher =
               p.teacher_id === effectiveUserId ||
               (Array.isArray(p.teacher_ids) && p.teacher_ids.includes(effectiveUserId));
@@ -737,14 +762,16 @@ export default function MyScheduleAndDutiesPage() {
               >
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold text-sm text-slate-900">
+                    <span className="font-bold text-sm text-slate-900 uppercase">
                       {p.subject && p.subject !== p.period_name
                         ? `${p.period_name} · ${p.subject}`
                         : p.period_name}
                     </span>
-                    <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-[11px] font-semibold text-forest">
+                    <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-[11px] font-bold uppercase text-forest">
                       {p.is_joint
                         ? "Joint Session · All Teams"
+                        : cls
+                        ? `${cls.code} · ${cls.name} (Mixed)`
                         : tm
                         ? `${tm.code} · ${tm.name}`
                         : "All Mentored Teams"}
