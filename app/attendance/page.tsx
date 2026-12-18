@@ -588,14 +588,50 @@ export default function Attendance() {
     if (error) {
       setFeedback({ type: "err", text: error.message });
       loadAllBaseData();
-    } else {
-      setFeedback({
-        type: "ok",
-        text: nextArrived
-          ? `${studentName || "Student"} checked in as Arrived at camp.`
-          : `Arrival check-in removed for ${studentName || "student"}.`,
-      });
+      return;
     }
+
+    let assignedTeamText = "";
+    if (nextArrived) {
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        if (session?.access_token) {
+          const res = await fetch("/api/checkin/auto-assign", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${session.access_token}`,
+            },
+            body: JSON.stringify({ studentIds: [id] }),
+          });
+          if (res.ok) {
+            const json = await res.json();
+            const updatedSt = Array.isArray(json.students) ? json.students[0] : null;
+            if (updatedSt) {
+              setStudents((prev) =>
+                prev.map((st) => (st.id === id ? { ...st, ...updatedSt } : st))
+              );
+              const tm = updatedSt.team_id ? teamMap.get(updatedSt.team_id) : null;
+              if (tm) assignedTeamText = ` · Team: ${tm.code} — ${tm.name}`;
+              if (updatedSt.dorm_seat_no) {
+                assignedTeamText += ` · Dorm Seat: ${updatedSt.dorm_seat_no}`;
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore auto-assign network errors; arrival mark succeeded
+      }
+    }
+
+    setFeedback({
+      type: "ok",
+      text: nextArrived
+        ? `${studentName || "Student"} checked in as Arrived at camp${assignedTeamText}.`
+        : `Arrival check-in removed for ${studentName || "student"}.`,
+    });
   };
 
   const processQrCode = async (rawCode: string): Promise<boolean> => {

@@ -1233,6 +1233,25 @@ export default function Students() {
       is_arrived: isArrived,
     });
     if (!error) {
+      if (isArrived) {
+        try {
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+          if (session?.access_token) {
+            await fetch("/api/checkin/auto-assign", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${session.access_token}`,
+              },
+              body: JSON.stringify({ studentIds: ids }),
+            });
+          }
+        } catch {
+          // Ignore auto-assign network errors; arrival mark succeeded
+        }
+      }
       await reload();
     }
   };

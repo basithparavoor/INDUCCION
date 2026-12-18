@@ -157,10 +157,9 @@ create policy "coord manage announcements" on public.announcements for all to au
 create policy "admin read audit" on public.audit_logs for select to authenticated using(public.has_role(array['super_admin','camp_director']::public.app_role[]));
 create policy "authenticated audit insert" on public.audit_logs for insert to authenticated with check(actor_id=auth.uid());
 
--- Add six starter teams.
+-- Add four starter teams.
 insert into public.teams(name,code) values
-('Team 1','T01'),('Team 2','T02'),('Team 3','T03'),
-('Team 4','T04'),('Team 5','T05'),('Team 6','T06')
+('Team 1','T01'),('Team 2','T02'),('Team 3','T03'),('Team 4','T04')
 on conflict(camp_id,code) do nothing;
 
 -- Ensure authenticated users have table/sequence privileges (enforced by RLS policies above).
@@ -2405,9 +2404,50 @@ $$;
 
 -- Exam Hall Benches, Seats & Classroom Layout Map Configuration
 alter table public.exam_halls add column if not exists bench_count integer not null default 5;
-alter table public.exam_halls add column if not exists seats_per_bench integer not null default 6;
+alter table public.exam_halls add column if not exists seats_per_bench integer not null default 4;
 alter table public.exam_halls add column if not exists benches_per_row integer not null default 2;
 alter table public.exam_halls add column if not exists seating_rule text not null default 'one_per_team';
 
 alter table public.students add column if not exists hall_bench_no integer;
 alter table public.students add column if not exists hall_seat_pos integer;
+
+-- Auto-assign both Dormitory Seat & Team when mark_student_arrival marks students arrived
+create or replace function public.mark_student_arrival(target_ids uuid[], is_arrived boolean default true)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_id uuid;
+begin
+  if not (
+    public.has_role(array['super_admin','camp_director','camp_coordinator','registration']::public.app_role[])
+    or (
+      exists (select 1 from public.profiles p where p.id = auth.uid() and p.active = true and p.role not in ('divisional_head','sub_user'))
+      and (public.has_module_access('attendance','edit') or public.has_module_access('students','edit'))
+    )
+  ) then
+    raise exception 'Permission denied to update camp arrival status';
+  end if;
+
+  update public.students
+  set
+    arrived = is_arrived,
+    arrived_at = case when is_arrived then coalesce(arrived_at, now()) else null end,
+    arrived_by = case when is_arrived then auth.uid() else null end
+  where id = any(target_ids);
+
+  if is_arrived then
+    for v_id in
+      select id from public.students
+      where id = any(target_ids)
+      order by arrived_at asc nulls last, created_at asc
+    loop
+      perform public.auto_assign_dorm_seat(v_id);
+      perform public.auto_assign_student_team(v_id);
+    end loop;
+  end if;
+end;
+$$;
+grant execute on function public.mark_student_arrival(uuid[], boolean) to authenticated;

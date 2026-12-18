@@ -161,7 +161,7 @@ export default function FinalExamsAndVivaPage() {
   const [hCode, setHCode] = useState("");
   const [hName, setHName] = useState("");
   const [hBenchCount, setHBenchCount] = useState("5");
-  const [hSeatsPerBench, setHSeatsPerBench] = useState("6");
+  const [hSeatsPerBench, setHSeatsPerBench] = useState("4");
   const [hBenchesPerRow, setHBenchesPerRow] = useState("2");
   const [hSeatingRule, setHSeatingRule] = useState<HallSeatingRule>("one_per_team");
   const [hCapacity, setHCapacity] = useState("");
@@ -376,7 +376,7 @@ export default function FinalExamsAndVivaPage() {
     const map = new Map<string, HallLayoutConfig>();
     halls.forEach((h) => {
       const hs = students.filter((s) => s.exam_hall_id === h.id);
-      map.set(h.id, resolveHallLayout(h, hs, teams.length || 6));
+      map.set(h.id, resolveHallLayout(h, hs, teams.length || 4));
     });
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -484,13 +484,13 @@ export default function FinalExamsAndVivaPage() {
     if (!activeHall) return null;
     return (
       hallLayoutMap.get(activeHall.id) ||
-      resolveHallLayout(activeHall, [], teams.length || 6)
+      resolveHallLayout(activeHall, [], teams.length || 4)
     );
   }, [activeHall, hallLayoutMap, teams.length]);
 
   const allActiveHallStudents = useMemo(() => {
     if (!selectedHallId) return [];
-    const spb = activeHallLayout?.seatsPerBench || teams.length || 6;
+    const spb = activeHallLayout?.seatsPerBench || teams.length || 4;
     return students
       .filter((s) => s.exam_hall_id === selectedHallId)
       .sort((a, b) => {
@@ -734,7 +734,7 @@ export default function FinalExamsAndVivaPage() {
 
   // Hall CRUD
   const openCreateHall = () => {
-    const defaultSpb = Math.max(2, teams.length || 6);
+    const defaultSpb = Math.max(2, teams.length || 4);
     setEditingHallId(null);
     setHCode(`H0${halls.length + 1}`);
     setHName("");
@@ -753,7 +753,7 @@ export default function FinalExamsAndVivaPage() {
 
   const openEditHall = (h: ExamHall) => {
     const layout =
-      hallLayoutMap.get(h.id) || resolveHallLayout(h, [], teams.length || 6);
+      hallLayoutMap.get(h.id) || resolveHallLayout(h, [], teams.length || 4);
     setEditingHallId(h.id);
     setHCode(h.hall_code);
     setHName(h.hall_name);
@@ -778,7 +778,7 @@ export default function FinalExamsAndVivaPage() {
     setSavingHall(true);
     const invig = hInvigId ? profileMap.get(hInvigId) : null;
     const benchCount = Math.max(1, Number(hBenchCount || 5));
-    const seatsPerBench = Math.max(1, Number(hSeatsPerBench || 6));
+    const seatsPerBench = Math.max(1, Number(hSeatsPerBench || 4));
     const benchesPerRow = Math.max(1, Math.min(4, Number(hBenchesPerRow || 2)));
     const computedCapacity = hCapacity
       ? Math.max(benchCount * seatsPerBench, Number(hCapacity))
@@ -976,7 +976,7 @@ export default function FinalExamsAndVivaPage() {
         const oldPos = student.exam_hall_id
           ? getStudentBenchSeat(
               student,
-              hallLayoutMap.get(student.exam_hall_id)?.seatsPerBench || 6
+              hallLayoutMap.get(student.exam_hall_id)?.seatsPerBench || 4
             )
           : null;
         if (student.exam_hall_id && oldPos) {
@@ -1183,7 +1183,7 @@ export default function FinalExamsAndVivaPage() {
 
         if (newlyAdded.length > 0) {
           const layout =
-            hallLayoutMap.get(h.id) || resolveHallLayout(h, [], teams.length || 6);
+            hallLayoutMap.get(h.id) || resolveHallLayout(h, [], teams.length || 4);
           const remainingExisting = students.filter(
             (s) => s.exam_hall_id === h.id && assignSelectedIds.has(s.id)
           );
@@ -1875,7 +1875,7 @@ export default function FinalExamsAndVivaPage() {
                           teamCodeMap,
                           hallLayoutMap,
                           writtenTitle,
-                          teams.length || 6
+                          teams.length || 4
                         )
                       }
                       className="btn-secondary text-xs"
@@ -1912,7 +1912,7 @@ export default function FinalExamsAndVivaPage() {
               ).length;
               const layout =
                 hallLayoutMap.get(h.id) ||
-                resolveHallLayout(h, seated, teams.length || 6);
+                resolveHallLayout(h, seated, teams.length || 4);
               const totalBenchSeats = layout.benchCount * layout.seatsPerBench;
               const isSelected = selectedHallId === h.id;
               return (
@@ -2040,7 +2040,7 @@ export default function FinalExamsAndVivaPage() {
                           teamCodeMap,
                           hallLayoutMap,
                           writtenTitle,
-                          teams.length || 6
+                          teams.length || 4
                         )
                       }
                       className="btn-secondary py-2 px-2.5 text-xs"
@@ -2132,7 +2132,7 @@ export default function FinalExamsAndVivaPage() {
                           teamCodeMap,
                           hallLayoutMap,
                           writtenTitle,
-                          teams.length || 6
+                          teams.length || 4
                         )
                       }
                       className="btn-secondary py-2 text-xs"
@@ -3454,7 +3454,7 @@ export default function FinalExamsAndVivaPage() {
                   {halls.map((h) => {
                     const layout =
                       hallLayoutMap.get(h.id) ||
-                      resolveHallLayout(h, [], teams.length || 6);
+                      resolveHallLayout(h, [], teams.length || 4);
                     const cap = layout.benchCount * layout.seatsPerBench;
                     const curCount = students.filter((s) => s.exam_hall_id === h.id).length;
                     const checked = autoHallIds.has(h.id);

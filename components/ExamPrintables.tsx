@@ -537,7 +537,7 @@ export async function exportHallArrangementMapPdf(
   teamCodeMap: Map<string, string>,
   layoutMap?: Map<string, HallLayoutConfig>,
   writtenTitle?: string,
-  defaultTeamsCount = 6
+  defaultTeamsCount = 4
 ) {
   if (!halls.length) return;
   const brand = getCampBrand();

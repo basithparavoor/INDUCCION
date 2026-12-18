@@ -296,23 +296,49 @@ export default function ArrivalFeeCounterPage() {
   }, [students]);
 
   const ensureAutoTeamFallback = async (updatedStudent: any) => {
-    if (!updatedStudent?.arrived || updatedStudent?.team_id || !teams.length) {
-      return updatedStudent;
+    if (!updatedStudent?.arrived) return updatedStudent;
+    if (updatedStudent.team_id && updatedStudent.dorm_seat_no) return updatedStudent;
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (session?.access_token) {
+        const res = await fetch("/api/checkin/auto-assign", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ studentIds: [updatedStudent.id] }),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (Array.isArray(json.students) && json.students[0]) {
+            return json.students[0];
+          }
+        }
+      }
+    } catch {
+      // Fallback below
     }
-    const target = teams.find((t) => {
-      const cap = Number.isFinite(Number(t.max_capacity)) ? Number(t.max_capacity) : 20;
-      const cur = teamMemberCounts.get(t.id) || 0;
-      return cur < cap;
-    });
-    if (!target) return updatedStudent;
-    const { data, error } = await supabase
-      .from("students")
-      .update({ team_id: target.id })
-      .eq("id", updatedStudent.id)
-      .select("*")
-      .single();
-    if (!error && data) return data;
-    return { ...updatedStudent, team_id: target.id };
+    if (!updatedStudent.team_id && teams.length) {
+      const target = teams.find((t) => {
+        const cap = Number.isFinite(Number(t.max_capacity)) ? Number(t.max_capacity) : 20;
+        const cur = teamMemberCounts.get(t.id) || 0;
+        return cur < cap;
+      });
+      if (target) {
+        const { data, error } = await supabase
+          .from("students")
+          .update({ team_id: target.id })
+          .eq("id", updatedStudent.id)
+          .select("*")
+          .single();
+        if (!error && data) return data;
+        return { ...updatedStudent, team_id: target.id };
+      }
+    }
+    return updatedStudent;
   };
 
   const divisionOptions = useMemo(() => {

@@ -32,6 +32,7 @@ import {
 } from "recharts";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
+import { TeachingModulesPortal } from "@/components/TeachingModulesPortal";
 import {
   buildAnalyticsFromStudents,
   studentBelongsToUserScope,
@@ -1612,6 +1613,9 @@ export default function Dashboard() {
             </div>
           </div>
         </div>
+
+        {/* Teaching Modules & Materials (Preview & Download inside Teacher Portal) */}
+        <TeachingModulesPortal compact />
       </div>
     );
   }

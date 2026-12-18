@@ -40,6 +40,7 @@ import {
   Building2,
   ClipboardCheck,
   UsersRound,
+  BookOpen,
 } from "lucide-react";
 
 const NON_TEACHING_PRESETS = [
@@ -1527,6 +1528,9 @@ export default function Schedule() {
               </button>
               <Link href="/attendance?tab=periods" className="btn-secondary">
                 <Layers size={15} /> Periods &amp; Teachers <ArrowUpRight size={14} />
+              </Link>
+              <Link href="/modules" className="btn-secondary">
+                <BookOpen size={15} /> Teaching Modules <ArrowUpRight size={14} />
               </Link>
             </>
           )}

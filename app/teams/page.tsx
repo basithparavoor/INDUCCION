@@ -337,7 +337,7 @@ export default function Teams() {
       return;
     }
 
-    // Fallback sequential auto-assignment if SQL RPC isn't installed yet
+    // Try server API first so capacity and locking work cleanly even before DDL
     const pending = students.filter((s) => s.arrived && !s.team_id);
     if (!pending.length) {
       setAutoAssigning(false);
@@ -345,6 +345,39 @@ export default function Teams() {
       return;
     }
 
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (session?.access_token) {
+        const res = await fetch("/api/checkin/auto-assign", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ studentIds: pending.map((s) => s.id) }),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const assignedNow = (json.students || []).filter((s: any) => Boolean(s.team_id)).length;
+          setAutoAssigning(false);
+          setFeedback({
+            type: "ok",
+            text:
+              assignedNow > 0
+                ? `Auto-assigned ${assignedNow} arrived student${assignedNow === 1 ? "" : "s"} sequentially into teams.${json.teamFull ? " Remaining students could not fit because all teams reached capacity." : ""}`
+                : "All teams are currently at full capacity.",
+          });
+          await loadData();
+          return;
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+
+    // Direct sequential auto-assignment fallback
     const counts = new Map<string, number>();
     teams.forEach((t) => counts.set(t.id, (membersByTeam.get(t.id) || []).length));
     let assignedCnt = 0;

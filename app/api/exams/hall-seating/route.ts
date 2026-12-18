@@ -165,7 +165,7 @@ export async function POST(req: NextRequest) {
     const extendedPayload = {
       ...basePayload,
       bench_count: Math.max(1, Number(body.bench_count || 5)),
-      seats_per_bench: Math.max(1, Number(body.seats_per_bench || 6)),
+      seats_per_bench: Math.max(1, Number(body.seats_per_bench || 4)),
       benches_per_row: Math.max(1, Number(body.benches_per_row || 2)),
       seating_rule: body.seating_rule === "sequential" ? "sequential" : "one_per_team",
     };

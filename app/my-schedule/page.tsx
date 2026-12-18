@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
+import { TeachingModulesPortal } from "@/components/TeachingModulesPortal";
 import { resolvePermissions } from "@/lib/permissions";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import {
@@ -990,6 +991,12 @@ export default function MyScheduleAndDutiesPage() {
           </div>
         </div>
       </div>
+
+      {/* Teaching Modules & Materials */}
+      {effectiveUser?.role !== "invigilator" &&
+        effectiveUser?.role !== "viva_desk" && (
+          <TeachingModulesPortal compact />
+        )}
 
       {/* Recent Attendance Taken by Me — Grouped by Date, Time & Period/Session */}
       <div className="card overflow-hidden">

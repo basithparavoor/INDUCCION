@@ -31,6 +31,7 @@ import {
   HeartPulse,
   Building2,
   Eye,
+  BookOpen,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -74,6 +75,13 @@ const navGroups: {
       { label: "Final Exams & Viva", href: "/exams", mod: "exams", icon: GraduationCap },
       { label: "TGCIS Campuses", href: "/campuses", mod: "campuses", icon: Building2 },
       { label: "Teams & Volunteers", href: "/teams", mod: "teams", icon: UsersRound },
+      {
+        label: "Teaching Modules",
+        href: "/modules",
+        mod: "my_schedule",
+        excludeRoles: ["divisional_head", "sub_user", "invigilator", "viva_desk"],
+        icon: BookOpen,
+      },
     ],
   },
   {
@@ -111,6 +119,10 @@ const pageTitles: Record<string, { title: string; subtitle: string }> = {
   "/campuses": { title: "TGCIS Campuses & Allotment", subtitle: "Manage campuses, max seats, passed students & per-campus lists" },
   "/teams": { title: "Teams & Houses", subtitle: "Team structure & mentorship" },
   "/schedule": { title: "Programme Schedule", subtitle: "Sessions, venues & leads" },
+  "/modules": {
+    title: "Teaching Modules",
+    subtitle: "Study materials, PDFs & Google Drive previews for teachers",
+  },
   "/dormitories": { title: "Dormitories & Seats", subtitle: "Rooms, seat numbering & arrival auto-allocation" },
   "/sick-bay": { title: "Sick Bay & Student Health", subtitle: "Track sick students, medical reasons, mentor monitoring & recovery" },
   "/staff": { title: "Staff & Duties", subtitle: "Departments & shift assignments" },

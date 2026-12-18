@@ -15,7 +15,7 @@ export function formatHallSeatLabel(benchNo: number, seatPos: number): string {
 
 export function parseHallSeatNo(
   seatNo: string | null | undefined,
-  fallbackSeatsPerBench = 6
+  fallbackSeatsPerBench = 4
 ): { bench: number; seat: number } | null {
   if (!seatNo) return null;
   const m = String(seatNo).trim().match(/B(\d+)-S(\d+)/i);
@@ -36,7 +36,7 @@ export function parseHallSeatNo(
 
 export function getStudentBenchSeat(
   student: any,
-  seatsPerBench = 6
+  seatsPerBench = 4
 ): { bench: number; seat: number } | null {
   if (
     typeof student?.hall_bench_no === "number" &&
@@ -76,7 +76,7 @@ export function resolveHallLayout(
   defaultTeamsCount: number
 ): HallLayoutConfig {
   const local = loadLocalHallLayouts()[hall?.id] || {};
-  const fallbackSpb = Math.max(2, defaultTeamsCount || 6);
+  const fallbackSpb = Math.max(2, defaultTeamsCount || 4);
 
   let maxBench = 0;
   let maxSeat = 0;
