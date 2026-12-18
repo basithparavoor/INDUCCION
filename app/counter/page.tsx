@@ -585,12 +585,12 @@ export default function ArrivalFeeCounterPage() {
     }
 
     const studentUpdates = {
-      full_name: fName.trim(),
+      full_name: fName.trim().toUpperCase(),
       dob: fDob || "",
-      gender: fGender || "",
-      class_grade: fGrade || "",
-      institution: fInstitution.trim(),
-      parent_name: fParentName.trim(),
+      gender: fGender ? fGender.toUpperCase() : "",
+      class_grade: fGrade ? fGrade.toUpperCase() : "",
+      institution: fInstitution.trim().toUpperCase(),
+      parent_name: fParentName.trim().toUpperCase(),
       parent_phone: fParentPhone.trim(),
       emergency_phone: fEmergencyPhone.trim(),
       division: fDivision.trim(),
@@ -1161,7 +1161,7 @@ export default function ArrivalFeeCounterPage() {
             <div key={st.id} className="p-4 space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="font-bold text-sm text-slate-900 break-words">
+                  <div className="font-bold text-sm text-slate-900 break-words uppercase">
                     {st.full_name}
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -1304,12 +1304,12 @@ export default function ArrivalFeeCounterPage() {
                     </span>
                   </td>
                   <td>
-                    <div className="font-semibold text-slate-900">{st.full_name}</div>
-                    <div className="text-xs text-slate-400">
+                    <div className="font-semibold text-slate-900 uppercase">{st.full_name}</div>
+                    <div className="text-xs text-slate-400 uppercase">
                       {[st.gender, st.class_grade].filter(Boolean).join(" · ") || "Incomplete"}
                     </div>
                   </td>
-                  <td className="text-xs text-slate-600">
+                  <td className="text-xs text-slate-600 uppercase">
                     <div>{st.division || "—"}</div>
                     {st.zone && <div className="text-slate-400">{st.zone}</div>}
                   </td>
@@ -1472,9 +1472,9 @@ export default function ArrivalFeeCounterPage() {
                     Student Full Name <span className="text-red-500">*</span>
                     <input
                       required
-                      className="input mt-1"
+                      className="input mt-1 uppercase"
                       value={fName}
-                      onChange={(e) => setFName(e.target.value)}
+                      onChange={(e) => setFName(e.target.value.toUpperCase())}
                     />
                   </label>
 
@@ -1517,18 +1517,18 @@ export default function ArrivalFeeCounterPage() {
                   <label className="block text-xs font-semibold text-slate-700">
                     Current Institution
                     <input
-                      className="input mt-1"
+                      className="input mt-1 uppercase"
                       value={fInstitution}
-                      onChange={(e) => setFInstitution(e.target.value)}
+                      onChange={(e) => setFInstitution(e.target.value.toUpperCase())}
                     />
                   </label>
 
                   <label className="block text-xs font-semibold text-slate-700">
                     Parent Name
                     <input
-                      className="input mt-1"
+                      className="input mt-1 uppercase"
                       value={fParentName}
-                      onChange={(e) => setFParentName(e.target.value)}
+                      onChange={(e) => setFParentName(e.target.value.toUpperCase())}
                     />
                   </label>
 

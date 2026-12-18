@@ -160,7 +160,7 @@ export async function exportStudentFormsPdf(
     doc.setTextColor(15, 23, 42);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(14);
-    const nameLines = doc.splitTextToSize(String(st.full_name || "—"), contentW - 48);
+    const nameLines = doc.splitTextToSize(String(st.full_name || "—").toUpperCase(), contentW - 48);
     doc.text(nameLines.slice(0, 2), marginX + 5, topY + 14.5);
 
     // Registration ID badge
@@ -256,24 +256,24 @@ export async function exportStudentFormsPdf(
     };
 
     drawSection("1. Personal & Academic Particulars", [
-      { label: "Registration ID", value: st.registration_no || "—" },
-      { label: "Student Full Name", value: st.full_name || "—" },
-      { label: "Date of Birth", value: st.dob ? formatDateDmy(st.dob) : "—" },
-      { label: "Age", value: calcAgeText(st.dob) },
-      { label: "Gender", value: st.gender || "—" },
-      { label: "To Class / Grade", value: st.class_grade || "—" },
-      { label: "Current Institution", value: st.institution || "—", fullWidth: true },
+      { label: "Registration ID", value: String(st.registration_no || "—").toUpperCase() },
+      { label: "Student Full Name", value: String(st.full_name || "—").toUpperCase() },
+      { label: "Date of Birth", value: st.dob ? formatDateDmy(st.dob).toUpperCase() : "—" },
+      { label: "Age", value: calcAgeText(st.dob).toUpperCase() },
+      { label: "Gender", value: String(st.gender || "—").toUpperCase() },
+      { label: "To Class / Grade", value: String(st.class_grade || "—").toUpperCase() },
+      { label: "Current Institution", value: String(st.institution || "—").toUpperCase(), fullWidth: true },
     ]);
 
     drawSection("2. Parent / Guardian & Geographical Details", [
-      { label: "Parent / Guardian Name", value: st.parent_name || "—" },
-      { label: "Parent Mobile", value: st.parent_phone || "—" },
-      { label: "Emergency Contact", value: st.emergency_phone || "—" },
-      { label: "Division", value: st.division || "—" },
-      { label: "Zone", value: st.zone || "—" },
+      { label: "Parent / Guardian Name", value: String(st.parent_name || "—").toUpperCase() },
+      { label: "Parent Mobile", value: String(st.parent_phone || "—").toUpperCase() },
+      { label: "Emergency Contact", value: String(st.emergency_phone || "—").toUpperCase() },
+      { label: "Division", value: String(st.division || "—").toUpperCase() },
+      { label: "Zone", value: String(st.zone || "—").toUpperCase() },
       {
         label: "Registered By",
-        value: st.registered_by ? registrarMap.get(st.registered_by) || "Authorized Staff" : "—",
+        value: st.registered_by ? String(registrarMap.get(st.registered_by) || "Authorized Staff").toUpperCase() : "—",
       },
     ]);
 
@@ -673,7 +673,7 @@ export async function renderStudentIdCardDataUrl(
   // Student Name
   ctx.fillStyle = "#0F172A";
   ctx.font = `800 ${Math.round(3.15 * u)}px system-ui, -apple-system, sans-serif`;
-  const nameLines = wrapCanvasText(ctx, String(student.full_name || "Student"), trimW - 8 * sx, 2);
+  const nameLines = wrapCanvasText(ctx, String(student.full_name || "STUDENT").toUpperCase(), trimW - 8 * sx, 2);
   nameLines.forEach((ln, idx) => {
     ctx.fillText(ln, ox + trimW / 2, pillY + 9.5 * sy + idx * 3.8 * sy);
   });
@@ -689,12 +689,12 @@ export async function renderStudentIdCardDataUrl(
   ctx.stroke();
 
   const detailPairs: [string, string][] = [
-    ["Division", student.division || "—"],
-    ["Zone", student.zone || "—"],
-    ["Class / Gender", `${student.class_grade || "—"} · ${student.gender || "—"}`],
-    ["Team", teamLabel || "Unassigned"],
-    ...(student.dorm_seat_no ? ([["Dorm Seat", String(student.dorm_seat_no)]] as [string, string][]) : []),
-    ["Contact", student.parent_phone || student.emergency_phone || "—"],
+    ["Division", String(student.division || "—").toUpperCase()],
+    ["Zone", String(student.zone || "—").toUpperCase()],
+    ["Class / Gender", `${String(student.class_grade || "—").toUpperCase()} · ${String(student.gender || "—").toUpperCase()}`],
+    ["Team", String(teamLabel || "UNASSIGNED").toUpperCase()],
+    ...(student.dorm_seat_no ? ([["Dorm Seat", String(student.dorm_seat_no).toUpperCase()]] as [string, string][]) : []),
+    ["Contact", String(student.parent_phone || student.emergency_phone || "—").toUpperCase()],
   ];
 
   const rowStep = Math.min(3.9 * sy, (boxH - 2 * sy) / Math.max(detailPairs.length, 1));
@@ -914,13 +914,13 @@ export function StudentIdCardPreview({
           <div className="inline-block rounded-md border border-emerald-200 bg-mint-soft px-2.5 py-0.5 font-mono text-xs font-bold text-forest">
             {qrValue || "PENDING"}
           </div>
-          <div className="font-bold text-sm text-slate-900 leading-snug break-words">
+          <div className="font-bold text-sm text-slate-900 leading-snug break-words uppercase">
             {student.full_name}
           </div>
         </div>
 
         {/* Structured Details Footer */}
-        <div className="w-full rounded-xl border border-[#e8eeea] bg-[#f8faf9] p-3 text-left text-[11px] text-slate-600 space-y-1 mt-auto">
+        <div className="w-full rounded-xl border border-[#e8eeea] bg-[#f8faf9] p-3 text-left text-[11px] text-slate-600 space-y-1 mt-auto uppercase">
           <div className="flex justify-between gap-2">
             <span className="font-semibold text-slate-500">Division</span>
             <span className="font-medium text-slate-800 truncate">{student.division || "—"}</span>

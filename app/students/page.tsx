@@ -565,6 +565,9 @@ export default function Students() {
         if (val !== "") obj[key] = val;
       });
 
+      if (obj.full_name) obj.full_name = String(obj.full_name).trim().toUpperCase();
+      if (obj.institution) obj.institution = String(obj.institution).trim().toUpperCase();
+      if (obj.parent_name) obj.parent_name = String(obj.parent_name).trim().toUpperCase();
       if (obj.gender) obj.gender = normalizeGender(obj.gender);
       if (obj.class_grade) obj.class_grade = normalizeGrade(obj.class_grade);
 
@@ -661,37 +664,39 @@ export default function Students() {
     );
   }
 
+  const up = (v: any) => (v !== null && v !== undefined && v !== "" ? String(v).toUpperCase() : "");
+
   const columns: ModuleColumn[] = [
-    { key: "registration_no", label: "Registration ID" },
-    { key: "full_name", label: "Student Full Name" },
+    { key: "registration_no", label: "Registration ID", format: up },
+    { key: "full_name", label: "Student Full Name", format: up },
     {
       key: "dob",
       label: "Date of Birth",
       defaultVisible: false,
-      format: (v: any) => (v ? formatDateDmy(v) : ""),
+      format: (v: any) => (v ? formatDateDmy(v).toUpperCase() : ""),
     },
     {
       key: "age_calc",
       label: "Age",
       defaultVisible: false,
-      format: (_v, row) => calcAge(row?.dob),
+      format: (_v, row) => calcAge(row?.dob).toUpperCase(),
     },
-    { key: "gender", label: "Gender" },
-    { key: "class_grade", label: "Class / Grade" },
-    { key: "institution", label: "Current Institution", defaultVisible: false },
-    { key: "parent_name", label: "Parent Name", defaultVisible: false },
-    { key: "parent_phone", label: "Parent Mobile" },
-    { key: "emergency_phone", label: "Emergency Contact", defaultVisible: false },
+    { key: "gender", label: "Gender", format: up },
+    { key: "class_grade", label: "Class / Grade", format: up },
+    { key: "institution", label: "Current Institution", defaultVisible: false, format: up },
+    { key: "parent_name", label: "Parent Name", defaultVisible: false, format: up },
+    { key: "parent_phone", label: "Parent Mobile", format: up },
+    { key: "emergency_phone", label: "Emergency Contact", defaultVisible: false, format: up },
     ...(isCentralAdmin
       ? [
           { key: "arrived", label: "Camp Arrival" },
-          { key: "dorm_seat_no", label: "Dorm Seat", defaultVisible: true },
+          { key: "dorm_seat_no", label: "Dorm Seat", defaultVisible: true, format: up },
           {
             key: "dormitory_id",
             label: "Dormitory Room",
             defaultVisible: false,
             format: (v: any) =>
-              dorms.find((d) => d.id === v)?.room_name || (v ? String(v) : ""),
+              up(dorms.find((d) => d.id === v)?.room_name || (v ? String(v) : "")),
           },
           { key: "exam_status", label: "Entrance Exam", defaultVisible: true },
           {
@@ -699,59 +704,59 @@ export default function Students() {
             label: "Health Status",
             defaultVisible: false,
             format: (v: any, r: any) =>
-              v ? `Sick (${r.sick_reason || "Rest"})` : "Fit / Active",
+              v ? `SICK (${up(r.sick_reason || "REST")})` : "FIT / ACTIVE",
           },
-          { key: "sick_reason", label: "Sick Reason", defaultVisible: false },
+          { key: "sick_reason", label: "Sick Reason", defaultVisible: false, format: up },
           { key: "archived", label: "Archive State", defaultVisible: false },
-          { key: "division", label: "Division", defaultVisible: false },
-          { key: "zone", label: "Zone", defaultVisible: false },
+          { key: "division", label: "Division", defaultVisible: false, format: up },
+          { key: "zone", label: "Zone", defaultVisible: false, format: up },
           {
             key: "team_id",
             label: "Assigned Team",
             defaultVisible: false,
-            format: (v: any) => (v ? teamMap.get(v) || v : ""),
+            format: (v: any) => (v ? up(teamMap.get(v) || v) : ""),
           },
           {
             key: "registered_by",
             label: "Registered By",
             defaultVisible: false,
-            format: (v: any) => (v ? registrarNames.get(v) || v : ""),
+            format: (v: any) => (v ? up(registrarNames.get(v) || v) : ""),
           },
           {
             key: "created_at",
             label: "Registered At",
             defaultVisible: false,
-            format: (v: any) => (v ? formatIstDateTime12h(v) : ""),
+            format: (v: any) => (v ? formatIstDateTime12h(v).toUpperCase() : ""),
           },
           {
             key: "updated_at",
             label: "Last Edited At",
             defaultVisible: false,
-            format: (v: any) => (v ? formatIstDateTime12h(v) : ""),
+            format: (v: any) => (v ? formatIstDateTime12h(v).toUpperCase() : ""),
           },
           {
             key: "updated_by",
             label: "Last Edited By",
             defaultVisible: false,
-            format: (v: any) => (v ? registrarNames.get(v) || v : ""),
+            format: (v: any) => (v ? up(registrarNames.get(v) || v) : ""),
           },
           {
             key: "arrived_at",
             label: "Check-In Time",
             defaultVisible: false,
-            format: (v: any) => (v ? formatIstDateTime12h(v) : ""),
+            format: (v: any) => (v ? formatIstDateTime12h(v).toUpperCase() : ""),
           },
           {
             key: "result_published",
             label: "Result Status",
             defaultVisible: false,
-            format: (v: any) => (v ? "Published" : "Unpublished"),
+            format: (v: any) => (v ? "PUBLISHED" : "UNPUBLISHED"),
           },
           {
             key: "eligibility_status",
             label: "Eligibility",
             defaultVisible: false,
-            format: (v: any) => (v ? String(v).replaceAll("_", " ") : "pending"),
+            format: (v: any) => (v ? String(v).replaceAll("_", " ").toUpperCase() : "PENDING"),
           },
           {
             key: "final_pass_status",
@@ -763,34 +768,34 @@ export default function Students() {
             key: "assigned_campus_id",
             label: "TGCIS Campus",
             defaultVisible: false,
-            format: (v: any) => (v ? campusMap.get(v) || "Assigned" : "—"),
+            format: (v: any) => (v ? up(campusMap.get(v) || "ASSIGNED") : "—"),
           },
         ]
       : isDivHead || isSubUser
       ? [
           ...(isDivHead
             ? [
-                { key: "zone", label: "Zone" },
+                { key: "zone", label: "Zone", format: up },
               ]
             : []),
           {
             key: "registered_by",
             label: "Registered By",
             defaultVisible: isDivHead,
-            format: (v: any) => (v ? registrarNames.get(v) || v : ""),
+            format: (v: any) => (v ? up(registrarNames.get(v) || v) : ""),
           },
           {
             key: "result_published",
             label: "Result",
             defaultVisible: true,
-            format: (v: any) => (v ? "Published" : "Pending"),
+            format: (v: any) => (v ? "PUBLISHED" : "PENDING"),
           },
           {
             key: "eligibility_status",
             label: "Eligibility",
             defaultVisible: true,
             format: (v: any, r: any) =>
-              r?.result_published ? String(v || "pending").replaceAll("_", " ") : "—",
+              r?.result_published ? String(v || "pending").replaceAll("_", " ").toUpperCase() : "—",
           },
           {
             key: "written_exam_marks",
@@ -862,7 +867,7 @@ export default function Students() {
       omitFromPayload: true,
       placeholder: "Auto-generated (IND26-Bxxxx / IND26-Gxxxx)",
     },
-    { key: "full_name", label: "Student full name", required: true },
+    { key: "full_name", label: "Student full name", required: true, uppercase: true },
     { key: "dob", label: "Date of birth", type: "date", required: true },
     {
       key: "age_calc",
@@ -891,8 +896,8 @@ export default function Students() {
         { value: "8TH", label: "8TH" },
       ],
     },
-    { key: "institution", label: "Current institution", required: true },
-    { key: "parent_name", label: "Parent name", required: true },
+    { key: "institution", label: "Current institution", required: true, uppercase: true },
+    { key: "parent_name", label: "Parent name", required: true, uppercase: true },
     { key: "parent_phone", label: "Parent mobile", required: true },
     { key: "emergency_phone", label: "Emergency contact", required: true },
     ...(isDivHead

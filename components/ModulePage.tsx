@@ -49,6 +49,7 @@ export type ModuleField = {
   readOnly?: boolean;
   editOnly?: boolean;
   omitFromPayload?: boolean;
+  uppercase?: boolean;
   placeholder?: string;
   options?: { value: string; label: string }[];
   getOptions?: (form: Record<string, any>) => { value: string; label: string }[];
@@ -381,15 +382,17 @@ export default function ModulePage({
       if (f.omitFromPayload || f.readOnly) continue;
       if (modalMode === "create" && f.editOnly) continue;
       const raw = form[f.key];
+      const normalized =
+        f.uppercase && typeof raw === "string" ? raw.trim().toUpperCase() : raw;
       if (modalMode === "create") {
-        if (raw === undefined || raw === "") continue;
-        payload[f.key] = f.type === "number" ? Number(raw) : raw;
+        if (normalized === undefined || normalized === "") continue;
+        payload[f.key] = f.type === "number" ? Number(normalized) : normalized;
       } else {
-        if (raw === undefined || raw === "") {
+        if (normalized === undefined || normalized === "") {
           if (f.disabled) continue;
           payload[f.key] = f.type === "number" ? 0 : null;
         } else {
-          payload[f.key] = f.type === "number" ? Number(raw) : raw;
+          payload[f.key] = f.type === "number" ? Number(normalized) : normalized;
         }
       }
     }
@@ -1229,26 +1232,36 @@ export default function ModulePage({
                     ) : f.type === "textarea" ? (
                       <textarea
                         rows={3}
-                        className="input mt-1.5"
+                        className={`input mt-1.5 ${f.uppercase ? "uppercase" : ""}`}
                         required={f.required}
                         disabled={f.disabled}
                         readOnly={f.readOnly}
                         placeholder={f.placeholder}
                         value={form[f.key] ?? ""}
-                        onChange={(e) => updateFormField(f.key, e.target.value)}
+                        onChange={(e) =>
+                          updateFormField(
+                            f.key,
+                            f.uppercase ? e.target.value.toUpperCase() : e.target.value
+                          )
+                        }
                       />
                     ) : (
                       <input
                         className={`input mt-1.5 ${
                           f.readOnly ? "bg-slate-50 text-slate-600 cursor-not-allowed" : ""
-                        }`}
+                        } ${f.uppercase ? "uppercase" : ""}`}
                         type={f.type || "text"}
                         required={f.required}
                         disabled={f.disabled}
                         readOnly={f.readOnly}
                         placeholder={f.placeholder}
                         value={form[f.key] ?? ""}
-                        onChange={(e) => updateFormField(f.key, e.target.value)}
+                        onChange={(e) =>
+                          updateFormField(
+                            f.key,
+                            f.uppercase ? e.target.value.toUpperCase() : e.target.value
+                          )
+                        }
                       />
                     )}
                   </label>

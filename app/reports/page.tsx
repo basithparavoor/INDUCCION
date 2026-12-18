@@ -208,19 +208,19 @@ export default function Reports() {
   const g8Count = filteredStudents.filter((s) => s.class_grade === "8TH").length;
 
   const studentCols: ExportColumn[] = [
-    { key: "registration_no", label: "Registration ID" },
-    { key: "full_name", label: "Full Name" },
-    { key: "dob", label: "Date of Birth", format: (v) => (v ? formatDateDmy(v) : "") },
-    { key: "age_calc", label: "Age" },
-    { key: "gender", label: "Gender" },
-    { key: "class_grade", label: "To Class / Grade" },
-    { key: "institution", label: "Current Institution" },
-    { key: "parent_name", label: "Parent Name" },
+    { key: "registration_no", label: "Registration ID", format: (v) => (v ? String(v).toUpperCase() : "—") },
+    { key: "full_name", label: "Full Name", format: (v) => (v ? String(v).toUpperCase() : "—") },
+    { key: "dob", label: "Date of Birth", format: (v) => (v ? formatDateDmy(v).toUpperCase() : "") },
+    { key: "age_calc", label: "Age", format: (v) => (v ? String(v).toUpperCase() : "") },
+    { key: "gender", label: "Gender", format: (v) => (v ? String(v).toUpperCase() : "") },
+    { key: "class_grade", label: "To Class / Grade", format: (v) => (v ? String(v).toUpperCase() : "") },
+    { key: "institution", label: "Current Institution", format: (v) => (v ? String(v).toUpperCase() : "") },
+    { key: "parent_name", label: "Parent Name", format: (v) => (v ? String(v).toUpperCase() : "") },
     { key: "parent_phone", label: "Parent Mobile" },
     { key: "emergency_phone", label: "Emergency Contact" },
-    ...(isScoped ? [{ key: "zone", label: "Zone" }] : [
-      { key: "division", label: "Division" },
-      { key: "zone", label: "Zone" },
+    ...(isScoped ? [{ key: "zone", label: "Zone", format: (v: any) => (v ? String(v).toUpperCase() : "") }] : [
+      { key: "division", label: "Division", format: (v: any) => (v ? String(v).toUpperCase() : "") },
+      { key: "zone", label: "Zone", format: (v: any) => (v ? String(v).toUpperCase() : "") },
     ]),
   ];
 
