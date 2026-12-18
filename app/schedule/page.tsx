@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { resolvePermissions } from "@/lib/permissions";
 import { exportRowsToCsv, exportRowsToPdf } from "@/lib/export";
+import { formatDateDmy, formatTime12h } from "@/lib/dateTime";
 import { TablePagination, usePagination } from "@/components/TablePagination";
 import {
   Plus,
@@ -196,8 +197,7 @@ type PeriodSummary = {
 };
 
 function fmtTime(t: string | null | undefined) {
-  if (!t) return "—";
-  return t.slice(0, 5);
+  return formatTime12h(t) || "—";
 }
 
 function isOvernightRange(
@@ -981,14 +981,18 @@ export default function Schedule() {
   }, [dateFilter, typeFilter, search, setSchedulePage]);
 
   const exportCols = [
-    { key: "session_date", label: "Date" },
+    {
+      key: "session_date",
+      label: "Date",
+      format: (v: any) => formatDateDmy(v),
+    },
     { key: "start_time", label: "Start", format: (v: any) => fmtTime(v) },
     {
       key: "end_time",
       label: "End",
       format: (v: any, r: SessionRow) =>
         isOvernightRange(r.start_time, v)
-          ? `${fmtTime(v)} (Next day ${addDaysIso(r.session_date, 1)})`
+          ? `${fmtTime(v)} (Next day ${formatDateDmy(addDaysIso(r.session_date, 1))})`
           : fmtTime(v),
     },
     { key: "title", label: "Session" },
@@ -1255,7 +1259,7 @@ export default function Schedule() {
               <option value="all">All Dates</option>
               {dateOptions.map((d) => (
                 <option key={d} value={d}>
-                  {d}
+                  {formatDateDmy(d)}
                 </option>
               ))}
             </select>
@@ -1293,8 +1297,8 @@ export default function Schedule() {
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
                         {isOvernightRange(s.start_time, s.end_time)
-                          ? `${s.session_date} → ${addDaysIso(s.session_date, 1)} · ${fmtTime(s.start_time)}–${fmtTime(s.end_time)} (+1d)`
-                          : `${s.session_date} · ${fmtTime(s.start_time)}–${fmtTime(s.end_time)}`}
+                          ? `${formatDateDmy(s.session_date)} → ${formatDateDmy(addDaysIso(s.session_date, 1))} · ${fmtTime(s.start_time)}–${fmtTime(s.end_time)} (+1d)`
+                          : `${formatDateDmy(s.session_date)} · ${fmtTime(s.start_time)}–${fmtTime(s.end_time)}`}
                       </span>
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
@@ -1508,10 +1512,10 @@ export default function Schedule() {
                   <tr key={s.id}>
                     <td className="font-mono text-xs whitespace-nowrap">
                       <div className="font-semibold text-slate-800">
-                        {s.session_date}
+                        {formatDateDmy(s.session_date)}
                         {isOvernightRange(s.start_time, s.end_time) && (
                           <span className="ml-1 text-[10px] font-bold text-indigo-600">
-                            → {addDaysIso(s.session_date, 1)}
+                            → {formatDateDmy(addDaysIso(s.session_date, 1))}
                           </span>
                         )}
                       </div>
@@ -2513,8 +2517,8 @@ export default function Schedule() {
                 <div className="flex items-center gap-2 text-slate-700 font-semibold">
                   <Calendar size={14} className="text-forest" />
                   {isOvernightRange(viewingSession.start_time, viewingSession.end_time)
-                    ? `${viewingSession.session_date} ${fmtTime(viewingSession.start_time)} → ${addDaysIso(viewingSession.session_date, 1)} ${fmtTime(viewingSession.end_time)} (Overnight)`
-                    : `${viewingSession.session_date} · ${fmtTime(viewingSession.start_time)}–${fmtTime(viewingSession.end_time)}`}
+                    ? `${formatDateDmy(viewingSession.session_date)} ${fmtTime(viewingSession.start_time)} → ${formatDateDmy(addDaysIso(viewingSession.session_date, 1))} ${fmtTime(viewingSession.end_time)} (Overnight)`
+                    : `${formatDateDmy(viewingSession.session_date)} · ${fmtTime(viewingSession.start_time)}–${fmtTime(viewingSession.end_time)}`}
                 </div>
                 <div>
                   Mode:{" "}

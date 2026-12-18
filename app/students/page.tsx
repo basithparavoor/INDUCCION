@@ -14,6 +14,7 @@ import { StudentTimelinePanel } from "@/components/StudentTimelinePanel";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { studentBelongsToUserScope } from "@/lib/permissions";
+import { formatDateDmy, formatIstDateTime12h } from "@/lib/dateTime";
 import {
   Upload,
   Download,
@@ -644,13 +645,13 @@ export default function Students() {
               {campWindow.registration_start_at && (
                 <div>
                   <span className="font-bold">Opens:</span>{" "}
-                  {new Date(campWindow.registration_start_at).toLocaleString()}
+                  {formatIstDateTime12h(campWindow.registration_start_at)}
                 </div>
               )}
               {campWindow.registration_end_at && (
                 <div>
                   <span className="font-bold">Closes:</span>{" "}
-                  {new Date(campWindow.registration_end_at).toLocaleString()}
+                  {formatIstDateTime12h(campWindow.registration_end_at)}
                 </div>
               )}
             </div>
@@ -663,7 +664,12 @@ export default function Students() {
   const columns: ModuleColumn[] = [
     { key: "registration_no", label: "Registration ID" },
     { key: "full_name", label: "Student Full Name" },
-    { key: "dob", label: "Date of Birth", defaultVisible: false },
+    {
+      key: "dob",
+      label: "Date of Birth",
+      defaultVisible: false,
+      format: (v: any) => (v ? formatDateDmy(v) : ""),
+    },
     {
       key: "age_calc",
       label: "Age",
@@ -715,13 +721,13 @@ export default function Students() {
             key: "created_at",
             label: "Registered At",
             defaultVisible: false,
-            format: (v: any) => (v ? new Date(v).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : ""),
+            format: (v: any) => (v ? formatIstDateTime12h(v) : ""),
           },
           {
             key: "updated_at",
             label: "Last Edited At",
             defaultVisible: false,
-            format: (v: any) => (v ? new Date(v).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : ""),
+            format: (v: any) => (v ? formatIstDateTime12h(v) : ""),
           },
           {
             key: "updated_by",
@@ -733,7 +739,7 @@ export default function Students() {
             key: "arrived_at",
             label: "Check-In Time",
             defaultVisible: false,
-            format: (v: any) => (v ? new Date(v).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : ""),
+            format: (v: any) => (v ? formatIstDateTime12h(v) : ""),
           },
           {
             key: "result_published",
@@ -981,11 +987,11 @@ export default function Students() {
         <span>
           <strong>Active Registration Window:</strong>{" "}
           {campWindow.registration_start_at
-            ? new Date(campWindow.registration_start_at).toLocaleString()
+            ? formatIstDateTime12h(campWindow.registration_start_at)
             : "Now"}{" "}
           →{" "}
           {campWindow.registration_end_at
-            ? new Date(campWindow.registration_end_at).toLocaleString()
+            ? formatIstDateTime12h(campWindow.registration_end_at)
             : "No end limit"}
         </span>
       </span>
@@ -2290,7 +2296,7 @@ export default function Students() {
                       </div>
                       <p className="text-slate-600">{n.body}</p>
                       <div className="text-[10px] font-mono text-slate-400">
-                        {new Date(n.created_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}
+                        {formatIstDateTime12h(n.created_at)}
                       </div>
                     </div>
                     <button

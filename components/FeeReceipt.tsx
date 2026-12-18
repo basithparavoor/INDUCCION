@@ -5,6 +5,7 @@ import jsPDF from "jspdf";
 import { Download, MessageSquareShare, Printer, Receipt, X, CheckCircle2 } from "lucide-react";
 import { getStudentQrCodeValue, makeQrDataUrl } from "./StudentIdCard";
 import { formatIstTimestamp, getCampBrand, loadCampLogoDataUrl } from "@/lib/pdfBranding";
+import { formatIstDateTime12h } from "@/lib/dateTime";
 
 async function loadLogoUrl(): Promise<string | null> {
   try {
@@ -201,8 +202,8 @@ export function FeeReceiptModal({
   const receiptNo = student.fee_receipt_no || "RCP26-PENDING";
   const amount = Number(student.fee_amount ?? 0);
   const paidAt = student.fee_paid_at
-    ? new Date(student.fee_paid_at).toLocaleString()
-    : new Date().toLocaleString();
+    ? `${formatIstDateTime12h(student.fee_paid_at, true)} IST`
+    : formatIstTimestamp();
 
   const whatsappText = [
     `*INDUCCION 5.0 — Official Fee Receipt*`,

@@ -257,7 +257,15 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
     case "invigilator":
       return {
         ...base,
-        students: readOnly(false),
+        dashboard: readOnly(false),
+        my_schedule: readOnly(true),
+        students: none(),
+        attendance: none(),
+        teams: none(),
+        schedule: none(),
+        medical: none(),
+        staff: none(),
+        reports: none(),
         exams: { view: true, create: false, edit: true, delete: false, export: true },
       };
     case "viva_desk":

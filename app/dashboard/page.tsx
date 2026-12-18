@@ -37,6 +37,11 @@ import {
   studentBelongsToUserScope,
 } from "@/lib/permissions";
 import { PublishedResultsPanel } from "@/components/PublishedResultsPanel";
+import {
+  formatDateDmy,
+  formatIstDateTime12h,
+  formatTimeRange12h,
+} from "@/lib/dateTime";
 
 const statusStyle: Record<string, string> = {
   approved: "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -51,6 +56,7 @@ export default function Dashboard() {
   const isDivHead = profile?.role === "divisional_head";
   const isSubUser = profile?.role === "sub_user";
   const isTeacher = profile?.role === "teacher";
+  const isInvigilator = profile?.role === "invigilator";
   const isExecAnalytics =
     profile?.role === "hr_assistant" ||
     profile?.role === "joint_director" ||
@@ -84,6 +90,13 @@ export default function Dashboard() {
     assignedStudents: [],
     sickStudents: [],
     markedCount: 0,
+  });
+  const [invigilatorData, setInvigilatorData] = useState<{
+    halls: any[];
+    students: any[];
+  }>({
+    halls: [],
+    students: [],
   });
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(true);
@@ -256,6 +269,36 @@ export default function Dashboard() {
         return;
       }
 
+      if (isInvigilator && profile?.id) {
+        const { data: myHalls } = await supabase
+          .from("exam_halls")
+          .select("*")
+          .eq("invigilator_id", profile.id)
+          .order("hall_code");
+
+        const hallList = myHalls || [];
+        let hallStudents: any[] = [];
+        if (hallList.length > 0) {
+          const { data: hs } = await supabase
+            .from("students")
+            .select("id,full_name,registration_no,exam_hall_id,hall_seat_no,written_exam_attendance,is_sick,sick_reason,division")
+            .eq("archived", false)
+            .in(
+              "exam_hall_id",
+              hallList.map((h: any) => h.id)
+            )
+            .order("hall_seat_no");
+          hallStudents = hs || [];
+        }
+
+        setInvigilatorData({
+          halls: hallList,
+          students: hallStudents,
+        });
+        setLoading(false);
+        return;
+      }
+
       // Central Admin / Other Staff Dashboard
       const [s, t, f, a, r, sess, allStudents] = await Promise.all([
         supabase.from("students").select("*", { count: "exact", head: true }),
@@ -307,7 +350,7 @@ export default function Dashboard() {
       if (s.error) setErr(s.error.message);
       setLoading(false);
     })();
-  }, [profile, isDivHead, isSubUser, isTeacher, isExecAnalytics]);
+  }, [profile, isDivHead, isSubUser, isTeacher, isInvigilator, isExecAnalytics]);
 
   // Divisional Head Derived Data
   const divMetrics = useMemo(() => {
@@ -509,7 +552,7 @@ export default function Dashboard() {
             {isStudentWindowOpen
               ? `Student registration window is OPEN${
                   campWindow.registration_end_at
-                    ? ` until ${new Date(campWindow.registration_end_at).toLocaleString()}`
+                    ? ` until ${formatIstDateTime12h(campWindow.registration_end_at)}`
                     : ""
                 }.`
               : campWindow.registration_window_note ||
@@ -1424,8 +1467,7 @@ export default function Dashboard() {
                           : p.period_name}
                       </div>
                       <div className="mt-1 text-xs text-slate-500 font-mono">
-                        {p.period_date} · {String(p.start_time || "").slice(0, 5)}–
-                        {String(p.end_time || "").slice(0, 5)} IST
+                        {formatDateDmy(p.period_date)} · {formatTimeRange12h(p.start_time, p.end_time)} IST
                         {tm ? ` · ${tm.code} ${tm.name}` : p.is_joint ? " · Joint Session" : ""}
                         {p.venue ? ` · ${p.venue}` : ""}
                       </div>
@@ -1452,8 +1494,7 @@ export default function Dashboard() {
                       </span>
                     </div>
                     <div className="mt-1 text-xs text-slate-500 font-mono">
-                      {sp.session_date} · {String(sp.start_time || "").slice(0, 5)}–
-                      {String(sp.end_time || "").slice(0, 5)} IST
+                      {formatDateDmy(sp.session_date)} · {formatTimeRange12h(sp.start_time, sp.end_time)} IST
                       {sp.venue ? ` · ${sp.venue}` : ""}
                     </div>
                     {sp.notes && <div className="mt-0.5 text-xs text-orange-800">{sp.notes}</div>}
@@ -1529,6 +1570,190 @@ export default function Dashboard() {
               {!loading && teacherData.assignedStudents.length === 0 && (
                 <div className="py-10 px-4 text-center text-sm text-slate-400">
                   No students are assigned to your classes or teams yet.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 4B. EXAM INVIGILATOR DASHBOARD (ONLY ASSIGNED HALLS & THEIR STUDENTS)
+  // =========================================================================
+  if (isInvigilator) {
+    const presentCnt = invigilatorData.students.filter(
+      (s) => s.written_exam_attendance === "present"
+    ).length;
+    const absentCnt = invigilatorData.students.filter(
+      (s) => s.written_exam_attendance === "absent"
+    ).length;
+    const unmarkedCnt = invigilatorData.students.length - presentCnt - absentCnt;
+    const hallById = new Map(invigilatorData.halls.map((h: any) => [h.id, h]));
+
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-gold">
+              Exam Invigilator Portal · INDUCCION 5.0
+            </div>
+            <h1 className="mt-1 font-serif text-3xl sm:text-4xl tracking-tight text-slate-900">
+              Welcome, {profile?.full_name || "Invigilator"}
+            </h1>
+            <p className="mt-1 text-sm text-slate-500">
+              Only your assigned exam hall(s) and students seated in those halls are shown below.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/exams" className="btn">
+              <QrCode size={15} /> Open Hall Attendance &amp; Bench Map
+            </Link>
+            <Link href="/my-schedule" className="btn-secondary">
+              <CalendarDays size={15} /> My Duties
+            </Link>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+          {[
+            {
+              label: "Assigned Halls",
+              val: invigilatorData.halls.length,
+              note: "Halls under your invigilation",
+              accent: "bg-emerald-50 text-forest border-emerald-100",
+              icon: Building2,
+            },
+            {
+              label: "Assigned Students",
+              val: invigilatorData.students.length,
+              note: "Seated in your hall(s)",
+              accent: "bg-sky-50 text-sky-800 border-sky-100",
+              icon: Users,
+            },
+            {
+              label: "Marked Present",
+              val: presentCnt,
+              note: `${absentCnt} absent`,
+              accent: "bg-emerald-50 text-emerald-800 border-emerald-200",
+              icon: CheckCircle2,
+            },
+            {
+              label: "Pending Check-In",
+              val: unmarkedCnt,
+              note: "Yet to scan/mark",
+              accent: "bg-amber-50 text-amber-800 border-amber-100",
+              icon: Clock3,
+            },
+          ].map((k) => {
+            const Icon = k.icon;
+            return (
+              <div key={k.label} className="card p-4 sm:p-5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      {k.label}
+                    </div>
+                    <div className="mt-1.5 font-serif text-3xl font-bold text-slate-900">
+                      {loading ? "—" : k.val}
+                    </div>
+                  </div>
+                  <div className={`rounded-xl border p-2 ${k.accent}`}>
+                    <Icon size={17} />
+                  </div>
+                </div>
+                <div className="mt-2 text-xs text-slate-500">{k.note}</div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="grid gap-5 lg:grid-cols-2">
+          <div className="card overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[#e8eeea] px-5 py-4">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">Your Assigned Exam Halls</h2>
+                <p className="text-xs text-slate-500">Click to mark attendance or view bench layout</p>
+              </div>
+              <Link href="/exams" className="text-xs font-semibold text-forest hover:underline inline-flex items-center gap-1">
+                Hall Desk <ArrowUpRight size={13} />
+              </Link>
+            </div>
+            <div className="divide-y divide-[#eef2ef]">
+              {invigilatorData.halls.map((h) => {
+                const count = invigilatorData.students.filter((s) => s.exam_hall_id === h.id).length;
+                return (
+                  <div key={h.id} className="flex items-center justify-between gap-3 px-5 py-3.5">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="rounded bg-mint-soft px-2 py-0.5 font-mono text-xs font-bold text-forest">
+                          {h.hall_code}
+                        </span>
+                        <span className="font-semibold text-sm text-slate-900">{h.hall_name}</span>
+                      </div>
+                      <div className="mt-1 text-xs text-slate-500">
+                        {h.exam_date ? formatDateDmy(h.exam_date) : "Date TBD"}{" "}
+                        {h.start_time ? `· ${formatTimeRange12h(h.start_time, h.end_time)}` : ""}{" "}
+                        · {count} students
+                      </div>
+                    </div>
+                    <Link href="/exams" className="btn py-1.5 text-xs">
+                      Attendance
+                    </Link>
+                  </div>
+                );
+              })}
+              {!loading && invigilatorData.halls.length === 0 && (
+                <div className="py-10 px-4 text-center text-sm text-slate-400">
+                  No exam halls are assigned to your invigilator account yet.
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="card overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[#e8eeea] px-5 py-4">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Hall Students ({invigilatorData.students.length})
+                </h2>
+                <p className="text-xs text-slate-500">Only students seated in your hall(s)</p>
+              </div>
+              <Link href="/exams" className="text-xs font-semibold text-forest hover:underline inline-flex items-center gap-1">
+                Scan QR <ArrowUpRight size={13} />
+              </Link>
+            </div>
+            <div className="divide-y divide-[#eef2ef] max-h-96 overflow-y-auto">
+              {invigilatorData.students.slice(0, 40).map((st) => {
+                const h = st.exam_hall_id ? hallById.get(st.exam_hall_id) : null;
+                const att = st.written_exam_attendance || "unmarked";
+                return (
+                  <div key={st.id} className="flex items-center justify-between gap-2 px-5 py-3">
+                    <div className="min-w-0">
+                      <div className="truncate font-semibold text-sm text-slate-900">{st.full_name}</div>
+                      <div className="text-[11px] text-slate-500 font-mono">
+                        {h ? `${h.hall_code} · ` : ""}
+                        {st.hall_seat_no || "—"} · {st.registration_no || "—"}
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        att === "present"
+                          ? "bg-emerald-50 text-emerald-700"
+                          : att === "absent"
+                          ? "bg-red-50 text-red-700"
+                          : "bg-slate-100 text-slate-500"
+                      }`}
+                    >
+                      {att.toUpperCase()}
+                    </span>
+                  </div>
+                );
+              })}
+              {!loading && invigilatorData.students.length === 0 && (
+                <div className="py-10 px-4 text-center text-sm text-slate-400">
+                  No students have been assigned to your hall(s) yet.
                 </div>
               )}
             </div>

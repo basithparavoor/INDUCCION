@@ -5,6 +5,7 @@ import jsPDF from "jspdf";
 import { Download, Printer, Ticket, X } from "lucide-react";
 import { getStudentQrCodeValue, makeQrDataUrl } from "./StudentIdCard";
 import { getCampBrand, loadCampLogoDataUrl } from "@/lib/pdfBranding";
+import { formatDateDmy, formatTimeRange12h } from "@/lib/dateTime";
 
 async function loadLogoUrl(): Promise<string | null> {
   try {
@@ -121,7 +122,7 @@ export async function exportHallTicketsPdf(
     if (st.hall_seat_no) {
       doc.setFillColor(254, 243, 199);
       doc.setDrawColor(252, 211, 77);
-      doc.roundedRect(x + 44, y + 28.5, 30, 6, 1.2, 1.2, "FD");
+      doc.roundedRect(x + 44, y + 28.5, 38, 6, 1.2, 1.2, "FD");
       doc.setTextColor(146, 64, 14);
       doc.text(`SEAT: ${st.hall_seat_no}`, x + 46, y + 32.7);
     }
@@ -142,7 +143,7 @@ export async function exportHallTicketsPdf(
       `Exam Hall: ${hall ? `${hall.hall_code} — ${hall.hall_name}` : "Not Assigned"}`,
       `Schedule: ${
         hall?.exam_date
-          ? `${hall.exam_date}${hall.start_time ? ` (${hall.start_time.slice(0, 5)}–${(hall.end_time || "").slice(0, 5)})` : ""}`
+          ? `${formatDateDmy(hall.exam_date)}${hall.start_time ? ` (${formatTimeRange12h(hall.start_time, hall.end_time)})` : ""}`
           : "As per Camp Schedule"
       }   |   Invigilator: ${hall?.invigilator_name || "—"}`,
       `Viva Desk: ${desk ? `${desk.desk_code} — ${desk.desk_name}` : "Not Assigned"}${
@@ -250,8 +251,8 @@ function HallTicketCard({
               {hall ? `${hall.hall_code} — ${hall.hall_name}` : "Not Assigned"}
               {hall?.exam_date && (
                 <span className="ml-2 font-mono text-slate-500">
-                  ({hall.exam_date}{" "}
-                  {hall.start_time ? `${hall.start_time.slice(0, 5)}–${(hall.end_time || "").slice(0, 5)}` : ""})
+                  ({formatDateDmy(hall.exam_date)}{" "}
+                  {hall.start_time ? formatTimeRange12h(hall.start_time, hall.end_time) : ""})
                 </span>
               )}
             </div>

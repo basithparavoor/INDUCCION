@@ -4,6 +4,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { exportRowsToCsv, exportRowsToPdf } from "@/lib/export";
+import {
+  formatDateDmy,
+  formatIstDateTime12h,
+  formatIstTimeOnly12h,
+  formatTime12h,
+} from "@/lib/dateTime";
 import { QrCameraScannerModal, type QrScanStatusMessage } from "@/components/QrCameraScanner";
 import { TablePagination, usePagination } from "@/components/TablePagination";
 import { announceScanResult, unlockScanAudio } from "@/lib/scan-audio";
@@ -100,9 +106,13 @@ function getNowIst() {
   };
 }
 
-function fmtTimeShort(t: string | null | undefined) {
+function fmtTimeHm(t: string | null | undefined) {
   if (!t) return "";
   return t.slice(0, 5);
+}
+
+function fmtTimeShort(t: string | null | undefined) {
+  return formatTime12h(t);
 }
 
 function addDaysIso(isoDate: string, days: number): string {
@@ -404,7 +414,7 @@ export default function Attendance() {
         type: "err",
         text: !isAssignedToSelectedPeriod
           ? "Only the assigned teacher or team mentor can mark attendance for this period."
-          : `Attendance window is locked. Allowed time: ${selectedPeriod.period_date} (${fmtTimeShort(selectedPeriod.start_time)}–${fmtTimeShort(selectedPeriod.end_time)}).`,
+          : `Attendance window is locked. Allowed time: ${formatDateDmy(selectedPeriod.period_date)} (${fmtTimeShort(selectedPeriod.start_time)}–${fmtTimeShort(selectedPeriod.end_time)}).`,
       });
       return;
     }
@@ -727,8 +737,8 @@ export default function Attendance() {
     setPName(p.period_name);
     setPSubject(p.subject || p.period_name);
     setPDate(p.period_date);
-    setPStart(fmtTimeShort(p.start_time));
-    setPEnd(fmtTimeShort(p.end_time));
+    setPStart(fmtTimeHm(p.start_time));
+    setPEnd(fmtTimeHm(p.end_time));
     setPTeacherId(existingIds[0] || "");
     setPTeacherIds(existingIds);
     setPTeacherSearch("");
@@ -963,17 +973,13 @@ export default function Attendance() {
       registration_no: s.registration_no || "—",
       full_name: s.full_name,
       team: tm ? `${tm.code} · ${tm.name}` : "Unassigned",
-      attendance_date: effectiveDate,
+      attendance_date: formatDateDmy(effectiveDate),
       session_label: mode === "arrival" ? "Camp Arrival Check-In" : effectiveSessionLabel,
       status: mode === "arrival" ? (s.arrived ? "arrived" : "not_arrived") : status[s.id] || "unmarked",
       marked_time:
         mode === "arrival"
-          ? s.arrived_at
-            ? new Date(s.arrived_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
-            : "—"
-          : markTimes[s.id]
-          ? new Date(markTimes[s.id]).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
-          : "—",
+          ? formatIstDateTime12h(s.arrived_at)
+          : formatIstDateTime12h(markTimes[s.id]),
     };
   });
 
@@ -1021,7 +1027,7 @@ export default function Attendance() {
                 onClick={() =>
                   exportRowsToPdf(exportRows, exportCols, {
                     title: "Attendance Register",
-                    subtitle: `Period/Session: ${effectiveSessionLabel} · Date: ${effectiveDate}`,
+                    subtitle: `Period/Session: ${effectiveSessionLabel} · Date: ${formatDateDmy(effectiveDate)}`,
                     filename: `induccion-attendance-${effectiveDate}.pdf`,
                   })
                 }
@@ -1103,7 +1109,7 @@ export default function Attendance() {
         {mode === "session" && (
           <span className="text-xs text-slate-500">
             Showing only <strong>Arrived</strong> students · IST Now:{" "}
-            <span className="font-mono font-semibold">{nowIst.timeStr.slice(0, 5)}</span>
+            <span className="font-mono font-semibold">{formatTime12h(nowIst.timeStr)}</span>
           </span>
         )}
       </div>
@@ -1251,7 +1257,7 @@ export default function Attendance() {
                           Date & Time
                         </span>
                         <span className="font-mono font-semibold text-slate-800">
-                          {p.period_date} · {fmtTimeShort(p.start_time)}–{fmtTimeShort(p.end_time)}
+                          {formatDateDmy(p.period_date)} · {fmtTimeShort(p.start_time)}–{fmtTimeShort(p.end_time)}
                         </span>
                       </div>
                       <div>
@@ -1341,7 +1347,7 @@ export default function Attendance() {
                           )}
                         </td>
                         <td className="font-mono text-xs text-slate-700 whitespace-nowrap">
-                          {p.period_date} · {fmtTimeShort(p.start_time)}–{fmtTimeShort(p.end_time)}
+                          {formatDateDmy(p.period_date)} · {fmtTimeShort(p.start_time)}–{fmtTimeShort(p.end_time)}
                         </td>
                         <td className="text-xs text-slate-700 font-medium">
                           {p.venue || <span className="text-slate-400">Not set</span>}
@@ -1549,7 +1555,7 @@ export default function Attendance() {
                   const teacherLabel = formatPeriodTeachers(p);
                   return (
                     <option key={p.id} value={p.id}>
-                      {p.period_date} · {fmtTimeShort(p.start_time)}–{fmtTimeShort(p.end_time)} ·{" "}
+                      {formatDateDmy(p.period_date)} · {fmtTimeShort(p.start_time)}–{fmtTimeShort(p.end_time)} ·{" "}
                       {p.subject && p.subject !== p.period_name
                         ? `${p.period_name} (${p.subject})`
                         : p.period_name}
@@ -1586,7 +1592,7 @@ export default function Attendance() {
                       ) : (
                         <Lock size={13} className="text-amber-700" />
                       )}
-                      {selectedPeriod.period_date} · {fmtTimeShort(selectedPeriod.start_time)}–{fmtTimeShort(selectedPeriod.end_time)} IST
+                      {formatDateDmy(selectedPeriod.period_date)} · {fmtTimeShort(selectedPeriod.start_time)}–{fmtTimeShort(selectedPeriod.end_time)} IST
                     </span>
                     <span>
                       {isCentralAdmin
@@ -2044,10 +2050,7 @@ export default function Attendance() {
                               </button>
                               {s.arrived && s.arrived_at && (
                                 <span className="text-[11px] text-slate-400">
-                                  {new Date(s.arrived_at).toLocaleTimeString([], {
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })}
+                                  {formatIstTimeOnly12h(s.arrived_at)}
                                 </span>
                               )}
                             </div>
@@ -2097,11 +2100,7 @@ export default function Attendance() {
                               ))}
                               {status[s.id] && markTimes[s.id] && (
                                 <span className="font-mono text-[11px] text-slate-400">
-                                  {new Date(markTimes[s.id]).toLocaleTimeString("en-IN", {
-                                    timeZone: "Asia/Kolkata",
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })}
+                                  {formatIstTimeOnly12h(markTimes[s.id])}
                                 </span>
                               )}
                               {status[s.id] && canDelete && canMarkSelectedPeriod && (

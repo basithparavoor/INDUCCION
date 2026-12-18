@@ -8,6 +8,12 @@ import { useAuth } from "@/components/Providers";
 import { resolvePermissions } from "@/lib/permissions";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import {
+  formatDateDmy,
+  formatIstTimeOnly12h,
+  formatTime12h,
+  formatTimeRange12h,
+} from "@/lib/dateTime";
+import {
   BriefcaseBusiness,
   CalendarDays,
   Clock,
@@ -74,14 +80,7 @@ function isWithinPeriodWindow(
 }
 
 function fmtTimeIst(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleTimeString("en-IN", {
-    timeZone: "Asia/Kolkata",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return formatIstTimeOnly12h(iso);
 }
 
 type AttendanceSessionGroup = {
@@ -367,7 +366,7 @@ export default function MyScheduleAndDutiesPage() {
           : "";
 
         const timeDisplay = p
-          ? `${String(p.start_time || "").slice(0, 5)}–${String(p.end_time || "").slice(0, 5)} IST`
+          ? `${formatTimeRange12h(p.start_time, p.end_time)} IST`
           : fmtTimeIst(latestIso);
 
         const isWithinTime = p
@@ -394,7 +393,7 @@ export default function MyScheduleAndDutiesPage() {
     grp.records.map((r) => ({
       registration_no: r.students?.registration_no || "—",
       full_name: r.students?.full_name || "—",
-      date: grp.date,
+      date: formatDateDmy(grp.date),
       session: grp.sessionTitle,
       status: r.status,
       marked_at: fmtTimeIst(r.updated_at || r.created_at),
@@ -576,8 +575,7 @@ export default function MyScheduleAndDutiesPage() {
                     </span>
                   </div>
                   <div className="mt-1 text-xs text-slate-500 font-mono">
-                    {cs.session_date} · {String(cs.start_time || "").slice(0, 5)}–
-                    {String(cs.end_time || "").slice(0, 5)} IST
+                    {formatDateDmy(cs.session_date)} · {formatTimeRange12h(cs.start_time, cs.end_time)} IST
                     {cs.venue ? ` · Venue: ${cs.venue}` : ""}
                     {cs.lead_name && cs.lead_name !== "Counter Staff" ? ` · ${cs.lead_name}` : ""}
                   </div>
@@ -643,8 +641,7 @@ export default function MyScheduleAndDutiesPage() {
                     </span>
                   </div>
                   <div className="mt-1 text-xs text-slate-600 font-mono">
-                    {mw.session_date} · {String(mw.start_time || "").slice(0, 5)}–
-                    {String(mw.end_time || "").slice(0, 5)} IST
+                    {formatDateDmy(mw.session_date)} · {formatTimeRange12h(mw.start_time, mw.end_time)} IST
                     {mw.venue ? ` · Route: ${mw.venue}` : ""}
                   </div>
                   {mw.notes && (
@@ -687,10 +684,9 @@ export default function MyScheduleAndDutiesPage() {
                     </span>
                   </div>
                   <div className="mt-1 text-xs text-slate-500 font-mono">
-                    {ms.session_date} · {String(ms.start_time || "").slice(0, 5)}–
-                    {String(ms.end_time || "").slice(0, 5)} IST
+                    {formatDateDmy(ms.session_date)} · {formatTimeRange12h(ms.start_time, ms.end_time)} IST
                     {String(ms.end_time || "").slice(0, 5) < String(ms.start_time || "").slice(0, 5)
-                      ? ` (Next morning ${addDaysIso(ms.session_date, 1)})`
+                      ? ` (Next morning ${formatDateDmy(addDaysIso(ms.session_date, 1))})`
                       : ""}
                     {ms.venue ? ` · Area: ${ms.venue}` : ""}
                   </div>
@@ -758,8 +754,7 @@ export default function MyScheduleAndDutiesPage() {
                     </span>
                   </div>
                   <div className="mt-1 text-xs text-slate-500 font-mono">
-                    {p.period_date} · {String(p.start_time || "").slice(0, 5)}–
-                    {String(p.end_time || "").slice(0, 5)} IST
+                    {formatDateDmy(p.period_date)} · {formatTimeRange12h(p.start_time, p.end_time)} IST
                     {p.venue ? ` · Venue: ${p.venue}` : ""}
                   </div>
                 </div>
@@ -876,16 +871,24 @@ export default function MyScheduleAndDutiesPage() {
             {halls.map((h) => (
               <div
                 key={h.id}
-                className="flex items-center justify-between px-6 py-3.5 text-sm"
+                className="flex items-center justify-between gap-3 px-6 py-3.5 text-sm"
               >
-                <div className="flex items-center gap-2">
-                  <Building2 size={15} className="text-amber-700" />
-                  <span className="font-semibold text-slate-900">
-                    Invigilator: {h.hall_code} — {h.hall_name}
-                  </span>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Building2 size={15} className="text-amber-700 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-900 truncate">
+                      Invigilator: {h.hall_code} — {h.hall_name}
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      {h.exam_date ? formatDateDmy(h.exam_date) : "Date TBD"}
+                      {h.start_time
+                        ? ` · ${formatTimeRange12h(h.start_time, h.end_time)}`
+                        : ""}
+                    </div>
+                  </div>
                 </div>
-                <Link href="/exams" className="text-xs font-semibold text-forest hover:underline">
-                  Exam Hall →
+                <Link href="/exams" className="text-xs font-semibold text-forest hover:underline shrink-0">
+                  Hall Attendance →
                 </Link>
               </div>
             ))}
@@ -937,7 +940,7 @@ export default function MyScheduleAndDutiesPage() {
                   <div className="font-bold text-sm text-slate-900">{g.sessionTitle}</div>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
                     <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
-                      {g.date} · {g.timeDisplay}
+                      {formatDateDmy(g.date)} · {g.timeDisplay}
                     </span>
                     {g.teamLabel && (
                       <span className="rounded-full bg-mint-soft px-2 py-0.5 text-[11px] font-semibold text-forest">
@@ -1001,7 +1004,7 @@ export default function MyScheduleAndDutiesPage() {
               {attendanceGroups.map((g) => (
                 <tr key={g.key}>
                   <td className="font-mono text-xs font-semibold text-slate-800 whitespace-nowrap">
-                    {g.date}
+                    {formatDateDmy(g.date)}
                   </td>
                   <td className="font-mono text-xs text-slate-700 whitespace-nowrap">
                     <div>{g.timeDisplay}</div>
@@ -1102,7 +1105,7 @@ export default function MyScheduleAndDutiesPage() {
                   {viewingGroup.sessionTitle}
                 </h2>
                 <p className="text-xs text-slate-500 font-mono">
-                  {viewingGroup.date} · {viewingGroup.timeDisplay}
+                  {formatDateDmy(viewingGroup.date)} · {viewingGroup.timeDisplay}
                   {viewingGroup.teamLabel ? ` · ${viewingGroup.teamLabel}` : ""}
                 </p>
               </div>

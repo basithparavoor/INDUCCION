@@ -2401,3 +2401,13 @@ as $$
       )
   );
 $$;
+
+
+-- Exam Hall Benches, Seats & Classroom Layout Map Configuration
+alter table public.exam_halls add column if not exists bench_count integer not null default 5;
+alter table public.exam_halls add column if not exists seats_per_bench integer not null default 6;
+alter table public.exam_halls add column if not exists benches_per_row integer not null default 2;
+alter table public.exam_halls add column if not exists seating_rule text not null default 'one_per_team';
+
+alter table public.students add column if not exists hall_bench_no integer;
+alter table public.students add column if not exists hall_seat_pos integer;

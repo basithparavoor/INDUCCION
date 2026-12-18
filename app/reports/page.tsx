@@ -8,6 +8,7 @@ import {
   studentBelongsToUserScope,
 } from "@/lib/permissions";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
+import { formatDateDmy, formatTime12h } from "@/lib/dateTime";
 import {
   Download,
   FileSpreadsheet,
@@ -209,7 +210,7 @@ export default function Reports() {
   const studentCols: ExportColumn[] = [
     { key: "registration_no", label: "Registration ID" },
     { key: "full_name", label: "Full Name" },
-    { key: "dob", label: "Date of Birth" },
+    { key: "dob", label: "Date of Birth", format: (v) => (v ? formatDateDmy(v) : "") },
     { key: "age_calc", label: "Age" },
     { key: "gender", label: "Gender" },
     { key: "class_grade", label: "To Class / Grade" },
@@ -229,9 +230,9 @@ export default function Reports() {
   ];
 
   const sessionCols: ExportColumn[] = [
-    { key: "session_date", label: "Date" },
-    { key: "start_time", label: "Start" },
-    { key: "end_time", label: "End" },
+    { key: "session_date", label: "Date", format: (v) => formatDateDmy(v) },
+    { key: "start_time", label: "Start", format: (v) => formatTime12h(v) },
+    { key: "end_time", label: "End", format: (v) => formatTime12h(v) },
     { key: "title", label: "Session" },
     { key: "venue", label: "Venue" },
     { key: "lead_name", label: "Lead" },
@@ -246,7 +247,7 @@ export default function Reports() {
   ];
 
   const attendanceCols: ExportColumn[] = [
-    { key: "attendance_date", label: "Date" },
+    { key: "attendance_date", label: "Date", format: (v) => formatDateDmy(v) },
     { key: "session_label", label: "Session" },
     { key: "registration_no", label: "Registration ID" },
     { key: "full_name", label: "Student" },

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { StudentIdCardPreview } from "@/components/StudentIdCard";
 import { exportCourseCertificatesPdf } from "@/components/CourseCertificate";
+import { formatIstDateTime12h } from "@/lib/dateTime";
 import {
   Award,
   Bell,
@@ -23,17 +24,7 @@ import {
 } from "lucide-react";
 
 function fmtIst(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString("en-IN", {
-    timeZone: "Asia/Kolkata",
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return formatIstDateTime12h(iso, true);
 }
 
 export default function ParentPortalPage() {

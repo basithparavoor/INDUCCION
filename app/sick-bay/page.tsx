@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
+import { formatIstDateTime12h } from "@/lib/dateTime";
 import {
   HeartPulse,
   Search,
@@ -32,16 +33,7 @@ const SICK_REASON_PRESETS = [
 ];
 
 function fmtIst(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString("en-IN", {
-    timeZone: "Asia/Kolkata",
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return formatIstDateTime12h(iso, true);
 }
 
 export default function SickBayPage() {

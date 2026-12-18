@@ -1,3 +1,5 @@
+import { formatIstDateTime12h } from "@/lib/dateTime";
+
 export type CampBrandInfo = {
   name: string;
   code: string;
@@ -110,16 +112,5 @@ export function warmCampPdfBranding(camp?: any) {
 }
 
 export function formatIstTimestamp(date: Date = new Date()): string {
-  try {
-    return `${date.toLocaleString("en-IN", {
-      timeZone: "Asia/Kolkata",
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    })} IST`;
-  } catch {
-    return date.toLocaleString();
-  }
+  return `${formatIstDateTime12h(date, true)} IST`;
 }

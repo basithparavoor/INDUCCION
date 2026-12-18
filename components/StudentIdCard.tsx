@@ -18,6 +18,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { formatIstTimestamp, getCampBrand, loadCampLogoDataUrl } from "@/lib/pdfBranding";
+import { formatDateDmy } from "@/lib/dateTime";
 
 export function getStudentQrCodeValue(student: any): string {
   return (
@@ -257,7 +258,7 @@ export async function exportStudentFormsPdf(
     drawSection("1. Personal & Academic Particulars", [
       { label: "Registration ID", value: st.registration_no || "—" },
       { label: "Student Full Name", value: st.full_name || "—" },
-      { label: "Date of Birth", value: st.dob || "—" },
+      { label: "Date of Birth", value: st.dob ? formatDateDmy(st.dob) : "—" },
       { label: "Age", value: calcAgeText(st.dob) },
       { label: "Gender", value: st.gender || "—" },
       { label: "To Class / Grade", value: st.class_grade || "—" },

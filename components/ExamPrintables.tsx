@@ -3,6 +3,13 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { formatIstTimestamp, getCampBrand, loadCampLogoDataUrl } from "@/lib/pdfBranding";
+import { formatDateDmy, formatTimeRange12h } from "@/lib/dateTime";
+import {
+  formatHallSeatLabel,
+  getStudentBenchSeat,
+  resolveHallLayout,
+  type HallLayoutConfig,
+} from "@/lib/examHallLayout";
 
 async function loadLogoDataUrl(): Promise<string | null> {
   try {
@@ -44,13 +51,20 @@ export async function exportHallDoorChartsPdf(
 
     const hallStudents = students
       .filter((s) => s.exam_hall_id === hall.id)
-      .sort((a, b) =>
-        (a.hall_seat_no || a.registration_no || a.full_name || "").localeCompare(
+      .sort((a, b) => {
+        const pa = getStudentBenchSeat(a);
+        const pb = getStudentBenchSeat(b);
+        if (pa && pb) {
+          if (pa.bench !== pb.bench) return pa.bench - pb.bench;
+          if (pa.seat !== pb.seat) return pa.seat - pb.seat;
+        } else if (pa) return -1;
+        else if (pb) return 1;
+        return (a.hall_seat_no || a.registration_no || a.full_name || "").localeCompare(
           b.hall_seat_no || b.registration_no || b.full_name || "",
           undefined,
           { numeric: true }
-        )
-      );
+        );
+      });
 
     // Outer page border
     doc.setDrawColor(210, 222, 216);
@@ -114,10 +128,8 @@ export async function exportHallDoorChartsPdf(
     doc.setFontSize(9.5);
     doc.setTextColor(71, 85, 105);
     const scheduleStr = [
-      hall.exam_date || "Date TBD",
-      hall.start_time
-        ? `${String(hall.start_time).slice(0, 5)}${hall.end_time ? ` – ${String(hall.end_time).slice(0, 5)}` : ""}`
-        : null,
+      hall.exam_date ? formatDateDmy(hall.exam_date) : "Date TBD",
+      hall.start_time ? formatTimeRange12h(hall.start_time, hall.end_time) : null,
     ]
       .filter(Boolean)
       .join("  ·  ");
@@ -517,4 +529,299 @@ export async function exportVivaDeskLabelsPdf(
       ? `${String(desks[0].desk_code || "desk").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-label-roster.pdf`
       : "all-viva-desk-labels-and-rosters.pdf";
   doc.save(outName);
+}
+
+export async function exportHallArrangementMapPdf(
+  halls: any[],
+  students: any[],
+  teamCodeMap: Map<string, string>,
+  layoutMap?: Map<string, HallLayoutConfig>,
+  writtenTitle?: string,
+  defaultTeamsCount = 6
+) {
+  if (!halls.length) return;
+  const brand = getCampBrand();
+  const effectiveWrittenTitle = writtenTitle || brand.writtenTitle;
+  const doc = new jsPDF({
+    orientation: "landscape",
+    unit: "pt",
+    format: "a4",
+  });
+  const pageWidth = doc.internal.pageSize.getWidth(); // 841.89
+  const pageHeight = doc.internal.pageSize.getHeight(); // 595.28
+  const logoUrl = await loadCampLogoDataUrl();
+
+  const drawHeader = (hall: any, layout: HallLayoutConfig, seatedCount: number, isCont: boolean) => {
+    doc.setDrawColor(210, 222, 216);
+    doc.setLineWidth(0.75);
+    doc.rect(14, 14, pageWidth - 28, pageHeight - 28);
+
+    doc.setFillColor(18, 61, 53);
+    doc.rect(14, 14, pageWidth - 28, 56, "F");
+    doc.setFillColor(184, 146, 74);
+    doc.rect(14, 70, pageWidth - 28, 2.5, "F");
+
+    if (logoUrl) {
+      try {
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(184, 146, 74);
+        doc.setLineWidth(0.7);
+        doc.roundedRect(24, 22, 38, 38, 5, 5, "FD");
+        doc.addImage(logoUrl, "JPEG", 26.5, 24.5, 33, 33);
+      } catch {
+        // Ignore logo draw error
+      }
+    }
+
+    const titleX = logoUrl ? 72 : 26;
+    doc.setTextColor(235, 206, 142);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.text(`${brand.institution.toUpperCase()} · ${brand.dateRange.toUpperCase()}`, titleX, 32);
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(13.5);
+    doc.text(
+      `${brand.name} — EXAM HALL ARRANGEMENT MAP${isCont ? " (CONT.)" : ""}`,
+      titleX,
+      48
+    );
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+    doc.setTextColor(214, 232, 224);
+    doc.text(
+      `${effectiveWrittenTitle} · ${hall.hall_code} — ${hall.hall_name}`,
+      titleX,
+      61
+    );
+
+    // Right badge summary in header
+    doc.setFillColor(255, 255, 255);
+    doc.roundedRect(pageWidth - 196, 23, 170, 38, 5, 5, "F");
+    doc.setTextColor(18, 61, 53);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.text(`${hall.hall_code} · ${seatedCount} / ${layout.benchCount * layout.seatsPerBench} Seated`, pageWidth - 111, 38, {
+      align: "center",
+    });
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text(
+      `${layout.benchCount} Benches × ${layout.seatsPerBench} Seats/Bench`,
+      pageWidth - 111,
+      52,
+      { align: "center" }
+    );
+
+    // Meta bar
+    doc.setFillColor(246, 249, 247);
+    doc.setDrawColor(210, 222, 216);
+    doc.setLineWidth(0.6);
+    doc.roundedRect(24, 80, pageWidth - 48, 28, 5, 5, "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.setTextColor(30, 41, 59);
+    const scheduleStr = [
+      hall.exam_date ? formatDateDmy(hall.exam_date) : "Date TBD",
+      hall.start_time ? formatTimeRange12h(hall.start_time, hall.end_time) : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    doc.text(`Hall: ${hall.hall_code} — ${hall.hall_name}`, 34, 97);
+    doc.setFont("helvetica", "normal");
+    doc.text(`Schedule: ${scheduleStr}`, 250, 97);
+    doc.text(`Invigilator: ${hall.invigilator_name || "Unassigned"}`, 450, 97);
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(18, 61, 53);
+    doc.text(
+      layout.seatingRule === "one_per_team"
+        ? "Rule: 1 Member / Team / Bench"
+        : "Rule: Sequential Seating",
+      pageWidth - 34,
+      97,
+      { align: "right" }
+    );
+
+    if (!isCont) {
+      // Front of classroom / Invigilator desk bar
+      const deskW = 240;
+      const deskX = (pageWidth - deskW) / 2;
+      doc.setFillColor(254, 243, 199);
+      doc.setDrawColor(217, 169, 66);
+      doc.setLineWidth(0.75);
+      doc.roundedRect(deskX, 114, deskW, 18, 4, 4, "FD");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      doc.setTextColor(146, 64, 14);
+      doc.text("FRONT OF CLASS · INVIGILATOR DESK", pageWidth / 2, 126, {
+        align: "center",
+      });
+    }
+  };
+
+  const drawFooter = (hall: any) => {
+    doc.setDrawColor(214, 226, 220);
+    doc.setLineWidth(0.5);
+    doc.line(24, pageHeight - 34, pageWidth - 24, pageHeight - 34);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      `${brand.name} (${brand.code}) · ${hall.hall_code} — ${hall.hall_name} · Invigilator: ${hall.invigilator_name || "Unassigned"}`,
+      24,
+      pageHeight - 21
+    );
+    doc.text(`Generated: ${formatIstTimestamp()}`, pageWidth - 24, pageHeight - 21, {
+      align: "right",
+    });
+  };
+
+  let firstPageUsed = false;
+
+  for (let hIdx = 0; hIdx < halls.length; hIdx++) {
+    const hall = halls[hIdx];
+    const hallStudents = students.filter((s) => s.exam_hall_id === hall.id);
+    const layout =
+      layoutMap?.get(hall.id) || resolveHallLayout(hall, hallStudents, defaultTeamsCount);
+
+    // Map occupied slots: `${bench}-${seat}` -> student
+    const slotMap = new Map<string, any>();
+    hallStudents.forEach((st) => {
+      const pos = getStudentBenchSeat(st, layout.seatsPerBench);
+      if (pos) {
+        slotMap.set(`${pos.bench}-${pos.seat}`, st);
+      }
+    });
+
+    if (firstPageUsed) doc.addPage();
+    firstPageUsed = true;
+
+    const cols = Math.max(1, Math.min(4, layout.benchesPerRow || 2));
+    const marginX = 24;
+    const gapX = 12;
+    const gapY = 10;
+    const benchW = (pageWidth - marginX * 2 - gapX * (cols - 1)) / cols;
+    const seatRowH = layout.seatsPerBench <= 6 ? 18 : 15;
+    const benchHeaderH = 20;
+    const benchH = benchHeaderH + layout.seatsPerBench * seatRowH + 6;
+    const footerLimitY = pageHeight - 44;
+
+    drawHeader(hall, layout, hallStudents.length, false);
+    drawFooter(hall);
+
+    let cursorY = 140;
+
+    const totalRows = Math.ceil(layout.benchCount / cols);
+    for (let r = 0; r < totalRows; r++) {
+      if (cursorY + benchH > footerLimitY) {
+        doc.addPage();
+        drawHeader(hall, layout, hallStudents.length, true);
+        drawFooter(hall);
+        cursorY = 116;
+      }
+
+      for (let c = 0; c < cols; c++) {
+        const benchNo = r * cols + c + 1;
+        if (benchNo > layout.benchCount) break;
+
+        const bx = marginX + c * (benchW + gapX);
+        const by = cursorY;
+
+        // Bench outer container
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(18, 61, 53);
+        doc.setLineWidth(0.8);
+        doc.roundedRect(bx, by, benchW, benchH, 5, 5, "FD");
+
+        // Bench top strip
+        doc.setFillColor(18, 61, 53);
+        doc.roundedRect(bx, by, benchW, benchHeaderH, 5, 5, "F");
+        doc.rect(bx, by + benchHeaderH - 5, benchW, 5, "F");
+
+        let benchFilled = 0;
+        for (let sp = 1; sp <= layout.seatsPerBench; sp++) {
+          if (slotMap.has(`${benchNo}-${sp}`)) benchFilled++;
+        }
+
+        doc.setTextColor(255, 255, 255);
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(8.5);
+        doc.text(`BENCH ${String(benchNo).padStart(2, "0")}`, bx + 8, by + 13);
+
+        doc.setTextColor(235, 206, 142);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(7.5);
+        doc.text(
+          `${benchFilled}/${layout.seatsPerBench} seated`,
+          bx + benchW - 8,
+          by + 13,
+          { align: "right" }
+        );
+
+        // Seat rows inside bench
+        for (let seatPos = 1; seatPos <= layout.seatsPerBench; seatPos++) {
+          const sy = by + benchHeaderH + 3 + (seatPos - 1) * seatRowH;
+          const st = slotMap.get(`${benchNo}-${seatPos}`);
+          const seatCode = formatHallSeatLabel(benchNo, seatPos);
+
+          if (seatPos > 1) {
+            doc.setDrawColor(232, 238, 234);
+            doc.setLineWidth(0.4);
+            doc.line(bx + 6, sy, bx + benchW - 6, sy);
+          }
+
+          // Seat label badge
+          doc.setFillColor(st ? 236 : 248, st ? 253 : 250, st ? 245 : 252);
+          doc.setDrawColor(st ? 167 : 226, st ? 243 : 232, st ? 208 : 240);
+          doc.setLineWidth(0.4);
+          doc.roundedRect(bx + 6, sy + 2.5, 42, seatRowH - 5, 2.5, 2.5, "FD");
+          doc.setFont("courier", "bold");
+          doc.setFontSize(7);
+          doc.setTextColor(st ? 18 : 148, st ? 61 : 163, st ? 53 : 184);
+          doc.text(seatCode, bx + 27, sy + seatRowH / 2 + 2.2, { align: "center" });
+
+          if (st) {
+            const teamTag = st.team_id ? teamCodeMap.get(st.team_id) || "TM" : "—";
+            // Team badge on right
+            doc.setFillColor(254, 243, 199);
+            doc.setDrawColor(252, 211, 77);
+            doc.roundedRect(bx + benchW - 36, sy + 2.5, 30, seatRowH - 5, 2.5, 2.5, "FD");
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(6.8);
+            doc.setTextColor(146, 64, 14);
+            doc.text(String(teamTag).slice(0, 6), bx + benchW - 21, sy + seatRowH / 2 + 2.2, {
+              align: "center",
+            });
+
+            // Reg No & Student Name
+            const maxNameW = benchW - 42 - 36 - 20;
+            const label = `${st.full_name || "Student"}${
+              st.registration_no ? ` (${st.registration_no})` : ""
+            }`;
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(7.6);
+            doc.setTextColor(15, 23, 42);
+            const clipped = doc.splitTextToSize(label, maxNameW)[0];
+            doc.text(clipped, bx + 54, sy + seatRowH / 2 + 2.3);
+          } else {
+            doc.setFont("helvetica", "normal");
+            doc.setFontSize(7.2);
+            doc.setTextColor(148, 163, 184);
+            doc.text("Empty Seat", bx + 54, sy + seatRowH / 2 + 2.2);
+          }
+        }
+      }
+
+      cursorY += benchH + gapY;
+    }
+  }
+
+  const outFile =
+    halls.length === 1
+      ? `${String(halls[0].hall_code || "hall").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-arrangement-map.pdf`
+      : "all-exam-hall-arrangement-maps.pdf";
+  doc.save(outFile);
 }
