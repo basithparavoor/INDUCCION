@@ -528,92 +528,118 @@ function wrapCanvasText(
   return lines.slice(0, maxLines);
 }
 
+export type CardRenderOptions = {
+  cardW?: number;
+  cardH?: number;
+  bleedMm?: number;
+  showCardBorder?: boolean;
+  pxPerMm?: number;
+  idBrand?: ReturnType<typeof getCampBrand>;
+  logoImg?: HTMLImageElement | null;
+};
+
 /**
- * Renders a crisp ~305 DPI Portrait ID Card JPG for a student and triggers download.
+ * Renders the exact Portrait ID Card onto a high-DPI Canvas and returns a JPEG data URL.
+ * Shared by single JPG export, custom PDF sheet generator, and live sheet preview so the card design never changes.
  */
-export async function exportStudentIdCardJpg(
+export async function renderStudentIdCardDataUrl(
   student: any,
   teamLabel = "Unassigned",
-  opts?: { cardW?: number; cardH?: number; filename?: string }
-) {
-  if (!student || typeof document === "undefined") return;
-  const cardW = opts?.cardW || 58;
-  const cardH = opts?.cardH || 86;
-  const pxPerMm = 12; // ~305 DPI
-  const W = Math.round(cardW * pxPerMm);
-  const H = Math.round(cardH * pxPerMm);
-  const sx = W / 58;
-  const sy = H / 86;
+  opts?: CardRenderOptions
+): Promise<string> {
+  if (!student || typeof document === "undefined") return "";
+  const cardW = Math.max(25, Number(opts?.cardW) || 58);
+  const cardH = Math.max(35, Number(opts?.cardH) || 86);
+  const bleedMm = Math.max(0, Math.min(10, Number(opts?.bleedMm) || 0));
+  const showBorder = opts?.showCardBorder !== false;
+  const pxPerMm = opts?.pxPerMm || 12;
+
+  const trimW = Math.round(cardW * pxPerMm);
+  const trimH = Math.round(cardH * pxPerMm);
+  const bleedPx = Math.round(bleedMm * pxPerMm);
+  const totalW = trimW + bleedPx * 2;
+  const totalH = trimH + bleedPx * 2;
+  const ox = bleedPx;
+  const oy = bleedPx;
+
+  const sx = trimW / 58;
+  const sy = trimH / 86;
   const u = Math.min(sx, sy);
 
   const canvas = document.createElement("canvas");
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = totalW;
+  canvas.height = totalH;
   const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  if (!ctx) return "";
 
-  const idBrand = getCampBrand();
+  const idBrand = opts?.idBrand || getCampBrand();
   const qrPayload = getStudentQrCodeValue(student);
   const regNo = qrPayload || "PENDING";
-  const [logoUrl, qrDataUrl] = await Promise.all([
-    loadCampLogoDataUrl(),
+  const [logoImgResolved, qrDataUrl] = await Promise.all([
+    opts?.logoImg !== undefined
+      ? Promise.resolve(opts.logoImg)
+      : loadCampLogoDataUrl().then((url) => (url ? loadHtmlImage(url) : null)),
     makeQrDataUrl(qrPayload),
   ]);
-  const [logoImg, qrImg] = await Promise.all([
-    logoUrl ? loadHtmlImage(logoUrl) : Promise.resolve(null),
-    qrDataUrl ? loadHtmlImage(qrDataUrl) : Promise.resolve(null),
-  ]);
+  const qrImg = qrDataUrl ? await loadHtmlImage(qrDataUrl) : null;
+  const logoImg = logoImgResolved;
 
-  // Base white background (clean JPG)
+  // Base white background (full canvas incl. bleed)
   ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, W, H);
+  ctx.fillRect(0, 0, totalW, totalH);
 
-  // Emerald header
+  // Emerald header (extends into top/left/right bleed so edge cuts cleanly)
   const hdrH = 15.5 * sy;
   ctx.fillStyle = "#123D35";
-  ctx.fillRect(0, 0, W, hdrH);
+  ctx.fillRect(0, 0, totalW, oy + hdrH);
 
-  // Gold stripe
+  // Gold stripe (extends left/right into bleed)
   ctx.fillStyle = "#B8924A";
-  ctx.fillRect(0, hdrH, W, 1.1 * sy);
+  ctx.fillRect(0, oy + hdrH, totalW, 1.1 * sy);
 
   // Lanyard slot
   ctx.fillStyle = "rgba(255,255,255,0.45)";
-  fillRoundedRect(ctx, W / 2 - 4 * sx, 1.6 * sy, 8 * sx, 1.4 * sy, 0.7 * u);
+  fillRoundedRect(ctx, ox + trimW / 2 - 4 * sx, oy + 1.6 * sy, 8 * sx, 1.4 * sy, 0.7 * u);
   ctx.fill();
 
   // Logo badge
   if (logoImg) {
     ctx.fillStyle = "#ffffff";
-    fillRoundedRect(ctx, 3.2 * sx, 4.5 * sy, 8.8 * u, 8.8 * u, 1.4 * u);
+    fillRoundedRect(ctx, ox + 3.2 * sx, oy + 4.5 * sy, 8.8 * u, 8.8 * u, 1.4 * u);
     ctx.fill();
-    ctx.drawImage(logoImg, 3.6 * sx, 4.9 * sy, 8 * u, 8 * u);
+    ctx.drawImage(logoImg, ox + 3.6 * sx, oy + 4.9 * sy, 8 * u, 8 * u);
   }
 
   // Header brand text
-  const hdrTextX = logoImg ? 3.2 * sx + 8.8 * u + 2 * sx : 4 * sx;
+  const hdrTextX = logoImg ? ox + 3.2 * sx + 8.8 * u + 2 * sx : ox + 4 * sx;
   ctx.fillStyle = "#ffffff";
   ctx.font = `800 ${Math.round(3.1 * u)}px system-ui, -apple-system, sans-serif`;
   ctx.textAlign = "left";
-  ctx.fillText(idBrand.name, hdrTextX, 8.8 * sy);
+  ctx.fillText(idBrand.name, hdrTextX, oy + 8.8 * sy);
 
   ctx.fillStyle = "#E3C88A";
   ctx.font = `700 ${Math.round(1.9 * u)}px system-ui, -apple-system, sans-serif`;
-  ctx.fillText(`DELEGATE PASS · ${idBrand.dateRange.toUpperCase()}`, hdrTextX, 12.2 * sy);
+  ctx.fillText(`DELEGATE PASS · ${idBrand.dateRange.toUpperCase()}`, hdrTextX, oy + 12.2 * sy);
 
-  // Outer double border
-  ctx.strokeStyle = "#123D35";
-  ctx.lineWidth = 0.45 * u;
-  fillRoundedRect(ctx, 0.5 * u, 0.5 * u, W - u, H - u, 2.5 * u);
-  ctx.stroke();
+  // Trim card border (if enabled)
+  if (showBorder) {
+    ctx.strokeStyle = "#123D35";
+    ctx.lineWidth = Math.max(1, 0.42 * u);
+    if (bleedPx > 0) {
+      ctx.strokeRect(ox, oy, trimW, trimH);
+    } else {
+      fillRoundedRect(ctx, ox + 0.4 * u, oy + 0.4 * u, trimW - 0.8 * u, trimH - 0.8 * u, 2.5 * u);
+      ctx.stroke();
+    }
+  }
 
   // Centered QR Code Frame
   const qrBoxSize = 27 * u;
-  const qrX = (W - qrBoxSize) / 2;
-  const qrY = 19 * sy;
+  const qrX = ox + (trimW - qrBoxSize) / 2;
+  const qrY = oy + 19 * sy;
   ctx.fillStyle = "#ffffff";
   ctx.strokeStyle = "#D6E2DC";
-  ctx.lineWidth = 0.35 * u;
+  ctx.lineWidth = Math.max(1, 0.35 * u);
   fillRoundedRect(ctx, qrX, qrY, qrBoxSize, qrBoxSize, 2 * u);
   ctx.fill();
   ctx.stroke();
@@ -625,39 +651,39 @@ export async function exportStudentIdCardJpg(
   ctx.fillStyle = "#64748B";
   ctx.font = `700 ${Math.round(1.7 * u)}px ui-monospace, monospace`;
   ctx.textAlign = "center";
-  ctx.fillText("SCAN CHECK-IN", W / 2, qrY + qrBoxSize + 2.6 * sy);
+  ctx.fillText("SCAN CHECK-IN", ox + trimW / 2, qrY + qrBoxSize + 2.6 * sy);
 
   // Registration ID Pill
-  const pillW = 36 * sx;
+  const pillW = Math.min(36 * sx, trimW - 8 * sx);
   const pillH = 5.4 * sy;
-  const pillX = (W - pillW) / 2;
+  const pillX = ox + (trimW - pillW) / 2;
   const pillY = qrY + qrBoxSize + 4 * sy;
   ctx.fillStyle = "#ECFDF5";
   ctx.strokeStyle = "#A7F3D0";
-  ctx.lineWidth = 0.35 * u;
+  ctx.lineWidth = Math.max(1, 0.35 * u);
   fillRoundedRect(ctx, pillX, pillY, pillW, pillH, 1.4 * u);
   ctx.fill();
   ctx.stroke();
 
   ctx.fillStyle = "#123D35";
   ctx.font = `700 ${Math.round(2.7 * u)}px ui-monospace, monospace`;
-  ctx.fillText(regNo, W / 2, pillY + 3.7 * sy);
+  ctx.fillText(regNo, ox + trimW / 2, pillY + 3.7 * sy);
 
   // Student Name
   ctx.fillStyle = "#0F172A";
   ctx.font = `800 ${Math.round(3.15 * u)}px system-ui, -apple-system, sans-serif`;
-  const nameLines = wrapCanvasText(ctx, String(student.full_name || "Student"), W - 8 * sx, 2);
+  const nameLines = wrapCanvasText(ctx, String(student.full_name || "Student"), trimW - 8 * sx, 2);
   nameLines.forEach((ln, idx) => {
-    ctx.fillText(ln, W / 2, pillY + 9.5 * sy + idx * 3.8 * sy);
+    ctx.fillText(ln, ox + trimW / 2, pillY + 9.5 * sy + idx * 3.8 * sy);
   });
 
   // Details Box
   const boxTop = pillY + (nameLines.length > 1 ? 15.8 : 12.6) * sy;
-  const boxH = H - boxTop - 3 * sy;
+  const boxH = oy + trimH - boxTop - 3 * sy;
   ctx.fillStyle = "#F8FAF9";
   ctx.strokeStyle = "#E2E8F0";
-  ctx.lineWidth = 0.3 * u;
-  fillRoundedRect(ctx, 3.4 * sx, boxTop, W - 6.8 * sx, boxH, 1.6 * u);
+  ctx.lineWidth = Math.max(1, 0.3 * u);
+  fillRoundedRect(ctx, ox + 3.4 * sx, boxTop, trimW - 6.8 * sx, boxH, 1.6 * u);
   ctx.fill();
   ctx.stroke();
 
@@ -673,24 +699,43 @@ export async function exportStudentIdCardJpg(
   const rowStep = Math.min(3.9 * sy, (boxH - 2 * sy) / Math.max(detailPairs.length, 1));
   let infoY = boxTop + 3.5 * sy;
   for (const [lbl, val] of detailPairs) {
-    if (infoY > H - 4 * sy) break;
+    if (infoY > oy + trimH - 4 * sy) break;
     ctx.textAlign = "left";
     ctx.fillStyle = "#64748B";
     ctx.font = `600 ${Math.round(2.0 * u)}px system-ui, -apple-system, sans-serif`;
-    ctx.fillText(lbl, 5.2 * sx, infoY);
+    ctx.fillText(lbl, ox + 5.2 * sx, infoY);
 
     ctx.textAlign = "right";
     ctx.fillStyle = lbl === "Team" ? "#123D35" : "#0F172A";
     ctx.font = `700 ${Math.round(2.0 * u)}px system-ui, -apple-system, sans-serif`;
     let txt = String(val || "—");
-    while (txt.length > 3 && ctx.measureText(txt).width > W - 26 * sx) {
+    while (txt.length > 3 && ctx.measureText(txt).width > trimW - 26 * sx) {
       txt = `${txt.slice(0, -2)}…`;
     }
-    ctx.fillText(txt, W - 5.2 * sx, infoY);
+    ctx.fillText(txt, ox + trimW - 5.2 * sx, infoY);
     infoY += rowStep;
   }
 
-  const dataUrl = canvas.toDataURL("image/jpeg", 0.96);
+  return canvas.toDataURL("image/jpeg", 0.95);
+}
+
+/**
+ * Renders a crisp ~305 DPI Portrait ID Card JPG for a student and triggers download.
+ */
+export async function exportStudentIdCardJpg(
+  student: any,
+  teamLabel = "Unassigned",
+  opts?: { cardW?: number; cardH?: number; filename?: string }
+) {
+  const dataUrl = await renderStudentIdCardDataUrl(student, teamLabel, {
+    cardW: opts?.cardW || 58,
+    cardH: opts?.cardH || 86,
+    bleedMm: 0,
+    showCardBorder: true,
+    pxPerMm: 12,
+  });
+  if (!dataUrl) return;
+  const regNo = getStudentQrCodeValue(student) || "PENDING";
   const a = document.createElement("a");
   a.href = dataUrl;
   const safeName = String(regNo || student.full_name || "card").replaceAll(/[^a-zA-Z0-9_-]+/g, "-");
@@ -726,7 +771,8 @@ function drawCropMarks(
 }
 
 /**
- * Exports Portrait Student ID Cards with customizable page size, orientation, margins, card gaps, bleed, and crop marks.
+ * Exports Portrait Student ID Cards with customizable page size, orientation, margins, card gaps, bleed, and crop marks,
+ * keeping the exact same visual ID card layout and design as the single card JPG.
  */
 export async function exportCustomIdCardsPdf(
   students: any[],
@@ -745,9 +791,7 @@ export async function exportCustomIdCardsPdf(
 
   const idBrand = getCampBrand();
   const logoUrl = await loadCampLogoDataUrl();
-  const sx = m.cardW / 58;
-  const sy = m.cardH / 86;
-  const u = Math.min(sx, sy);
+  const logoImg = logoUrl ? await loadHtmlImage(logoUrl) : null;
 
   for (let i = 0; i < students.length; i++) {
     const st = students[i];
@@ -762,121 +806,20 @@ export async function exportCustomIdCardsPdf(
     const y = m.startY + row * (m.cardH + m.gapY);
     const b = m.bleedMm;
 
-    // Bleed layer extending card background & header outward cleanly before trimming
-    if (b > 0) {
-      doc.setFillColor(255, 255, 255);
-      doc.rect(x - b, y - b, m.cardW + 2 * b, m.cardH + 2 * b, "F");
-      doc.setFillColor(18, 61, 53);
-      doc.rect(x - b, y - b, m.cardW + 2 * b, 15 * sy + b, "F");
-      doc.setFillColor(184, 146, 74);
-      doc.rect(x - b, y + 15 * sy, m.cardW + 2 * b, 0.9 * sy, "F");
-    }
-
-    // Trim card surface & border
-    if (b === 0) {
-      doc.setFillColor(255, 255, 255);
-      doc.roundedRect(x, y, m.cardW, m.cardH, 3 * u, 3 * u, "F");
-      doc.setFillColor(18, 61, 53);
-      doc.roundedRect(x, y, m.cardW, 15 * sy, 3 * u, 3 * u, "F");
-      doc.rect(x, y + 9 * sy, m.cardW, 6 * sy, "F");
-      doc.setFillColor(184, 146, 74);
-      doc.rect(x, y + 15 * sy, m.cardW, 0.9 * sy, "F");
-    }
-
-    if (config.showCardBorder) {
-      doc.setDrawColor(18, 61, 53);
-      doc.setLineWidth(0.35 * u);
-      doc.roundedRect(x, y, m.cardW, m.cardH, b > 0 ? 0 : 3 * u, b > 0 ? 0 : 3 * u, "S");
-      doc.setDrawColor(184, 146, 74);
-      doc.setLineWidth(0.16 * u);
-      doc.roundedRect(x + 0.8 * u, y + 0.8 * u, m.cardW - 1.6 * u, m.cardH - 1.6 * u, 2 * u, 2 * u, "S");
-    }
-
-    // Lanyard punch hole guide
-    doc.setFillColor(255, 255, 255);
-    doc.circle(x + m.cardW / 2, y + 2.6 * sy, 0.9 * u, "F");
-
-    // Logo on left of header
-    if (logoUrl) {
-      try {
-        doc.setFillColor(255, 255, 255);
-        doc.roundedRect(x + 3.2 * sx, y + 4.4 * sy, 8.5 * u, 8.5 * u, 1.3 * u, 1.3 * u, "F");
-        doc.addImage(logoUrl, "JPEG", x + 3.6 * sx, y + 4.8 * sy, 7.7 * u, 7.7 * u);
-      } catch {
-        // Ignore logo error
-      }
-    }
-
-    const hdrX = logoUrl ? x + 3.6 * sx + 8.9 * u : x + 4 * sx;
-    doc.setTextColor(255, 255, 255);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8 * u);
-    doc.text(idBrand.name, hdrX, y + 8.3 * sy);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(5.3 * u);
-    doc.setTextColor(227, 200, 138);
-    doc.text(`DELEGATE PASS · ${idBrand.dateRange.toUpperCase()}`, hdrX, y + 12.1 * sy);
-
-    // Centered Unique QR Code
-    const qrPayload = getStudentQrCodeValue(st);
-    const regNo = qrPayload || "PENDING";
-    const qrDataUrl = await makeQrDataUrl(qrPayload);
-
-    const qrBoxSize = 27 * u;
-    const qrX = x + (m.cardW - qrBoxSize) / 2;
-    const qrY = y + 18.5 * sy;
-    if (qrDataUrl) {
-      doc.setFillColor(255, 255, 255);
-      doc.setDrawColor(214, 226, 220);
-      doc.setLineWidth(0.3 * u);
-      doc.roundedRect(qrX, qrY, qrBoxSize, qrBoxSize, 2 * u, 2 * u, "FD");
-      doc.addImage(qrDataUrl, "PNG", qrX + 1.5 * u, qrY + 1.5 * u, qrBoxSize - 3 * u, qrBoxSize - 3 * u);
-    }
-
-    // Registration ID Pill centered below QR
-    const pillW = Math.min(36 * sx, m.cardW - 8 * sx);
-    const pillX = x + (m.cardW - pillW) / 2;
-    const pillY = qrY + qrBoxSize + 2.2 * sy;
-    doc.setFillColor(236, 253, 245);
-    doc.setDrawColor(167, 243, 208);
-    doc.roundedRect(pillX, pillY, pillW, 5.2 * sy, 1.3 * u, 1.3 * u, "FD");
-    doc.setTextColor(18, 61, 53);
-    doc.setFont("courier", "bold");
-    doc.setFontSize(7.5 * u);
-    doc.text(regNo, x + m.cardW / 2, pillY + 3.6 * sy, { align: "center" });
-
-    // Student Name centered
-    doc.setTextColor(15, 23, 42);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(9 * u);
-    const nameLines = doc.splitTextToSize(String(st.full_name || "Student"), m.cardW - 8 * sx);
-    doc.text(nameLines.slice(0, 2), x + m.cardW / 2, pillY + 9.8 * sy, { align: "center" });
-
-    // Compact Details Block at bottom of Portrait Card
-    const boxTop = nameLines.length > 1 ? pillY + 16.5 * sy : pillY + 13.5 * sy;
-    doc.setFillColor(248, 250, 249);
-    doc.setDrawColor(226, 232, 240);
-    doc.roundedRect(x + 3.5 * sx, boxTop, m.cardW - 7 * sx, y + m.cardH - boxTop - 3.5 * sy, 1.5 * u, 1.5 * u, "FD");
-
     const teamLabel = st.team_id ? teamMap.get(st.team_id) || "Assigned" : "Unassigned";
-    const infoRows = [
-      `Div: ${st.division || "—"}`,
-      `Zone: ${st.zone || "—"}`,
-      `Class: ${st.class_grade || "—"} | ${st.gender || "—"}`,
-      `Team: ${teamLabel}`,
-      `Seat: ${st.dorm_seat_no || "—"} | Ph: ${st.parent_phone || st.emergency_phone || "—"}`,
-    ];
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(6.2 * u);
-    doc.setTextColor(51, 65, 85);
-    let infoY = boxTop + 4 * sy;
-    infoRows.forEach((line) => {
-      if (infoY > y + m.cardH - 4.2 * sy) return;
-      const clipped = doc.splitTextToSize(line, m.cardW - 11 * sx)[0];
-      doc.text(clipped, x + 5.5 * sx, infoY);
-      infoY += 3.9 * sy;
+    const cardDataUrl = await renderStudentIdCardDataUrl(st, teamLabel, {
+      cardW: m.cardW,
+      cardH: m.cardH,
+      bleedMm: b,
+      showCardBorder: config.showCardBorder,
+      pxPerMm: 9,
+      idBrand,
+      logoImg,
     });
+
+    if (cardDataUrl) {
+      doc.addImage(cardDataUrl, "JPEG", x - b, y - b, m.cardW + 2 * b, m.cardH + 2 * b);
+    }
 
     if (config.showCropMarks) {
       drawCropMarks(doc, x, y, m.cardW, m.cardH, b);
@@ -1038,6 +981,47 @@ export function IdCardsModal({
     const start = (clampedPage - 1) * metrics.perPage;
     return students.slice(start, start + metrics.perPage);
   }, [students, clampedPage, metrics.perPage]);
+
+  const [sheetCardUrls, setSheetCardUrls] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (viewMode !== "sheet" || !pageStudents.length) return;
+    let alive = true;
+    const timer = window.setTimeout(async () => {
+      const idBrand = getCampBrand();
+      const logoUrl = await loadCampLogoDataUrl();
+      const logoImg = logoUrl ? await loadHtmlImage(logoUrl) : null;
+      const nextMap: Record<string, string> = {};
+      for (const st of pageStudents) {
+        if (!alive) return;
+        const sid = String(st.id || st.registration_no || st.full_name);
+        const teamLabel = st.team_id ? teamMap.get(st.team_id) || "Assigned" : "Unassigned";
+        nextMap[sid] = await renderStudentIdCardDataUrl(st, teamLabel, {
+          cardW: metrics.cardW,
+          cardH: metrics.cardH,
+          bleedMm: metrics.bleedMm,
+          showCardBorder: sheetCfg.showCardBorder,
+          pxPerMm: 5,
+          idBrand,
+          logoImg,
+        });
+      }
+      if (alive) setSheetCardUrls(nextMap);
+    }, 90);
+
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [
+    viewMode,
+    pageStudents,
+    metrics.cardW,
+    metrics.cardH,
+    metrics.bleedMm,
+    sheetCfg.showCardBorder,
+    teamMap,
+  ]);
 
   const handleDownloadPdf = async () => {
     setDownloading(true);
@@ -1528,7 +1512,7 @@ export function IdCardsModal({
               <div
                 className="relative bg-white shadow-xl border border-slate-300 shrink-0"
                 style={{
-                  width: sheetCfg.orientation === "landscape" ? "min(100%, 620px)" : "min(100%, 440px)",
+                  width: sheetCfg.orientation === "landscape" ? "min(100%, 620px)" : "min(100%, 420px)",
                   aspectRatio: `${metrics.pageW} / ${metrics.pageH}`,
                 }}
               >
@@ -1543,8 +1527,9 @@ export function IdCardsModal({
                   }}
                 />
 
-                {/* Card Slots on Current Page */}
+                {/* Card Slots on Current Page (Exact ID Card Design) */}
                 {pageStudents.map((st, idx) => {
+                  const sid = String(st.id || st.registration_no || st.full_name || idx);
                   const col = idx % metrics.cols;
                   const row = Math.floor(idx / metrics.cols);
                   const x = metrics.startX + col * (metrics.cardW + metrics.gapX);
@@ -1558,12 +1543,15 @@ export function IdCardsModal({
                   const bleedTopPct = ((y - b) / metrics.pageH) * 100;
                   const bleedWPct = ((metrics.cardW + 2 * b) / metrics.pageW) * 100;
                   const bleedHPct = ((metrics.cardH + 2 * b) / metrics.pageH) * 100;
+                  const renderedUrl = sheetCardUrls[sid];
 
                   return (
-                    <div key={st.id || st.registration_no || idx}>
-                      {b > 0 && (
-                        <div
-                          className="absolute bg-rose-100/70 border border-rose-300/70"
+                    <div key={sid}>
+                      {renderedUrl ? (
+                        <img
+                          src={renderedUrl}
+                          alt={st.full_name || "ID Card"}
+                          className="absolute block object-fill select-none"
                           style={{
                             left: `${bleedLeftPct}%`,
                             top: `${bleedTopPct}%`,
@@ -1571,40 +1559,31 @@ export function IdCardsModal({
                             height: `${bleedHPct}%`,
                           }}
                         />
+                      ) : (
+                        <div
+                          className="absolute bg-slate-50 border border-slate-200 flex items-center justify-center text-[8px] text-slate-400"
+                          style={{
+                            left: `${leftPct}%`,
+                            top: `${topPct}%`,
+                            width: `${wPct}%`,
+                            height: `${hPct}%`,
+                          }}
+                        >
+                          Rendering...
+                        </div>
                       )}
-                      <div
-                        className={`absolute bg-white flex flex-col items-center justify-between overflow-hidden ${
-                          sheetCfg.showCardBorder ? "border border-[#123D35]/70" : ""
-                        }`}
-                        style={{
-                          left: `${leftPct}%`,
-                          top: `${topPct}%`,
-                          width: `${wPct}%`,
-                          height: `${hPct}%`,
-                        }}
-                      >
-                        <div className="w-full h-[18%] bg-[#123D35] border-b-2 border-[#B8924A] flex items-center justify-center px-1">
-                          <span className="text-[7px] font-extrabold text-white truncate">
-                            INDUCCION 5.0
-                          </span>
-                        </div>
-                        <div className="my-auto flex flex-col items-center px-1 text-center gap-0.5 min-w-0 w-full">
-                          <div className="w-5 h-5 rounded border border-slate-300 bg-slate-50 flex items-center justify-center">
-                            <QrCode size={12} className="text-forest" />
-                          </div>
-                          <span className="font-mono text-[6px] font-bold text-forest truncate max-w-full">
-                            {getStudentQrCodeValue(st) || "ID"}
-                          </span>
-                          <span className="text-[7px] font-bold text-slate-900 truncate max-w-full">
-                            {st.full_name}
-                          </span>
-                        </div>
-                        <div className="w-full h-[14%] bg-[#f8faf9] border-t border-slate-200 flex items-center justify-center px-1">
-                          <span className="text-[5.5px] text-slate-500 truncate">
-                            {st.zone || st.division || "Delegate Pass"}
-                          </span>
-                        </div>
-                      </div>
+
+                      {b > 0 && (
+                        <div
+                          className="pointer-events-none absolute border border-dashed border-rose-400/70"
+                          style={{
+                            left: `${leftPct}%`,
+                            top: `${topPct}%`,
+                            width: `${wPct}%`,
+                            height: `${hPct}%`,
+                          }}
+                        />
+                      )}
 
                       {/* Trim / Cutting Marks */}
                       {sheetCfg.showCropMarks && (
