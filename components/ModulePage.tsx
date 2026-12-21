@@ -166,6 +166,7 @@ export default function ModulePage({
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const saveLockRef = useRef(false);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [filterValues, setFilterValues] = useState<Record<string, string>>(
@@ -394,8 +395,11 @@ export default function ModulePage({
 
   const saveForm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saveLockRef.current || saving) return;
+    saveLockRef.current = true;
     setSaving(true);
     setFeedback(null);
+    try {
 
     const payload: Record<string, any> = {};
     for (const f of fields) {
@@ -467,7 +471,10 @@ export default function ModulePage({
       setForm({});
       await load();
     }
-    setSaving(false);
+    } finally {
+      saveLockRef.current = false;
+      setSaving(false);
+    }
   };
 
   const confirmDelete = async () => {

@@ -158,6 +158,7 @@ export default function ArrivalFeeCounterPage() {
   const [fFeeAmount, setFFeeAmount] = useState<string>("0");
   const [fPaymentMode, setFPaymentMode] = useState("Cash");
   const [savingCheckin, setSavingCheckin] = useState(false);
+  const submitLockRef = useRef(false);
   const [modalErr, setModalErr] = useState<string | null>(null);
 
   // Admin Counter Settings Modal
@@ -339,7 +340,9 @@ export default function ArrivalFeeCounterPage() {
 
   const ensureAutoTeamFallback = async (updatedStudent: any) => {
     if (!updatedStudent?.arrived) return updatedStudent;
-    if (updatedStudent.team_id && updatedStudent.dorm_seat_no) return updatedStudent;
+    const needTeam = !updatedStudent.team_id;
+    const needDorm = !updatedStudent.dorm_seat_no && dorms.length > 0;
+    if (!needTeam && !needDorm) return updatedStudent;
     try {
       const {
         data: { session },
@@ -577,44 +580,50 @@ export default function ArrivalFeeCounterPage() {
       }
 
       if (!missingRequired && !feeBlocked) {
-        const { data, error } = await supabase.rpc("process_counter_checkin", {
-          p_student_id: match.id,
-          p_student_updates: {},
-          p_arrival_data: match.arrival_data || {},
-          p_mark_arrived: true,
-          p_fee_paid: Boolean(match.fee_paid),
-          p_fee_amount: match.fee_amount ?? null,
-          p_fee_payment_mode: match.fee_payment_mode ?? null,
-        });
-        if (error) {
-          setFeedback({ type: "err", text: error.message });
-          setCamScanFeedback({ type: "err", studentName: match.full_name, text: error.message });
+        if (submitLockRef.current) return;
+        submitLockRef.current = true;
+        try {
+          const { data, error } = await supabase.rpc("process_counter_checkin", {
+            p_student_id: match.id,
+            p_student_updates: {},
+            p_arrival_data: match.arrival_data || {},
+            p_mark_arrived: true,
+            p_fee_paid: Boolean(match.fee_paid),
+            p_fee_amount: match.fee_amount ?? null,
+            p_fee_payment_mode: match.fee_payment_mode ?? null,
+          });
+          if (error) {
+            setFeedback({ type: "err", text: error.message });
+            setCamScanFeedback({ type: "err", studentName: match.full_name, text: error.message });
+            announceScanResult({
+              kind: "err",
+              speech: `${match.full_name}. Error`,
+              audioEnabled: scanAudioVoice,
+              voiceEnabled: scanAudioVoice,
+            });
+            return;
+          }
+          let updated = data || { ...match, arrived: true };
+          updated = await ensureAutoTeamFallback(updated);
+          setStudents((prev) => prev.map((x) => (x.id === match.id ? { ...x, ...updated } : x)));
+          const dormRoom = updated.dormitory_id ? dormMap.get(updated.dormitory_id) || "" : "";
+          const seatText = updated.dorm_seat_no ? ` · ${dormRoom ? `${dormRoom} ` : ""}(${updated.dorm_seat_no})` : "";
+          const assignedTeamLabel = updated.team_id ? teamMap.get(updated.team_id) || "" : "";
+          const teamText = assignedTeamLabel ? ` · Team: ${assignedTeamLabel}` : "";
+          const okMsg = `${updated.full_name} marked Arrived${seatText}${teamText}.`;
+          setFeedback({ type: "ok", text: okMsg });
+          setCamScanFeedback({ type: "ok", studentName: updated.full_name, text: okMsg });
           announceScanResult({
-            kind: "err",
-            speech: `${match.full_name}. Error`,
+            kind: "ok",
+            speech: `${updated.full_name}. Arrived${updated.dorm_seat_no ? `, seat ${updated.dorm_seat_no}` : ""}${assignedTeamLabel ? `, ${assignedTeamLabel}` : ""}`,
             audioEnabled: scanAudioVoice,
             voiceEnabled: scanAudioVoice,
           });
+          setQrInput("");
           return;
+        } finally {
+          submitLockRef.current = false;
         }
-        let updated = data || { ...match, arrived: true };
-        updated = await ensureAutoTeamFallback(updated);
-        setStudents((prev) => prev.map((x) => (x.id === match.id ? { ...x, ...updated } : x)));
-        const dormRoom = updated.dormitory_id ? dormMap.get(updated.dormitory_id) || "" : "";
-        const seatText = updated.dorm_seat_no ? ` · ${dormRoom ? `${dormRoom} ` : ""}(${updated.dorm_seat_no})` : "";
-        const assignedTeamLabel = updated.team_id ? teamMap.get(updated.team_id) || "" : "";
-        const teamText = assignedTeamLabel ? ` · Team: ${assignedTeamLabel}` : "";
-        const okMsg = `${updated.full_name} marked Arrived${seatText}${teamText}.`;
-        setFeedback({ type: "ok", text: okMsg });
-        setCamScanFeedback({ type: "ok", studentName: updated.full_name, text: okMsg });
-        announceScanResult({
-          kind: "ok",
-          speech: `${updated.full_name}. Arrived${updated.dorm_seat_no ? `, seat ${updated.dorm_seat_no}` : ""}${assignedTeamLabel ? `, ${assignedTeamLabel}` : ""}`,
-          audioEnabled: scanAudioVoice,
-          voiceEnabled: scanAudioVoice,
-        });
-        setQrInput("");
-        return;
       }
     }
 
@@ -642,6 +651,7 @@ export default function ArrivalFeeCounterPage() {
 
   const submitCheckIn = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current || savingCheckin) return;
     if (!modalMode) return;
     if (modalMode === "checkin" && !activeStudent) return;
     setModalErr(null);
@@ -652,6 +662,33 @@ export default function ArrivalFeeCounterPage() {
         `This counter only checks in ${activeWing === "girls" ? "Girls (FEMALE)" : "Boys (MALE)"} students.`
       );
       return;
+    }
+
+    if (modalMode === "register") {
+      const nameNorm = fName.trim().toUpperCase();
+      const phoneNorm = fParentPhone.replace(/\D/g, "");
+      const emgNorm = fEmergencyPhone.replace(/\D/g, "");
+      const duplicate = students.find((st) => {
+        if (String(st.full_name || "").trim().toUpperCase() !== nameNorm) return false;
+        const stPhone = String(st.parent_phone || "").replace(/\D/g, "");
+        const stEmg = String(st.emergency_phone || "").replace(/\D/g, "");
+        if (phoneNorm.length >= 6 && (stPhone === phoneNorm || stEmg === phoneNorm)) {
+          return true;
+        }
+        if (emgNorm.length >= 6 && (stPhone === emgNorm || stEmg === emgNorm)) {
+          return true;
+        }
+        if (fDob && st.dob && String(st.dob).slice(0, 10) === fDob) {
+          return true;
+        }
+        return false;
+      });
+      if (duplicate) {
+        setModalErr(
+          `Duplicate prevented: ${duplicate.full_name} is already registered (${duplicate.registration_no || "existing record"}). Close this modal and use Check In on that row instead.`
+        );
+        return;
+      }
     }
 
     if (fMarkArrived) {
@@ -684,68 +721,85 @@ export default function ArrivalFeeCounterPage() {
       ...(isAdmin ? { team_id: fTeamId || "" } : {}),
     };
 
+    submitLockRef.current = true;
     setSavingCheckin(true);
-    const { data, error } =
-      modalMode === "register"
-        ? await supabase.rpc("register_counter_student", {
-            p_student: studentUpdates,
-            p_arrival_data: fArrivalData,
-            p_exam_required: fExamRequired,
-            p_mark_arrived: fMarkArrived,
-            p_fee_paid: fFeePaid,
-            p_fee_amount: fFeePaid ? Number(fFeeAmount || campFeeAmount || 0) : null,
-            p_fee_payment_mode: fFeePaid ? fPaymentMode : null,
-          })
-        : await supabase.rpc("process_counter_checkin", {
-            p_student_id: activeStudent.id,
-            p_student_updates: studentUpdates,
-            p_arrival_data: fArrivalData,
-            p_mark_arrived: fMarkArrived,
-            p_fee_paid: fFeePaid,
-            p_fee_amount: fFeePaid ? Number(fFeeAmount || campFeeAmount || 0) : null,
-            p_fee_payment_mode: fFeePaid ? fPaymentMode : null,
-          });
-    setSavingCheckin(false);
-
-    if (error) {
-      setModalErr(error.message);
-      return;
-    }
-
-    let updated = data || {
-      ...(activeStudent || {}),
-      full_name: fName.trim(),
-      arrived: fMarkArrived,
-      fee_paid: fFeePaid,
-      fee_amount: fFeePaid ? Number(fFeeAmount || campFeeAmount || 0) : null,
-      fee_payment_mode: fPaymentMode,
-    };
-    updated = await ensureAutoTeamFallback(updated);
-
-    const dormSuffix = updated.dorm_seat_no
-      ? ` · Dorm: ${dormMap.get(updated.dormitory_id) || "Assigned"} (${updated.dorm_seat_no})`
-      : "";
-    const teamSuffix = updated.team_id
-      ? ` · Team: ${teamMap.get(updated.team_id) || "Assigned"}`
-      : "";
-
-    setFeedback({
-      type: "ok",
-      text:
+    try {
+      const { data, error } =
         modalMode === "register"
-          ? `Registered ${updated.full_name} (${updated.registration_no || "ID generated"})${
-              fExamRequired ? " · Entrance Exam Pending" : ""
-            }${dormSuffix}${teamSuffix}.`
-          : `${updated.full_name} saved${updated.arrived ? " & marked Arrived" : ""}${dormSuffix}${teamSuffix}${
-              updated.fee_paid ? ` · Fee Receipt ${updated.fee_receipt_no || ""}` : ""
-            }.`,
-    });
-    setModalMode(null);
-    setActiveStudent(null);
-    await loadData();
+          ? await supabase.rpc("register_counter_student", {
+              p_student: studentUpdates,
+              p_arrival_data: fArrivalData,
+              p_exam_required: fExamRequired,
+              p_mark_arrived: fMarkArrived,
+              p_fee_paid: fFeePaid,
+              p_fee_amount: fFeePaid ? Number(fFeeAmount || campFeeAmount || 0) : null,
+              p_fee_payment_mode: fFeePaid ? fPaymentMode : null,
+            })
+          : await supabase.rpc("process_counter_checkin", {
+              p_student_id: activeStudent.id,
+              p_student_updates: studentUpdates,
+              p_arrival_data: fArrivalData,
+              p_mark_arrived: fMarkArrived,
+              p_fee_paid: fFeePaid,
+              p_fee_amount: fFeePaid ? Number(fFeeAmount || campFeeAmount || 0) : null,
+              p_fee_payment_mode: fFeePaid ? fPaymentMode : null,
+            });
 
-    if (updated.fee_paid) {
-      setReceiptStudent(updated);
+      if (error) {
+        setModalErr(error.message);
+        return;
+      }
+
+      let updated = data || {
+        ...(activeStudent || {}),
+        full_name: fName.trim(),
+        arrived: fMarkArrived,
+        fee_paid: fFeePaid,
+        fee_amount: fFeePaid ? Number(fFeeAmount || campFeeAmount || 0) : null,
+        fee_payment_mode: fPaymentMode,
+      };
+      if (
+        modalMode === "register" &&
+        activeCampId &&
+        updated?.id &&
+        updated.camp_id !== activeCampId
+      ) {
+        await supabase
+          .from("students")
+          .update({ camp_id: activeCampId })
+          .eq("id", updated.id);
+        updated = { ...updated, camp_id: activeCampId };
+      }
+      updated = await ensureAutoTeamFallback(updated);
+
+      const dormSuffix = updated.dorm_seat_no
+        ? ` · Dorm: ${dormMap.get(updated.dormitory_id) || "Assigned"} (${updated.dorm_seat_no})`
+        : "";
+      const teamSuffix = updated.team_id
+        ? ` · Team: ${teamMap.get(updated.team_id) || "Assigned"}`
+        : "";
+
+      setFeedback({
+        type: "ok",
+        text:
+          modalMode === "register"
+            ? `Registered ${updated.full_name} (${updated.registration_no || "ID generated"})${
+                fExamRequired ? " · Entrance Exam Pending" : ""
+              }${dormSuffix}${teamSuffix}.`
+            : `${updated.full_name} saved${updated.arrived ? " & marked Arrived" : ""}${dormSuffix}${teamSuffix}${
+                updated.fee_paid ? ` · Fee Receipt ${updated.fee_receipt_no || ""}` : ""
+              }.`,
+      });
+      setModalMode(null);
+      setActiveStudent(null);
+      await loadData();
+
+      if (updated.fee_paid) {
+        setReceiptStudent(updated);
+      }
+    } finally {
+      submitLockRef.current = false;
+      setSavingCheckin(false);
     }
   };
 

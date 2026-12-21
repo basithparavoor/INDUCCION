@@ -1029,7 +1029,7 @@ begin
   end if;
 
   insert into public.students (
-    full_name, dob, gender, class_grade, institution,
+    full_name, dob, gender, camp_id, class_grade, institution,
     parent_name, parent_phone, emergency_phone, division, zone, team_id,
     registered_by, status, registered_on_spot, exam_required, exam_status,
     arrival_data, arrived, arrived_at, arrived_by,
@@ -1038,6 +1038,13 @@ begin
     v_name,
     nullif(trim(p_student->>'dob'), '')::date,
     nullif(trim(p_student->>'gender'), ''),
+    coalesce(
+      nullif(trim(p_student->>'camp_id'), '')::uuid,
+      case
+        when upper(coalesce(nullif(trim(p_student->>'gender'), ''), '')) = 'FEMALE' then public.default_girls_camp_id()
+        else public.default_boys_camp_id()
+      end
+    ),
     nullif(trim(p_student->>'class_grade'), ''),
     nullif(trim(p_student->>'institution'), ''),
     nullif(trim(p_student->>'parent_name'), ''),
@@ -2254,7 +2261,7 @@ begin
   end if;
 
   insert into public.students (
-    full_name, dob, gender, class_grade, institution,
+    full_name, dob, gender, camp_id, class_grade, institution,
     parent_name, parent_phone, emergency_phone, division, zone, team_id,
     registered_by, status, registered_on_spot, exam_required, exam_status,
     arrival_data, arrived, arrived_at, arrived_by,
@@ -2263,6 +2270,13 @@ begin
     v_name,
     nullif(trim(p_student->>'dob'), '')::date,
     nullif(trim(p_student->>'gender'), ''),
+    coalesce(
+      nullif(trim(p_student->>'camp_id'), '')::uuid,
+      case
+        when upper(coalesce(nullif(trim(p_student->>'gender'), ''), '')) = 'FEMALE' then public.default_girls_camp_id()
+        else public.default_boys_camp_id()
+      end
+    ),
     nullif(trim(p_student->>'class_grade'), ''),
     nullif(trim(p_student->>'institution'), ''),
     nullif(trim(p_student->>'parent_name'), ''),
