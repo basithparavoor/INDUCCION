@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
 import {
   getServiceAdminClient,
   readConfigJson,
   writeConfigJson,
 } from "@/lib/serverConfigStore";
+import { verifyWingCaller } from "@/lib/serverCampWing";
+import { resolvePermissions } from "@/lib/permissions";
 
 export type CounterDeskRow = {
   id?: string;
@@ -37,6 +38,7 @@ const DEFAULT_DESKS: CounterDeskRow[] = [
 
 const MANAGE_ROLES = new Set([
   "super_admin",
+  "girls_sub_admin",
   "camp_director",
   "camp_coordinator",
   "academic",
@@ -59,58 +61,23 @@ function normalizeDesks(raw: any): { desks: CounterDeskRow[] } {
   };
 }
 
-async function verifyCaller(req: NextRequest) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) {
-    return { error: NextResponse.json({ error: "Env missing." }, { status: 500 }) };
-  }
-
-  const authHeader = req.headers.get("authorization") || "";
-  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
-  if (!token) {
-    return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
-  }
-
-  const userClient = createClient(url, anonKey, {
-    global: { headers: { Authorization: `Bearer ${token}` } },
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-
-  const { data: userData, error: userErr } = await userClient.auth.getUser(token);
-  if (userErr || !userData?.user) {
-    return { error: NextResponse.json({ error: "Invalid session" }, { status: 401 }) };
-  }
-
-  const { data: callerProfile } = await userClient
-    .from("profiles")
-    .select("id,role,active")
-    .eq("id", userData.user.id)
-    .single();
-
-  if (!callerProfile || !callerProfile.active) {
-    return { error: NextResponse.json({ error: "Inactive account" }, { status: 403 }) };
-  }
-
-  return { callerId: callerProfile.id, role: callerProfile.role, userClient };
-}
-
 export async function GET(req: NextRequest) {
-  const auth = await verifyCaller(req);
+  const auth = await verifyWingCaller(req);
   if ("error" in auth) return auth.error;
 
   const admin = getServiceAdminClient();
   const db = admin || auth.userClient;
+  const isGirls = auth.wing === "girls";
 
-  // Try counter_desks table first only if admin client exists (so browser never logs 404), else config store
-  if (admin) {
+  if (admin && auth.targetCampId) {
     try {
       const { data, error } = await db
         .from("counter_desks")
         .select("*")
+        .eq("camp_id", auth.targetCampId)
         .order("counter_code");
       if (!error && Array.isArray(data) && data.length > 0) {
-        return NextResponse.json({ ok: true, desks: data.slice(0, 2) });
+        return NextResponse.json({ ok: true, desks: data.slice(0, 2), wing: auth.wing });
       }
     } catch {
       // Fall through to config store
@@ -119,8 +86,8 @@ export async function GET(req: NextRequest) {
 
   const cfg = await readConfigJson(
     {
-      filePath: "counter-desks.json",
-      configKey: "counter-desks",
+      filePath: isGirls ? "counter-desks-girls.json" : "counter-desks.json",
+      configKey: isGirls ? "counter-desks-girls" : "counter-desks",
       admin,
       userClient: auth.userClient,
     },
@@ -128,29 +95,43 @@ export async function GET(req: NextRequest) {
     normalizeDesks
   );
 
-  return NextResponse.json({ ok: true, desks: cfg.desks });
+  return NextResponse.json({ ok: true, desks: cfg.desks, wing: auth.wing });
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await verifyCaller(req);
+  const body = await req.json().catch(() => ({}));
+  const auth = await verifyWingCaller(req, {
+    bodyWing: body?.wing,
+    requireWrite: true,
+  });
   if ("error" in auth) return auth.error;
 
-  if (!MANAGE_ROLES.has(auth.role)) {
+  const perms = resolvePermissions(
+    auth.callerProfile.role,
+    auth.roleTemplates,
+    auth.callerProfile.permissions
+  );
+  if (
+    !MANAGE_ROLES.has(auth.callerProfile.role) &&
+    !perms.schedule?.edit &&
+    !perms.counter?.edit
+  ) {
     return NextResponse.json(
       { error: "Only Admins can update Counter Desks." },
       { status: 403 }
     );
   }
 
-  const body = await req.json().catch(() => ({}));
   const incoming = normalizeDesks(body).desks;
   const admin = getServiceAdminClient();
+  const isGirls = auth.wing === "girls";
 
-  if (admin) {
+  if (admin && auth.targetCampId) {
     try {
       let tableExists = true;
       for (const d of incoming) {
         const payload = {
+          camp_id: auth.targetCampId,
           counter_code: d.counter_code,
           counter_name: d.counter_name.trim() || d.counter_code,
           account_user_id: d.account_user_id || null,
@@ -173,8 +154,9 @@ export async function POST(req: NextRequest) {
         const { data: fresh } = await admin
           .from("counter_desks")
           .select("*")
+          .eq("camp_id", auth.targetCampId)
           .order("counter_code");
-        return NextResponse.json({ ok: true, desks: fresh || incoming });
+        return NextResponse.json({ ok: true, desks: fresh || incoming, wing: auth.wing });
       }
     } catch {
       // Fall through to config store
@@ -183,8 +165,8 @@ export async function POST(req: NextRequest) {
 
   const saved = await writeConfigJson(
     {
-      filePath: "counter-desks.json",
-      configKey: "counter-desks",
+      filePath: isGirls ? "counter-desks-girls.json" : "counter-desks.json",
+      configKey: isGirls ? "counter-desks-girls" : "counter-desks",
       admin,
       userClient: auth.userClient,
     },
@@ -192,5 +174,5 @@ export async function POST(req: NextRequest) {
     normalizeDesks
   );
 
-  return NextResponse.json({ ok: true, desks: saved.desks });
+  return NextResponse.json({ ok: true, desks: saved.desks, wing: auth.wing });
 }

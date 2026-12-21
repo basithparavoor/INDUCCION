@@ -3,6 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
+import {
+  recordMatchesCamp,
+  studentMatchesWing,
+  userBelongsToWing,
+} from "@/lib/campWing";
+import { campOpsWrite } from "@/lib/campWrite";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import { TablePagination } from "@/components/TablePagination";
 import {
@@ -32,6 +38,7 @@ type TeamRow = {
   mentor_id: string | null;
   max_capacity?: number | null;
   display_order?: number | null;
+  camp_id?: string | null;
   created_at?: string;
 };
 
@@ -62,7 +69,16 @@ function getTeamCap(t: TeamRow): number {
 }
 
 export default function Teams() {
-  const { profile, can } = useAuth();
+  const {
+    profile,
+    session,
+    can,
+    activeWing,
+    activeCampId,
+    boysCampId,
+    campAccess,
+    roleTemplates,
+  } = useAuth();
   const canView = can("teams", "view");
   const canCreate = can("teams", "create");
   const canEdit = can("teams", "edit");
@@ -71,8 +87,11 @@ export default function Teams() {
 
   const isAdmin =
     profile?.role === "super_admin" ||
+    profile?.role === "girls_sub_admin" ||
     profile?.role === "camp_director" ||
     profile?.role === "camp_coordinator" ||
+    Boolean(campAccess.isSubAdmin) ||
+    Boolean(campAccess.isCampusPrincipal) ||
     canEdit;
 
   const [tab, setTab] = useState<"teams" | "roster">("teams");
@@ -131,14 +150,14 @@ export default function Teams() {
       supabase
         .from("students")
         .select(
-          "id,registration_no,full_name,gender,class_grade,division,zone,arrived,arrived_at,archived,team_id,created_at"
+          "id,registration_no,full_name,gender,class_grade,division,zone,arrived,arrived_at,archived,team_id,camp_id,created_at"
         )
         .or("archived.is.null,archived.eq.false")
         .order("arrived_at", { ascending: true, nullsFirst: false })
         .order("created_at", { ascending: true }),
       supabase
         .from("profiles")
-        .select("id,full_name,role")
+        .select("id,full_name,role,permissions")
         .eq("active", true)
         .not("role", "in", "(divisional_head,sub_user)")
         .order("full_name"),
@@ -147,14 +166,16 @@ export default function Teams() {
     if (tmErr) {
       setFeedback({ type: "err", text: tmErr.message });
     } else {
-      const sortedTeams = ((tm as TeamRow[]) || []).sort((a, b) => {
-        const oa = Number(a.display_order ?? 999);
-        const ob = Number(b.display_order ?? 999);
-        if (oa !== ob) return oa - ob;
-        return String(a.code || "").localeCompare(String(b.code || ""), undefined, {
-          numeric: true,
+      const sortedTeams = ((tm as TeamRow[]) || [])
+        .filter((t) => recordMatchesCamp(t, activeCampId, boysCampId))
+        .sort((a, b) => {
+          const oa = Number(a.display_order ?? 999);
+          const ob = Number(b.display_order ?? 999);
+          if (oa !== ob) return oa - ob;
+          return String(a.code || "").localeCompare(String(b.code || ""), undefined, {
+            numeric: true,
+          });
         });
-      });
       setTeams(sortedTeams);
       if (
         sortedTeams.length > 0 &&
@@ -167,18 +188,22 @@ export default function Teams() {
       }
     }
     setStudents(
-      ((st as StudentRow[]) || []).filter(
-        (s) => String(s.gender || "").trim().toUpperCase() !== "FEMALE"
+      ((st as StudentRow[]) || []).filter((s) =>
+        studentMatchesWing(s, activeWing, activeCampId)
       )
     );
-    setMentors((pr as StaffOption[]) || []);
+    setMentors(
+      ((pr as StaffOption[]) || []).filter((m) =>
+        userBelongsToWing(m, activeWing, roleTemplates)
+      )
+    );
     setLoading(false);
   };
 
   useEffect(() => {
     if (canView) loadData();
     else setLoading(false);
-  }, [canView]);
+  }, [canView, activeWing, activeCampId]);
 
   const mentorMap = useMemo(
     () => new Map(mentors.map((m) => [m.id, m.full_name])),
@@ -245,6 +270,7 @@ export default function Teams() {
 
     setSavingTeam(true);
     const basePayload: Record<string, any> = {
+      ...(activeCampId && !editingTeam ? { camp_id: activeCampId } : {}),
       code: tCode.trim(),
       name: tName.trim(),
       leader_name: tLeader.trim() || null,
@@ -257,7 +283,7 @@ export default function Teams() {
     };
 
     const payloadToSend = schemaSupportsCapacity ? fullPayload : basePayload;
-    let res = editingTeam
+    let res: { error: any } = editingTeam
       ? await supabase.from("teams").update(payloadToSend).eq("id", editingTeam.id)
       : await supabase.from("teams").insert(payloadToSend);
 
@@ -271,6 +297,21 @@ export default function Teams() {
       res = editingTeam
         ? await supabase.from("teams").update(basePayload).eq("id", editingTeam.id)
         : await supabase.from("teams").insert(basePayload);
+    }
+
+    if (
+      res.error &&
+      (res.error.code === "42501" ||
+        /row-level security|permission denied|policy/i.test(res.error.message || ""))
+    ) {
+      res = await campOpsWrite({
+        table: "teams",
+        action: editingTeam ? "update" : "insert",
+        payload: schemaSupportsCapacity ? fullPayload : basePayload,
+        id: editingTeam?.id || null,
+        wing: activeWing,
+        token: session?.access_token,
+      });
     }
 
     setSavingTeam(false);
@@ -380,7 +421,7 @@ export default function Teams() {
             "Content-Type": "application/json",
             Authorization: `Bearer ${session.access_token}`,
           },
-          body: JSON.stringify({ studentIds: pending.map((s) => s.id) }),
+          body: JSON.stringify({ studentIds: pending.map((s) => s.id), wing: activeWing }),
         });
         if (res.ok) {
           const json = await res.json();

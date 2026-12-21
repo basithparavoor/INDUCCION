@@ -20,6 +20,12 @@ import { QrCameraScannerModal, type QrScanStatusMessage } from "@/components/QrC
 import { TablePagination, usePagination } from "@/components/TablePagination";
 import { announceScanResult, unlockScanAudio } from "@/lib/scan-audio";
 import {
+  recordMatchesCamp,
+  studentMatchesWing,
+  userBelongsToWing,
+} from "@/lib/campWing";
+import { campOpsWrite } from "@/lib/campWrite";
+import {
   ClipboardCheck,
   QrCode,
   Camera,
@@ -144,23 +150,38 @@ function isWithinPeriodWindow(p: PeriodRow, nowIst: { dateStr: string; timeStr: 
 }
 
 export default function Attendance() {
-  const { can, profile, session: authSession } = useAuth();
+  const {
+    can,
+    profile,
+    session: authSession,
+    roleTemplates,
+    activeWing,
+    activeCampId,
+    boysCampId,
+    campAccess,
+    isWingReadOnly,
+  } = useAuth();
   const canEdit = can("attendance", "edit");
   const canDelete = can("attendance", "delete");
   const canExport = can("attendance", "export");
 
   const isCentralAdmin =
-    profile?.role === "super_admin" ||
-    profile?.role === "camp_director" ||
-    profile?.role === "camp_coordinator";
+    !isWingReadOnly &&
+    (profile?.role === "super_admin" ||
+      profile?.role === "girls_sub_admin" ||
+      profile?.role === "camp_director" ||
+      profile?.role === "camp_coordinator" ||
+      campAccess.isSubAdmin ||
+      campAccess.isCampusPrincipal);
 
-  const isFullAttendanceAdmin = isCentralAdmin || profile?.role === "academic";
+  const isFullAttendanceAdmin =
+    isCentralAdmin || (!isWingReadOnly && profile?.role === "academic");
 
   const canManagePeriods =
-    isCentralAdmin || profile?.role === "academic";
+    !isWingReadOnly && (isCentralAdmin || profile?.role === "academic");
 
   const canManageArrival =
-    isCentralAdmin || profile?.role === "registration";
+    !isWingReadOnly && (isCentralAdmin || profile?.role === "registration");
 
   const [mode, setMode] = useState<"session" | "arrival" | "periods">("session");
   const [students, setStudents] = useState<any[]>([]);
@@ -238,16 +259,16 @@ export default function Attendance() {
     ] = await Promise.all([
       supabase
         .from("students")
-        .select("id,full_name,registration_no,gender,division,zone,team_id,arrived,arrived_at,is_sick,sick_reason,sick_since")
+        .select("id,full_name,registration_no,gender,division,zone,team_id,arrived,arrived_at,is_sick,sick_reason,sick_since,camp_id")
         .eq("archived", false)
         .order("full_name"),
       supabase
         .from("teams")
-        .select("id,code,name,mentor_id")
+        .select("id,code,name,mentor_id,camp_id")
         .order("code"),
       supabase
         .from("profiles")
-        .select("id,full_name,email,role")
+        .select("id,full_name,email,role,permissions")
         .eq("active", true)
         .not("role", "in", "(divisional_head,sub_user)")
         .order("full_name"),
@@ -258,11 +279,11 @@ export default function Attendance() {
         .order("start_time", { ascending: true }),
       supabase
         .from("sessions")
-        .select("id,title,session_date,start_time,end_time,session_kind,is_joint,attendance_required")
+        .select("id,title,session_date,start_time,end_time,session_kind,is_joint,attendance_required,camp_id")
         .order("session_date", { ascending: true })
         .order("start_time", { ascending: true }),
       token
-        ? fetch("/api/teaching-classrooms", {
+        ? fetch(`/api/teaching-classrooms?wing=${activeWing}`, {
             headers: { Authorization: `Bearer ${token}` },
           })
             .then((r) => (r.ok ? r.json() : null))
@@ -273,14 +294,30 @@ export default function Attendance() {
     if (tcJson?.config) setTeachingConfig(tcJson.config);
 
     setStudents(
-      ((st as any[]) || []).filter(
-        (s) => String(s.gender || "").trim().toUpperCase() !== "FEMALE"
+      ((st as any[]) || []).filter((s) =>
+        studentMatchesWing(s, activeWing, activeCampId)
       )
     );
-    setTeams((tm as TeamRow[]) || []);
-    setTeachers((profs as TeacherProfile[]) || []);
-    setPeriods((per as PeriodRow[]) || []);
-    setSessionsList(sessRows || []);
+    setTeams(
+      ((tm as any[]) || []).filter((r) =>
+        recordMatchesCamp(r, activeCampId, boysCampId)
+      ) as TeamRow[]
+    );
+    setTeachers(
+      ((profs as any[]) || []).filter((u) =>
+        userBelongsToWing(u, activeWing, roleTemplates)
+      ) as TeacherProfile[]
+    );
+    setPeriods(
+      ((per as any[]) || []).filter((r) =>
+        recordMatchesCamp(r, activeCampId, boysCampId)
+      ) as PeriodRow[]
+    );
+    setSessionsList(
+      ((sessRows as any[]) || []).filter((r) =>
+        recordMatchesCamp(r, activeCampId, boysCampId)
+      )
+    );
   };
 
   useEffect(() => {
@@ -298,7 +335,8 @@ export default function Attendance() {
         setMode("session");
       }
     }
-  }, [canManagePeriods, canManageArrival, profile?.id, profile?.role]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canManagePeriods, canManageArrival, profile?.id, profile?.role, activeWing, activeCampId]);
 
   const teamMap = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams]);
   const teacherMap = useMemo(
@@ -897,11 +935,24 @@ export default function Attendance() {
       enforce_time_window: pEnforceWindow,
       attendance_required: pAttendanceRequired,
       venue: pVenue.trim() || null,
+      ...(activeCampId ? { camp_id: activeCampId } : {}),
     };
 
-    const res = editingPeriodId
+    let res: { error: any } = editingPeriodId
       ? await supabase.from("camp_periods").update(payload).eq("id", editingPeriodId)
       : await supabase.from("camp_periods").insert(payload);
+
+    if (res.error) {
+      const fb = await campOpsWrite({
+        table: "camp_periods",
+        action: editingPeriodId ? "update" : "insert",
+        id: editingPeriodId || undefined,
+        payload,
+        wing: activeWing,
+        token: authSession?.access_token,
+      });
+      res = { error: fb.error };
+    }
 
     setSavingPeriod(false);
     if (res.error) {
@@ -919,7 +970,17 @@ export default function Attendance() {
   };
 
   const deletePeriod = async (p: PeriodRow) => {
-    const { error } = await supabase.from("camp_periods").delete().eq("id", p.id);
+    let { error } = await supabase.from("camp_periods").delete().eq("id", p.id);
+    if (error) {
+      const fb = await campOpsWrite({
+        table: "camp_periods",
+        action: "delete",
+        id: p.id,
+        wing: activeWing,
+        token: authSession?.access_token,
+      });
+      error = fb.error as any;
+    }
     if (error) {
       setFeedback({ type: "err", text: error.message });
     } else {
@@ -2641,7 +2702,7 @@ export default function Attendance() {
                   ? { Authorization: `Bearer ${authSess.access_token}` }
                   : {}),
               },
-              body: JSON.stringify({ action: "save_config", config: nextCfg }),
+              body: JSON.stringify({ action: "save_config", config: nextCfg, wing: activeWing }),
             });
             const tcJson = await tcRes.json();
             if (!tcRes.ok) throw new Error(tcJson.error || "Failed to save classrooms.");
@@ -2740,6 +2801,7 @@ export default function Attendance() {
                         allow_team_mentor: false,
                         attendance_required: attReq,
                         enforce_time_window: true,
+                        ...(activeCampId ? { camp_id: activeCampId } : {}),
                       })
                       .select("id")
                       .single();
@@ -2777,6 +2839,7 @@ export default function Attendance() {
                         allow_team_mentor: true,
                         attendance_required: attReq,
                         enforce_time_window: true,
+                        ...(activeCampId ? { camp_id: activeCampId } : {}),
                       }))
                     );
                   }
@@ -2795,6 +2858,7 @@ export default function Attendance() {
               body: JSON.stringify({
                 action: "save_config",
                 config: { ...savedCfg, periodClassroomMap: nextPeriodMap },
+                wing: activeWing,
               }),
             });
 

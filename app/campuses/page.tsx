@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
+import { recordMatchesCamp, studentMatchesWing } from "@/lib/campWing";
+import { campOpsWrite } from "@/lib/campWrite";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import { TablePagination, usePagination } from "@/components/TablePagination";
 import {
@@ -41,15 +43,28 @@ type TgcisCampus = {
 };
 
 export default function TgcisCampusesPage() {
-  const { profile, can } = useAuth();
+  const {
+    profile,
+    session,
+    can,
+    activeWing,
+    activeCampId,
+    boysCampId,
+    campAccess,
+    isWingReadOnly,
+  } = useAuth();
   const isAdmin =
-    profile?.role === "super_admin" ||
-    profile?.role === "camp_director" ||
-    profile?.role === "camp_coordinator" ||
-    profile?.role === "academic";
+    !isWingReadOnly &&
+    (profile?.role === "super_admin" ||
+      profile?.role === "girls_sub_admin" ||
+      profile?.role === "camp_director" ||
+      profile?.role === "camp_coordinator" ||
+      profile?.role === "academic" ||
+      Boolean(campAccess.isSubAdmin) ||
+      Boolean(campAccess.isCampusPrincipal));
   const canView = can("campuses", "view") || isAdmin;
-  const canEdit = can("campuses", "edit") || isAdmin;
-  const canDelete = can("campuses", "delete") || isAdmin;
+  const canEdit = !isWingReadOnly && (can("campuses", "edit") || isAdmin);
+  const canDelete = !isWingReadOnly && (can("campuses", "delete") || isAdmin);
   const canExport = can("campuses", "export") || isAdmin;
 
   const [tab, setTab] = useState<"campuses" | "allotment">("campuses");
@@ -114,26 +129,32 @@ export default function TgcisCampusesPage() {
         .select("*")
         .eq("archived", false)
         .order("full_name"),
-      supabase.from("teams").select("id,code,name").order("code"),
+      supabase.from("teams").select("id,code,name,camp_id").order("code"),
     ]);
 
-    const cmpList = (cmp as TgcisCampus[]) || [];
+    const cmpList = ((cmp as TgcisCampus[]) || []).filter((c: any) =>
+      recordMatchesCamp(c, activeCampId, boysCampId)
+    );
     setCampuses(cmpList);
     setStudents(
-      ((st as any[]) || []).filter(
-        (s) => String(s.gender || "").trim().toUpperCase() !== "FEMALE"
+      ((st as any[]) || []).filter((s) =>
+        studentMatchesWing(s, activeWing, activeCampId)
       )
     );
-    setTeams(tm || []);
-    if (cmpList.length && !selectedCampusId) {
+    setTeams(
+      ((tm as any[]) || []).filter((t) => recordMatchesCamp(t, activeCampId, boysCampId))
+    );
+    if (cmpList.length && (!selectedCampusId || !cmpList.some((c) => c.id === selectedCampusId))) {
       setSelectedCampusId(cmpList[0].id);
+    } else if (!cmpList.length) {
+      setSelectedCampusId("");
     }
     setLoading(false);
   };
 
   useEffect(() => {
     if (canView) load();
-  }, [canView]);
+  }, [canView, activeWing, activeCampId]);
 
   const campusMap = useMemo(
     () => new Map(campuses.map((c) => [c.id, c])),
@@ -256,6 +277,7 @@ export default function TgcisCampusesPage() {
 
     setSavingCampus(true);
     const payload = {
+      ...(activeCampId && !editingCampus ? { camp_id: activeCampId } : {}),
       campus_code: cCode.trim().toUpperCase(),
       campus_name: cName.trim(),
       location: cLocation.trim() || null,
@@ -267,12 +289,28 @@ export default function TgcisCampusesPage() {
       display_order: editingCampus ? editingCampus.display_order : campuses.length + 1,
     };
 
-    const { error } = editingCampus
+    let { error }: { error: any } = editingCampus
       ? await supabase
           .from("tgcis_campuses")
           .update(payload)
           .eq("id", editingCampus.id)
       : await supabase.from("tgcis_campuses").insert(payload);
+
+    if (
+      error &&
+      (error.code === "42501" ||
+        /row-level security|permission denied|policy/i.test(error.message || ""))
+    ) {
+      const fb = await campOpsWrite({
+        table: "tgcis_campuses",
+        action: editingCampus ? "update" : "insert",
+        payload,
+        id: editingCampus?.id || null,
+        wing: activeWing,
+        token: session?.access_token,
+      });
+      error = fb.error;
+    }
 
     setSavingCampus(false);
     if (error) {

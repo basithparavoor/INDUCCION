@@ -8,6 +8,11 @@ import { useAuth } from "@/components/Providers";
 import { TeachingModulesPortal } from "@/components/TeachingModulesPortal";
 import { StaffNoticesPanel } from "@/components/StaffNoticesPanel";
 import { resolvePermissions } from "@/lib/permissions";
+import {
+  recordMatchesCamp,
+  studentMatchesWing,
+  userBelongsToWing,
+} from "@/lib/campWing";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import {
   formatDateDmy,
@@ -111,6 +116,10 @@ export default function MyScheduleAndDutiesPage() {
     startViewingAsUser,
     roleTemplates,
     can,
+    activeWing,
+    activeCampId,
+    boysCampId,
+    campAccess,
   } = useAuth();
   const canViewMySchedule = can("my_schedule", "view");
   const canViewAllSchedule = can("schedule", "view");
@@ -120,8 +129,11 @@ export default function MyScheduleAndDutiesPage() {
   const isAdmin =
     !isViewingAsUser &&
     (profile?.role === "super_admin" ||
+      profile?.role === "girls_sub_admin" ||
       profile?.role === "camp_director" ||
-      profile?.role === "camp_coordinator");
+      profile?.role === "camp_coordinator" ||
+      campAccess.isSubAdmin ||
+      campAccess.isCampusPrincipal);
 
   const [staffList, setStaffList] = useState<any[]>([]);
   const [selectedUserId, setSelectedUserId] = useState<string>("");
@@ -175,8 +187,14 @@ export default function MyScheduleAndDutiesPage() {
       .select("id,full_name,email,role,permissions")
       .eq("active", true)
       .order("full_name")
-      .then(({ data }) => setStaffList(data || []));
-  }, [isAdmin]);
+      .then(({ data }) =>
+        setStaffList(
+          ((data as any[]) || []).filter((u) =>
+            userBelongsToWing(u, activeWing, roleTemplates)
+          )
+        )
+      );
+  }, [isAdmin, activeWing, roleTemplates]);
 
   const load = async () => {
     if (!effectiveUserId) return;
@@ -197,7 +215,7 @@ export default function MyScheduleAndDutiesPage() {
         .select("*")
         .eq("profile_id", effectiveUserId)
         .order("created_at", { ascending: false }),
-      supabase.from("teams").select("id,code,name,mentor_id").order("code"),
+      supabase.from("teams").select("id,code,name,mentor_id,camp_id").order("code"),
       supabase
         .from("camp_periods")
         .select("*")
@@ -216,30 +234,57 @@ export default function MyScheduleAndDutiesPage() {
       supabase
         .from("attendance_records")
         .select(
-          "id,period_id,attendance_date,session_label,status,created_at,updated_at,students(id,registration_no,full_name)"
+          "id,period_id,attendance_date,session_label,status,created_at,updated_at,students(id,registration_no,full_name,gender,camp_id)"
         )
         .eq("marked_by", effectiveUserId)
         .order("created_at", { ascending: false })
         .limit(500),
       supabase
         .from("sessions")
-        .select("id,title,session_date,start_time,end_time,venue,lead_name,notes,joint_teacher_ids,session_kind")
+        .select("id,title,session_date,start_time,end_time,venue,lead_name,notes,joint_teacher_ids,session_kind,camp_id")
         .eq("session_kind", "counter_staff")
         .order("session_date", { ascending: true })
         .order("start_time", { ascending: true }),
       supabase
         .from("sessions")
-        .select("id,title,session_date,start_time,end_time,venue,lead_name,notes,joint_teacher_ids,session_kind")
+        .select("id,title,session_date,start_time,end_time,venue,lead_name,notes,joint_teacher_ids,session_kind,camp_id")
         .in("session_kind", ["non_teaching", "morning_walk", "parents_only", "students_and_parents"])
         .order("session_date", { ascending: true })
         .order("start_time", { ascending: true }),
     ]);
 
-    const allTeams = tm || [];
+    const scopedDuties = (dt || []).filter((d: any) =>
+      recordMatchesCamp(d, activeCampId, boysCampId)
+    );
+    const allTeams = (tm || []).filter((t: any) =>
+      recordMatchesCamp(t, activeCampId, boysCampId)
+    );
+    const scopedPeriods = (per || []).filter((p: any) =>
+      recordMatchesCamp(p, activeCampId, boysCampId)
+    );
+    const scopedHalls = (hl || []).filter((h: any) =>
+      recordMatchesCamp(h, activeCampId, boysCampId)
+    );
+    const scopedDesks = (dk || []).filter((d: any) =>
+      recordMatchesCamp(d, activeCampId, boysCampId)
+    );
+    const scopedPeriodIds = new Set(scopedPeriods.map((p: any) => p.id));
+    const scopedAtt = (att || []).filter((a: any) => {
+      if (a.period_id && scopedPeriodIds.has(a.period_id)) return true;
+      if (a.students) return studentMatchesWing(a.students, activeWing, activeCampId);
+      return activeWing === "boys";
+    });
+    const scopedCs = (cs || []).filter((s: any) =>
+      recordMatchesCamp(s, activeCampId, boysCampId)
+    );
+    const scopedMs = (ms || []).filter((s: any) =>
+      recordMatchesCamp(s, activeCampId, boysCampId)
+    );
+
     const myMentoredTeams = allTeams.filter((t: any) => t.mentor_id === effectiveUserId);
     const mentoredTeamIds = new Set(myMentoredTeams.map((t: any) => t.id));
 
-    const assignedPeriods = (per || []).filter(
+    const assignedPeriods = scopedPeriods.filter(
       (p: any) =>
         p.teacher_id === effectiveUserId ||
         (Array.isArray(p.teacher_ids) && p.teacher_ids.includes(effectiveUserId)) ||
@@ -248,13 +293,13 @@ export default function MyScheduleAndDutiesPage() {
     );
 
     const targetRole = effectiveUser?.role;
-    const myCounterSessions = (cs || []).filter((s: any) => {
+    const myCounterSessions = scopedCs.filter((s: any) => {
       const assignedIds = Array.isArray(s.joint_teacher_ids) ? s.joint_teacher_ids : [];
       if (assignedIds.includes(effectiveUserId)) return true;
       return targetRole === "registration" || targetCanUseCounter;
     });
 
-    const myNonTeaching = (ms || []).filter((s: any) => {
+    const myNonTeaching = scopedMs.filter((s: any) => {
       const assignedIds = Array.isArray(s.joint_teacher_ids) ? s.joint_teacher_ids : [];
       return assignedIds.includes(effectiveUserId);
     });
@@ -264,27 +309,27 @@ export default function MyScheduleAndDutiesPage() {
       (s: any) => s.session_kind === "parents_only" || s.session_kind === "students_and_parents"
     );
 
-    setDuties(dt || []);
+    setDuties(scopedDuties);
     setTeams(allTeams);
-    setAllPeriods(per || []);
+    setAllPeriods(scopedPeriods);
     setPeriods(assignedPeriods);
     setCounterSessions(myCounterSessions);
     setMonitorSessions(myMonitorSessions);
     setMorningWalkSessions(myWalkSessions);
     setEventSpeakerSessions(myEventSessions);
-    setHalls(hl || []);
-    setDesks(dk || []);
-    setMyMarks(att || []);
+    setHalls(scopedHalls);
+    setDesks(scopedDesks);
+    setMyMarks(scopedAtt);
     try {
       const {
         data: { session: s },
       } = await supabase.auth.getSession();
       if (s?.access_token) {
         const [tcRes, cdRes] = await Promise.all([
-          fetch("/api/teaching-classrooms", {
+          fetch(`/api/teaching-classrooms?wing=${activeWing}`, {
             headers: { Authorization: `Bearer ${s.access_token}` },
           }),
-          fetch("/api/counter-desks", {
+          fetch(`/api/counter-desks?wing=${activeWing}`, {
             headers: { Authorization: `Bearer ${s.access_token}` },
           }),
         ]);
@@ -305,7 +350,8 @@ export default function MyScheduleAndDutiesPage() {
 
   useEffect(() => {
     load();
-  }, [effectiveUserId, targetCanUseCounter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveUserId, targetCanUseCounter, activeWing, activeCampId]);
 
   const [enteringFullView, setEnteringFullView] = useState(false);
 

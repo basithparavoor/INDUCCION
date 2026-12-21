@@ -116,7 +116,7 @@ export function TeachingModulesPortal({
   title = "Teaching Modules & Study Materials",
   subtitle = "Download or preview PDFs, documents, and shared Google Drive resources directly inside the portal",
 }: Props) {
-  const { session } = useAuth();
+  const { session, activeWing } = useAuth();
   const [modules, setModules] = useState<TeachingModule[]>([]);
   const [staffOptions, setStaffOptions] = useState<StaffRecipientOption[]>([]);
   const [canManage, setCanManage] = useState(false);
@@ -164,7 +164,7 @@ export function TeachingModulesPortal({
     }
     setLoading(true);
     try {
-      const res = await fetch("/api/teaching-modules", {
+      const res = await fetch(`/api/teaching-modules?wing=${activeWing}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       const json = await res.json();
@@ -185,7 +185,7 @@ export function TeachingModulesPortal({
   useEffect(() => {
     if (!session?.access_token) return;
     loadModules();
-  }, [session?.access_token]);
+  }, [session?.access_token, activeWing]);
 
   const subjectOptions = useMemo(
     () =>
@@ -390,7 +390,7 @@ export function TeachingModulesPortal({
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      const res = await fetch("/api/teaching-modules", {
+      const res = await fetch(`/api/teaching-modules?wing=${activeWing}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -400,6 +400,7 @@ export function TeachingModulesPortal({
         },
         body: JSON.stringify({
           action: "save_module",
+          wing: activeWing,
           module: {
             id: editingMod?.id,
             title: mTitle.trim(),
@@ -439,7 +440,7 @@ export function TeachingModulesPortal({
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      const res = await fetch("/api/teaching-modules", {
+      const res = await fetch(`/api/teaching-modules?wing=${activeWing}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -447,7 +448,7 @@ export function TeachingModulesPortal({
             ? { Authorization: `Bearer ${session.access_token}` }
             : {}),
         },
-        body: JSON.stringify({ action: "toggle_publish", moduleId: mod.id }),
+        body: JSON.stringify({ action: "toggle_publish", moduleId: mod.id, wing: activeWing }),
       });
       const json = await res.json();
       if (res.ok && Array.isArray(json.modules)) {
@@ -464,7 +465,7 @@ export function TeachingModulesPortal({
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      const res = await fetch("/api/teaching-modules", {
+      const res = await fetch(`/api/teaching-modules?wing=${activeWing}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -472,7 +473,7 @@ export function TeachingModulesPortal({
             ? { Authorization: `Bearer ${session.access_token}` }
             : {}),
         },
-        body: JSON.stringify({ action: "delete_module", moduleId: mod.id }),
+        body: JSON.stringify({ action: "delete_module", moduleId: mod.id, wing: activeWing }),
       });
       const json = await res.json();
       if (res.ok && Array.isArray(json.modules)) {

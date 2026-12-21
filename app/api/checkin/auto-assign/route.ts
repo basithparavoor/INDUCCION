@@ -1,77 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
 import { resolvePermissions } from "@/lib/permissions";
+import { verifyWingCaller } from "@/lib/serverCampWing";
 
 const ALLOWED_ROLES = new Set([
   "super_admin",
+  "girls_sub_admin",
   "camp_director",
   "camp_coordinator",
   "registration",
   "academic",
 ]);
 
-function getAdminClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !serviceKey) return null;
-  return createClient(url, serviceKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
+export async function POST(req: NextRequest) {
+  const body = await req.json().catch(() => ({}));
+  const auth = await verifyWingCaller(req, {
+    bodyWing: body?.wing,
+    requireWrite: true,
   });
-}
+  if ("error" in auth) return auth.error;
 
-async function verifyCaller(req: NextRequest) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) {
-    return {
-      error: NextResponse.json(
-        { error: "Supabase environment variables are missing." },
-        { status: 500 }
-      ),
-    };
-  }
-
-  const authHeader = req.headers.get("authorization") || "";
-  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
-  if (!token) {
-    return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
-  }
-
-  const userClient = createClient(url, anonKey, {
-    global: { headers: { Authorization: `Bearer ${token}` } },
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-
-  const { data: userData, error: userErr } = await userClient.auth.getUser(token);
-  if (userErr || !userData?.user) {
-    return { error: NextResponse.json({ error: "Invalid session" }, { status: 401 }) };
-  }
-
-  const { data: callerProfile } = await userClient
-    .from("profiles")
-    .select("id,role,active,permissions")
-    .eq("id", userData.user.id)
-    .single();
-
-  if (!callerProfile || !callerProfile.active) {
-    return { error: NextResponse.json({ error: "Inactive account" }, { status: 403 }) };
-  }
-
+  const { callerProfile, roleTemplates, targetCampId, boysCampId, girlsCampId, wing } = auth;
   if (callerProfile.role === "divisional_head" || callerProfile.role === "sub_user") {
-    return { error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
   if (!ALLOWED_ROLES.has(callerProfile.role)) {
-    const { data: rps } = await userClient
-      .from("role_permissions")
-      .select("role,permissions");
-    const tplMap: Record<string, any> = {};
-    (rps || []).forEach((r: any) => {
-      if (r.role && r.permissions) tplMap[r.role] = r.permissions;
-    });
     const perms = resolvePermissions(
       callerProfile.role,
-      tplMap,
+      roleTemplates,
       callerProfile.permissions || {}
     );
     const allowed =
@@ -80,25 +36,15 @@ async function verifyCaller(req: NextRequest) {
       perms.students?.edit ||
       perms.teams?.edit;
     if (!allowed) {
-      return {
-        error: NextResponse.json(
-          { error: "Permission denied for arrival check-in assignment." },
-          { status: 403 }
-        ),
-      };
+      return NextResponse.json(
+        { error: "Permission denied for arrival check-in assignment." },
+        { status: 403 }
+      );
     }
   }
 
-  return { callerId: callerProfile.id, userClient };
-}
+  const admin = auth.admin || auth.userClient;
 
-export async function POST(req: NextRequest) {
-  const auth = await verifyCaller(req);
-  if ("error" in auth && auth.error) return auth.error;
-
-  const admin = getAdminClient() || auth.userClient;
-
-  const body = await req.json().catch(() => ({}));
   const rawIds: string[] = Array.isArray(body.studentIds)
     ? body.studentIds.map((x: any) => String(x || "").trim()).filter(Boolean)
     : body.studentId
@@ -143,7 +89,6 @@ export async function POST(req: NextRequest) {
 
   const updatedStudents: any[] = [];
   let teamFull = false;
-  let skippedGirls = 0;
 
   for (const sid of rawIds) {
     const { data: initialSt } = await admin
@@ -153,12 +98,26 @@ export async function POST(req: NextRequest) {
       .maybeSingle();
 
     if (!initialSt || initialSt.archived || !initialSt.arrived) continue;
-    // Camp is for Boys only; Girls are data collection only
-    if (String(initialSt.gender || "").trim().toUpperCase() === "FEMALE") {
-      skippedGirls += 1;
+
+    const isFemale = String(initialSt.gender || "").trim().toUpperCase() === "FEMALE";
+    const expectedCampId = isFemale
+      ? girlsCampId || targetCampId
+      : boysCampId || targetCampId;
+    if (
+      (wing === "girls" && !isFemale) ||
+      (wing === "boys" && isFemale)
+    ) {
       continue;
     }
+
     let current = initialSt;
+    if (expectedCampId && current.camp_id !== expectedCampId) {
+      await admin
+        .from("students")
+        .update({ camp_id: expectedCampId })
+        .eq("id", sid);
+      current = { ...current, camp_id: expectedCampId };
+    }
 
     // 1. Auto-assign Dorm Seat if missing (uses DB RPC if present)
     if (!current.dormitory_id || !current.dorm_seat_no) {
@@ -169,7 +128,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 2. Auto-assign Team if missing (tries DB RPC first, falls back to sequential capacity fill)
+    // 2. Auto-assign Team strictly within the student's camp (Boys -> Boys teams, Girls -> Girls teams)
     if (!current.team_id && teams.length > 0) {
       let rpcWorked = false;
       try {
@@ -196,8 +155,8 @@ export async function POST(req: NextRequest) {
       }
 
       if (!current.team_id) {
-        const candidateTeams = teams.filter(
-          (t: any) => !current.camp_id || !t.camp_id || t.camp_id === current.camp_id
+        const candidateTeams = teams.filter((t: any) =>
+          expectedCampId ? t.camp_id === expectedCampId : true
         );
         const target = candidateTeams.find((t: any) => {
           const cap = Number.isFinite(Number(t.max_capacity))

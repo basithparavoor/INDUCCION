@@ -7,6 +7,7 @@ import {
   buildAnalyticsFromStudents,
   studentBelongsToUserScope,
 } from "@/lib/permissions";
+import { recordMatchesCamp, studentMatchesWing } from "@/lib/campWing";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import { formatDateDmy, formatTime12h } from "@/lib/dateTime";
 import {
@@ -35,7 +36,7 @@ function calcAge(dob: string | null | undefined): string {
 }
 
 export default function Reports() {
-  const { profile, can } = useAuth();
+  const { profile, can, activeWing, activeCampId, boysCampId } = useAuth();
   const isScoped =
     profile?.role === "divisional_head" || profile?.role === "sub_user";
   const isDivHead = profile?.role === "divisional_head";
@@ -62,7 +63,7 @@ export default function Reports() {
         supabase
           .from("students")
           .select(
-            "registration_no,full_name,dob,gender,class_grade,institution,division,zone,registered_by,parent_name,parent_phone,emergency_phone"
+            "registration_no,full_name,dob,gender,class_grade,institution,division,zone,registered_by,parent_name,parent_phone,emergency_phone,camp_id,archived"
           )
           .order("full_name"),
         isDivHead
@@ -84,9 +85,13 @@ export default function Reports() {
           .map((su: any) => su.id)
       );
 
-      const scopedRows = (s || []).filter((row: any) =>
-        studentBelongsToUserScope(row, profile, subIds)
-      );
+      const scopedRows = (s || []).filter((row: any) => {
+        if (!studentBelongsToUserScope(row, profile, subIds)) return false;
+        if (!isScoped && !studentMatchesWing(row, activeWing, activeCampId)) {
+          return false;
+        }
+        return true;
+      });
 
       setStudents(
         scopedRows.map((row: any) => ({
@@ -114,42 +119,56 @@ export default function Reports() {
           can("schedule", "view")
             ? supabase
                 .from("sessions")
-                .select("session_date,start_time,end_time,title,venue,lead_name")
+                .select("session_date,start_time,end_time,title,venue,lead_name,camp_id")
                 .order("session_date")
             : Promise.resolve({ data: [] }),
           can("staff", "view")
             ? supabase
                 .from("staff_assignments")
-                .select("staff_name,department,duty,venue,shift")
+                .select("staff_name,department,duty,venue,shift,camp_id")
                 .order("staff_name")
             : Promise.resolve({ data: [] }),
           can("attendance", "view")
             ? supabase
                 .from("attendance_records")
                 .select(
-                  "attendance_date,session_label,status,students(registration_no,full_name)"
+                  "attendance_date,session_label,status,students(registration_no,full_name,gender,camp_id)"
                 )
                 .order("attendance_date", { ascending: false })
                 .limit(500)
             : Promise.resolve({ data: [] }),
         ]);
 
-        setSessions(sess.data || []);
-        setStaff(st.data || []);
+        setSessions(
+          ((sess.data as any[]) || []).filter((r) =>
+            recordMatchesCamp(r, activeCampId, boysCampId)
+          )
+        );
+        setStaff(
+          ((st.data as any[]) || []).filter((r) =>
+            recordMatchesCamp(r, activeCampId, boysCampId)
+          )
+        );
         setAttendance(
-          (att.data || []).map((a: any) => ({
-            attendance_date: a.attendance_date,
-            session_label: a.session_label,
-            registration_no: a.students?.registration_no || "—",
-            full_name: a.students?.full_name || "—",
-            status: a.status,
-          }))
+          ((att.data as any[]) || [])
+            .filter((a) =>
+              a.students
+                ? studentMatchesWing(a.students, activeWing, activeCampId)
+                : activeWing === "boys"
+            )
+            .map((a: any) => ({
+              attendance_date: a.attendance_date,
+              session_label: a.session_label,
+              registration_no: a.students?.registration_no || "—",
+              full_name: a.students?.full_name || "—",
+              status: a.status,
+            }))
         );
       }
 
       setLoading(false);
     })();
-  }, [profile, isScoped, isDivHead, can]);
+  }, [profile, isScoped, isDivHead, can, activeWing, activeCampId, boysCampId]);
 
   const divisionOptions = useMemo(() => {
     const s = new Set<string>();

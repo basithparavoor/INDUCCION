@@ -38,6 +38,11 @@ import {
   buildAnalyticsFromStudents,
   studentBelongsToUserScope,
 } from "@/lib/permissions";
+import {
+  recordMatchesCamp,
+  studentMatchesWing,
+  userBelongsToWing,
+} from "@/lib/campWing";
 import { PublishedResultsPanel } from "@/components/PublishedResultsPanel";
 import {
   DivisionsOverviewPanels,
@@ -63,7 +68,17 @@ const statusStyle: Record<string, string> = {
 };
 
 export default function Dashboard() {
-  const { profile, session, can, isStudentWindowOpen, campWindow } = useAuth();
+  const {
+    profile,
+    session,
+    can,
+    isStudentWindowOpen,
+    campWindow,
+    activeWing,
+    activeCampId,
+    boysCampId,
+    roleTemplates,
+  } = useAuth();
   const isDivHead = profile?.role === "divisional_head";
   const isSubUser = profile?.role === "sub_user";
   const isTeacher = profile?.role === "teacher";
@@ -257,7 +272,7 @@ export default function Dashboard() {
           { data: tm },
           { data: spSess },
           { data: stu },
-          { count: markedCnt },
+          { data: myAttRows },
           tcJson,
         ] = await Promise.all([
           supabase
@@ -265,24 +280,24 @@ export default function Dashboard() {
             .select("*")
             .order("period_date", { ascending: true })
             .order("start_time", { ascending: true }),
-          supabase.from("teams").select("id,code,name,mentor_id").order("code"),
+          supabase.from("teams").select("id,code,name,mentor_id,camp_id").order("code"),
           supabase
             .from("sessions")
-            .select("id,title,session_date,start_time,end_time,venue,lead_name,notes,joint_teacher_ids,session_kind")
+            .select("id,title,session_date,start_time,end_time,venue,lead_name,notes,joint_teacher_ids,session_kind,camp_id")
             .in("session_kind", ["non_teaching", "morning_walk"])
             .order("session_date", { ascending: true })
             .order("start_time", { ascending: true }),
           supabase
             .from("students")
-            .select("id,full_name,registration_no,class_grade,gender,team_id,arrived,is_sick,sick_reason,archived")
+            .select("id,full_name,registration_no,class_grade,gender,team_id,arrived,is_sick,sick_reason,archived,camp_id")
             .eq("archived", false)
             .order("full_name"),
           supabase
             .from("attendance_records")
-            .select("*", { count: "exact", head: true })
+            .select("id,period_id,students(gender,camp_id)")
             .eq("marked_by", profile.id),
           token
-            ? fetch("/api/teaching-classrooms", {
+            ? fetch(`/api/teaching-classrooms?wing=${activeWing}`, {
                 headers: { Authorization: `Bearer ${token}` },
               })
                 .then((r) => (r.ok ? r.json() : null))
@@ -292,18 +307,36 @@ export default function Dashboard() {
 
         const teachingCfg = tcJson?.config || createEmptyTeachingClassroomsConfig();
 
-        const allTeams = tm || [];
+        const scopedPer = (per || []).filter((p: any) =>
+          recordMatchesCamp(p, activeCampId, boysCampId)
+        );
+        const allTeams = (tm || []).filter((t: any) =>
+          recordMatchesCamp(t, activeCampId, boysCampId)
+        );
+        const scopedSpSess = (spSess || []).filter((s: any) =>
+          recordMatchesCamp(s, activeCampId, boysCampId)
+        );
+        const scopedStu = (stu || []).filter((st: any) =>
+          studentMatchesWing(st, activeWing, activeCampId)
+        );
+        const scopedPeriodIds = new Set(scopedPer.map((p: any) => p.id));
+        const markedCnt = (myAttRows || []).filter((a: any) => {
+          if (a.period_id && scopedPeriodIds.has(a.period_id)) return true;
+          if (a.students) return studentMatchesWing(a.students, activeWing, activeCampId);
+          return activeWing === "boys";
+        }).length;
+
         const myMentoredIds = new Set(
           allTeams.filter((t: any) => t.mentor_id === profile.id).map((t: any) => t.id)
         );
-        const myPeriods = (per || []).filter(
+        const myPeriods = scopedPer.filter(
           (p: any) =>
             p.teacher_id === profile.id ||
             (Array.isArray(p.teacher_ids) && p.teacher_ids.includes(profile.id)) ||
             (p.allow_team_mentor && p.team_id && myMentoredIds.has(p.team_id)) ||
             (p.allow_team_mentor && !p.team_id && myMentoredIds.size > 0)
         );
-        const mySpecialSessions = (spSess || []).filter(
+        const mySpecialSessions = scopedSpSess.filter(
           (s: any) => Array.isArray(s.joint_teacher_ids) && s.joint_teacher_ids.includes(profile.id)
         );
 
@@ -326,7 +359,7 @@ export default function Dashboard() {
         });
 
         const assignedTeams = allTeams.filter((t: any) => assignedTeamIds.has(t.id));
-        const assignedStudents = (stu || []).filter((st: any) => {
+        const assignedStudents = scopedStu.filter((st: any) => {
           if (assignedClassroomStudentIds.has(st.id)) return true;
           if (st.team_id && assignedTeamIds.has(st.team_id)) return true;
           if (hasJointClass && st.arrived) return true;
@@ -340,7 +373,7 @@ export default function Dashboard() {
           teams: assignedTeams,
           assignedStudents,
           sickStudents,
-          markedCount: markedCnt || 0,
+          markedCount: markedCnt,
           teachingConfig: teachingCfg,
         });
         setLoading(false);
@@ -354,19 +387,23 @@ export default function Dashboard() {
           .eq("invigilator_id", profile.id)
           .order("hall_code");
 
-        const hallList = myHalls || [];
+        const hallList = (myHalls || []).filter((h: any) =>
+          recordMatchesCamp(h, activeCampId, boysCampId)
+        );
         let hallStudents: any[] = [];
         if (hallList.length > 0) {
           const { data: hs } = await supabase
             .from("students")
-            .select("id,full_name,registration_no,exam_hall_id,hall_seat_no,written_exam_attendance,is_sick,sick_reason,division")
+            .select("id,full_name,registration_no,exam_hall_id,hall_seat_no,written_exam_attendance,is_sick,sick_reason,division,gender,camp_id")
             .eq("archived", false)
             .in(
               "exam_hall_id",
               hallList.map((h: any) => h.id)
             )
             .order("hall_seat_no");
-          hallStudents = hs || [];
+          hallStudents = (hs || []).filter((s: any) =>
+            studentMatchesWing(s, activeWing, activeCampId)
+          );
         }
 
         setInvigilatorData({
@@ -377,37 +414,54 @@ export default function Dashboard() {
         return;
       }
 
-      // Central Admin / Other Staff Dashboard
-      const [allStudents, t, f, a, r, sess] = await Promise.all([
-        supabase.from("students").select("status", { count: "exact" }),
-        supabase.from("teams").select("*", { count: "exact", head: true }),
-        supabase.from("profiles").select("*", { count: "exact", head: true }),
-        supabase
-          .from("attendance_records")
-          .select("*", { count: "exact", head: true })
-          .eq("status", "present"),
+      // Central Admin / Other Staff Dashboard (scoped to active camp wing)
+      const [allStudents, t, f, a, sess] = await Promise.all([
         supabase
           .from("students")
-          .select("id,full_name,registration_no,status,division,created_at")
-          .order("created_at", { ascending: false })
-          .limit(6),
-        supabase.from("sessions").select("*", { count: "exact", head: true }),
+          .select("id,full_name,registration_no,status,division,gender,camp_id,archived,created_at")
+          .eq("archived", false)
+          .order("created_at", { ascending: false }),
+        supabase.from("teams").select("id,camp_id"),
+        supabase.from("profiles").select("id,role,permissions,active"),
+        supabase
+          .from("attendance_records")
+          .select("id,status,students(gender,camp_id)")
+          .eq("status", "present"),
+        supabase.from("sessions").select("id,camp_id"),
       ]);
 
-      const approvedCount = (allStudents.data || []).filter((st) =>
+      const scopedStudents = (allStudents.data || []).filter((st: any) =>
+        studentMatchesWing(st, activeWing, activeCampId)
+      );
+      const scopedTeams = (t.data || []).filter((tm: any) =>
+        recordMatchesCamp(tm, activeCampId, boysCampId)
+      );
+      const scopedStaff = (f.data || []).filter((u: any) =>
+        userBelongsToWing(u, activeWing, roleTemplates)
+      );
+      const scopedPresent = (a.data || []).filter((rec: any) =>
+        rec.students
+          ? studentMatchesWing(rec.students, activeWing, activeCampId)
+          : activeWing === "boys"
+      );
+      const scopedSessions = (sess.data || []).filter((sn: any) =>
+        recordMatchesCamp(sn, activeCampId, boysCampId)
+      );
+
+      const approvedCount = scopedStudents.filter((st: any) =>
         ["verified", "approved"].includes((st.status || "").toLowerCase())
       ).length;
 
       setStats({
-        students: allStudents.count ?? (allStudents.data || []).length,
-        teams: t.count || 0,
-        staff: f.count || 0,
-        present: a.count || 0,
-        sessions: sess.count || 0,
+        students: scopedStudents.length,
+        teams: scopedTeams.length,
+        staff: scopedStaff.length,
+        present: scopedPresent.length,
+        sessions: scopedSessions.length,
         approvedStudents: approvedCount,
       });
 
-      setRecent(r.data || []);
+      setRecent(scopedStudents.slice(0, 6));
 
       const counts: Record<string, number> = {
         Pending: 0,
@@ -415,7 +469,7 @@ export default function Dashboard() {
         Approved: 0,
         Waitlisted: 0,
       };
-      (allStudents.data || []).forEach((st) => {
+      scopedStudents.forEach((st: any) => {
         const key = (st.status || "pending").toLowerCase();
         if (key === "verified") counts.Verified += 1;
         else if (key === "approved") counts.Approved += 1;
@@ -427,7 +481,22 @@ export default function Dashboard() {
       if (allStudents.error) setErr(allStudents.error.message);
       setLoading(false);
     })();
-  }, [profile?.id, profile?.role, profile?.division, profile?.zone, session?.access_token, isDivHead, isSubUser, isTeacher, isInvigilator, isExecAnalytics]);
+  }, [
+    profile?.id,
+    profile?.role,
+    profile?.division,
+    profile?.zone,
+    session?.access_token,
+    isDivHead,
+    isSubUser,
+    isTeacher,
+    isInvigilator,
+    isExecAnalytics,
+    activeWing,
+    activeCampId,
+    boysCampId,
+    roleTemplates,
+  ]);
 
   // Divisional Head Derived Data
   const divMetrics = useMemo(() => {

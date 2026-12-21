@@ -17,6 +17,14 @@ import {
 } from "@/lib/permissions";
 import { exportRowsToCsv, exportRowsToPdf } from "@/lib/export";
 import { TablePagination, usePagination } from "@/components/TablePagination";
+import {
+  extractCampMeta,
+  resolveProfileCampAccess,
+  roleBelongsToWing,
+  userBelongsToWing,
+  withCampMeta,
+  type CampAccessMeta,
+} from "@/lib/campWing";
 import type { Role } from "@/lib/types";
 import {
   UserPlus,
@@ -77,8 +85,23 @@ type DivisionZoneRow = {
 };
 
 export default function UsersPage() {
-  const { session, profile, roleTemplates, rolesList, can, refresh } = useAuth();
+  const {
+    session,
+    profile,
+    roleTemplates,
+    rolesList,
+    can,
+    refresh,
+    activeWing,
+    campAccess,
+  } = useAuth();
   const isSuperAdmin = profile?.role === "super_admin";
+  const isGirlsSubAdmin =
+    !isSuperAdmin &&
+    campAccess.primaryWing === "girls" &&
+    campAccess.girlsAccess === "full" &&
+    (campAccess.isSubAdmin || campAccess.isCampusPrincipal || can("users", "edit"));
+  const canManageUsers = isSuperAdmin || isGirlsSubAdmin;
   const canView = can("users", "view");
 
   const [tab, setTab] = useState<"users" | "roles">("users");
@@ -115,6 +138,9 @@ export default function UsersPage() {
   const [formPerms, setFormPerms] = useState<PermissionMatrix>(() =>
     getDefaultRolePermissions("sub_user")
   );
+  const [formCampMode, setFormCampMode] = useState<
+    "boys" | "girls" | "girls_view_boys"
+  >("boys");
 
   // Linked Staff Duty form inside User Modal
   const [dutyDept, setDutyDept] = useState("");
@@ -209,7 +235,7 @@ export default function UsersPage() {
     setLoading(true);
     await loadDutiesAndCounts();
     const token = session?.access_token;
-    if (token && isSuperAdmin) {
+    if (token && canManageUsers) {
       const res = await fetch("/api/admin/users", {
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -232,7 +258,7 @@ export default function UsersPage() {
         .from("profiles")
         .select("*")
         .order("created_at", { ascending: false }),
-      isSuperAdmin
+      canManageUsers
         ? supabase.from("user_credentials_vault").select("user_id,visible_password")
         : Promise.resolve({ data: [] as any[], error: null }),
     ]);
@@ -294,7 +320,7 @@ export default function UsersPage() {
 
   useEffect(() => {
     if (canView) loadUsers();
-  }, [canView, isSuperAdmin, session?.access_token]);
+  }, [canView, canManageUsers, session?.access_token, activeWing]);
 
   const userById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
 
@@ -434,17 +460,31 @@ export default function UsersPage() {
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
-    return users.filter((u) => {
-      if (roleFilter !== "all" && u.role !== roleFilter) return false;
-      if (divisionFilter !== "all" && (u.division || "") !== divisionFilter) return false;
-      if (statusFilter === "active" && !u.active) return false;
-      if (statusFilter === "disabled" && u.active) return false;
-      if (!q) return true;
-      return [u.full_name, u.email, u.staff_code, u.division, u.zone]
-        .filter(Boolean)
-        .some((v) => String(v).toLowerCase().includes(q));
-    });
-  }, [users, roleFilter, divisionFilter, statusFilter, userSearch]);
+    return users
+      .filter((u) => {
+        if (isGirlsSubAdmin && u.role === "super_admin") return false;
+        return userBelongsToWing(u, activeWing, roleTemplates);
+      })
+      .filter((u) => {
+        if (roleFilter !== "all" && u.role !== roleFilter) return false;
+        if (divisionFilter !== "all" && (u.division || "") !== divisionFilter) return false;
+        if (statusFilter === "active" && !u.active) return false;
+        if (statusFilter === "disabled" && u.active) return false;
+        if (!q) return true;
+        return [u.full_name, u.email, u.staff_code, u.division, u.zone]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(q));
+      });
+  }, [
+    users,
+    activeWing,
+    isGirlsSubAdmin,
+    roleTemplates,
+    roleFilter,
+    divisionFilter,
+    statusFilter,
+    userSearch,
+  ]);
 
   const {
     page: usersPage,
@@ -455,7 +495,7 @@ export default function UsersPage() {
   } = usePagination(filteredUsers, 10);
 
   const openCreate = (
-    presetRole: Role = "sub_user",
+    presetRole: Role = activeWing === "girls" ? "teacher" : "sub_user",
     opts?: { parentId?: string; division?: string; zone?: string }
   ) => {
     setEditingId(null);
@@ -469,6 +509,7 @@ export default function UsersPage() {
     setFormParentId(opts?.parentId || "");
     setFormActive(true);
     setFormPerms(resolvePermissions(presetRole, roleTemplates));
+    setFormCampMode(activeWing === "girls" ? "girls" : "boys");
     setDutyDept("");
     setDutyTitle("");
     setDutyVenue("");
@@ -488,6 +529,14 @@ export default function UsersPage() {
     setFormParentId(u.parent_user_id || "");
     setFormActive(u.active);
     setFormPerms(resolvePermissions(u.role, roleTemplates, u.permissions));
+    const acc = resolveProfileCampAccess(u, roleTemplates);
+    setFormCampMode(
+      acc.primaryWing === "girls"
+        ? acc.boysAccess === "view"
+          ? "girls_view_boys"
+          : "girls"
+        : "boys"
+    );
     setDutyDept("");
     setDutyTitle("");
     setDutyVenue("");
@@ -498,6 +547,9 @@ export default function UsersPage() {
   const handleRoleChangeInForm = (newRole: Role) => {
     setFormRole(newRole);
     setFormPerms(resolvePermissions(newRole, roleTemplates));
+    if (newRole === "girls_sub_admin") {
+      setFormCampMode("girls_view_boys");
+    }
   };
 
   const handleParentHeadChange = (headId: string) => {
@@ -754,7 +806,40 @@ export default function UsersPage() {
     setFeedback(null);
 
     const token = session?.access_token;
-    const overrides = formRole === "super_admin" ? {} : formPerms;
+    const baseOverrides = formRole === "super_admin" ? {} : formPerms;
+    const existingEditingMeta =
+      modalMode === "edit" && editingId
+        ? extractCampMeta(userById.get(editingId)?.permissions)
+        : null;
+    const effectiveCampMeta: CampAccessMeta = isGirlsSubAdmin
+      ? {
+          primaryWing: "girls",
+          boysAccess: existingEditingMeta?.boysAccess === "view" ? "view" : "none",
+          girlsAccess: "full",
+          ...(existingEditingMeta?.isSubAdmin ? { isSubAdmin: true } : {}),
+          ...(existingEditingMeta?.isCampusPrincipal ? { isCampusPrincipal: true } : {}),
+        }
+      : formCampMode === "girls_view_boys"
+      ? {
+          primaryWing: "girls",
+          boysAccess: "view",
+          girlsAccess: "full",
+          isSubAdmin: formRole === "girls_sub_admin",
+        }
+      : formCampMode === "girls"
+      ? {
+          primaryWing: "girls",
+          boysAccess: "none",
+          girlsAccess: "full",
+          isCampusPrincipal: formRole === "principal",
+        }
+      : {
+          primaryWing: "boys",
+          boysAccess: "full",
+          girlsAccess: "none",
+        };
+    const overrides =
+      formRole === "super_admin" ? {} : withCampMeta(baseOverrides, effectiveCampMeta);
     const payloadCommon = {
       full_name: formName,
       email: formEmail,
@@ -921,16 +1006,58 @@ export default function UsersPage() {
   const saveRoleTemplate = async () => {
     setSaving(true);
     setFeedback(null);
-    const { error } = await supabase.from("role_permissions").upsert({
-      role: selectedRole,
-      display_name: editRoleName.trim() || selectedRoleDef.label,
-      description: editRoleDesc.trim() || selectedRoleDef.description,
-      is_system: selectedRoleDef.isSystem,
-      permissions: roleMatrix,
-      updated_at: new Date().toISOString(),
-    });
-    if (error) {
-      setFeedback({ type: "err", text: error.message });
+    const token = session?.access_token;
+    const existingMeta = extractCampMeta(roleTemplates[selectedRole]);
+    const permsToSave =
+      isGirlsSubAdmin || activeWing === "girls"
+        ? withCampMeta(roleMatrix, {
+            primaryWing: "girls",
+            boysAccess: selectedRole === "girls_sub_admin" ? "view" : existingMeta?.boysAccess || "none",
+            girlsAccess: "full",
+            ...(selectedRole === "girls_sub_admin" ? { isSubAdmin: true } : {}),
+          })
+        : roleMatrix;
+
+    const res = token
+      ? await fetch("/api/admin/roles", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            role: selectedRole,
+            display_name: editRoleName.trim() || selectedRoleDef.label,
+            description: editRoleDesc.trim() || selectedRoleDef.description,
+            is_system: selectedRoleDef.isSystem,
+            permissions: permsToSave,
+            wing: activeWing,
+            campWing: isGirlsSubAdmin || activeWing === "girls" ? "girls" : "boys",
+          }),
+        })
+      : null;
+
+    if (res && !res.ok) {
+      const json = await res.json().catch(() => ({}));
+      setFeedback({ type: "err", text: json.error || "Failed to save role." });
+    } else if (!res) {
+      const { error } = await supabase.from("role_permissions").upsert({
+        role: selectedRole,
+        display_name: editRoleName.trim() || selectedRoleDef.label,
+        description: editRoleDesc.trim() || selectedRoleDef.description,
+        is_system: selectedRoleDef.isSystem,
+        permissions: permsToSave,
+        updated_at: new Date().toISOString(),
+      });
+      if (error) {
+        setFeedback({ type: "err", text: error.message });
+      } else {
+        setFeedback({
+          type: "ok",
+          text: `Saved role "${editRoleName.trim() || selectedRoleDef.label}".`,
+        });
+        await refresh();
+      }
     } else {
       setFeedback({
         type: "ok",
@@ -972,19 +1099,39 @@ export default function UsersPage() {
 
     setSaving(true);
     setFeedback(null);
-    const starterPerms = resolvePermissions(copyFromRole, roleTemplates);
+    const starterBase = resolvePermissions(copyFromRole, roleTemplates);
+    const starterPerms =
+      isGirlsSubAdmin || activeWing === "girls"
+        ? withCampMeta(starterBase, {
+            primaryWing: "girls",
+            boysAccess: "none",
+            girlsAccess: "full",
+          })
+        : starterBase;
 
-    const { error } = await supabase.from("role_permissions").insert({
-      role: slug,
-      display_name: displayName,
-      description: newRoleDesc.trim() || "Custom camp role",
-      is_system: false,
-      permissions: starterPerms,
-      updated_at: new Date().toISOString(),
-    });
+    const token = session?.access_token;
+    const res = token
+      ? await fetch("/api/admin/roles", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            role: slug,
+            display_name: displayName,
+            description: newRoleDesc.trim() || "Custom camp role",
+            is_system: false,
+            permissions: starterPerms,
+            wing: activeWing,
+            campWing: isGirlsSubAdmin || activeWing === "girls" ? "girls" : "boys",
+          }),
+        })
+      : null;
 
-    if (error) {
-      setFeedback({ type: "err", text: error.message });
+    if (res && !res.ok) {
+      const json = await res.json().catch(() => ({}));
+      setFeedback({ type: "err", text: json.error || "Failed to create role." });
     } else {
       setRoleModalOpen(false);
       await refresh();
@@ -1010,19 +1157,26 @@ export default function UsersPage() {
     }
 
     setSaving(true);
-    const { error } = await supabase
-      .from("role_permissions")
-      .delete()
-      .eq("role", selectedRole);
+    const token = session?.access_token;
+    const res = token
+      ? await fetch(
+          `/api/admin/roles?role=${encodeURIComponent(selectedRole)}&wing=${activeWing}`,
+          {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${token}` },
+          }
+        )
+      : null;
 
-    if (error) {
-      setFeedback({ type: "err", text: error.message });
+    if (res && !res.ok) {
+      const json = await res.json().catch(() => ({}));
+      setFeedback({ type: "err", text: json.error || "Delete failed." });
     } else {
       setFeedback({
         type: "ok",
         text: `Deleted custom role "${selectedRoleDef.label}".`,
       });
-      setSelectedRole("camp_coordinator");
+      setSelectedRole(activeWing === "girls" ? "principal" : "camp_coordinator");
       await refresh();
     }
     setSaving(false);
@@ -1040,8 +1194,27 @@ export default function UsersPage() {
     );
   }
 
-  const systemRoles = rolesList.filter((r) => r.isSystem);
-  const customRoles = rolesList.filter((r) => !r.isSystem);
+  const visibleRolesList = useMemo(() => {
+    return rolesList.filter((r) => {
+      if (activeWing === "girls") {
+        if (
+          r.value === "super_admin" ||
+          r.value === "divisional_head" ||
+          r.value === "sub_user"
+        ) {
+          return false;
+        }
+        if (r.isSystem) return true;
+        return roleBelongsToWing(r.value, roleTemplates[r.value], "girls");
+      }
+      if (r.value === "girls_sub_admin") return false;
+      if (r.isSystem) return true;
+      return roleBelongsToWing(r.value, roleTemplates[r.value], "boys");
+    });
+  }, [rolesList, roleTemplates, activeWing]);
+
+  const systemRoles = visibleRolesList.filter((r) => r.isSystem);
+  const customRoles = visibleRolesList.filter((r) => !r.isSystem);
 
   const exportRows = filteredUsers.map((u) => ({
     ...u,
@@ -1115,7 +1288,7 @@ export default function UsersPage() {
             <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
             Refresh
           </button>
-          {isSuperAdmin && (
+          {canManageUsers && (
             <>
               <button onClick={openCreateRoleModal} className="btn-secondary">
                 <Tag size={15} /> Add role
@@ -1126,7 +1299,10 @@ export default function UsersPage() {
               <button onClick={() => openCreate("registration")} className="btn-secondary">
                 <UserPlus size={15} /> Counter staff
               </button>
-              <button onClick={() => openCreate("sub_user")} className="btn">
+              <button
+                onClick={() => openCreate(activeWing === "girls" ? "teacher" : "sub_user")}
+                className="btn"
+              >
                 <UserPlus size={16} /> Add user
               </button>
             </>
@@ -1183,7 +1359,7 @@ export default function UsersPage() {
 
         {tab === "users" && (
           <div className="flex flex-wrap items-center gap-2">
-            {isSuperAdmin && (
+            {canManageUsers && (
               <button
                 type="button"
                 onClick={() => setShowAllPasswords((v) => !v)}
@@ -1343,7 +1519,7 @@ export default function UsersPage() {
                       >
                         <Copy size={15} />
                       </button>
-                      {isSuperAdmin && (
+                      {canManageUsers && (
                         <>
                           <button
                             title="Edit user"
@@ -1384,9 +1560,9 @@ export default function UsersPage() {
                     </span>
                   </div>
 
-                  {(isSuperAdmin || u.division || u.zone || parentUser || u.role === "divisional_head") && (
+                  {(canManageUsers || u.division || u.zone || parentUser || u.role === "divisional_head") && (
                     <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#edf2ef] bg-[#f8faf9] p-3 text-xs">
-                      {isSuperAdmin && (() => {
+                      {canManageUsers && (() => {
                         const pwd = getVisiblePassword(u);
                         const isRevealed = showAllPasswords || revealedPwdIds.has(u.id);
                         return (
@@ -1495,7 +1671,7 @@ export default function UsersPage() {
                 <tr>
                   <th>ID / Name</th>
                   <th>Email</th>
-                  {isSuperAdmin && <th>Password</th>}
+                  {canManageUsers && <th>Password</th>}
                   <th>Role</th>
                   <th>Division / Zone</th>
                   <th>Reports To</th>
@@ -1522,7 +1698,7 @@ export default function UsersPage() {
                       <td className="font-mono text-xs text-slate-600">
                         {u.email || "—"}
                       </td>
-                      {isSuperAdmin && (() => {
+                      {canManageUsers && (() => {
                         const pwd = getVisiblePassword(u);
                         const isRevealed = showAllPasswords || revealedPwdIds.has(u.id);
                         return (
@@ -1654,7 +1830,7 @@ export default function UsersPage() {
                           >
                             <Copy size={15} />
                           </button>
-                          {isSuperAdmin && (
+                          {canManageUsers && (
                             <>
                               <button
                                 title="Edit user, division/zone & permissions"
@@ -1682,7 +1858,7 @@ export default function UsersPage() {
                 {!filteredUsers.length && (
                   <tr>
                     <td
-                      colSpan={isSuperAdmin ? 9 : 8}
+                      colSpan={canManageUsers ? 9 : 8}
                       className="py-10 text-center text-sm text-slate-400"
                     >
                       {loading ? "Loading users..." : "No users found."}
@@ -1708,7 +1884,7 @@ export default function UsersPage() {
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Roles ({rolesList.length})
               </span>
-              {isSuperAdmin && (
+              {canManageUsers && (
                 <button
                   type="button"
                   onClick={openCreateRoleModal}
@@ -1802,7 +1978,7 @@ export default function UsersPage() {
                     : "Customize role name, description, and module access for users assigned this role."}
                 </p>
               </div>
-              {isSuperAdmin && selectedRole !== "super_admin" && (
+              {canManageUsers && selectedRole !== "super_admin" && (
                 <div className="flex flex-wrap gap-2">
                   {!selectedRoleDef.isSystem && (
                     <button
@@ -1833,7 +2009,7 @@ export default function UsersPage() {
               )}
             </div>
 
-            {isSuperAdmin && selectedRole !== "super_admin" && (
+            {canManageUsers && selectedRole !== "super_admin" && (
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="block text-xs font-semibold text-slate-700">
                   Role Display Name
@@ -1866,7 +2042,7 @@ export default function UsersPage() {
                         <label
                           key={a.key}
                           className={`flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-2 text-[11px] font-semibold transition ${
-                            !isSuperAdmin || selectedRole === "super_admin"
+                            !canManageUsers || selectedRole === "super_admin"
                               ? "opacity-60 cursor-not-allowed border-slate-200 bg-slate-50 text-slate-500"
                               : checked
                               ? "border-emerald-300 bg-mint-soft text-forest cursor-pointer"
@@ -1876,7 +2052,7 @@ export default function UsersPage() {
                           <span>{a.label}</span>
                           <input
                             type="checkbox"
-                            disabled={!isSuperAdmin || selectedRole === "super_admin"}
+                            disabled={!canManageUsers || selectedRole === "super_admin"}
                             checked={checked}
                             onChange={() => toggleRolePerm(m.key, a.key)}
                             className="h-3.5 w-3.5 rounded border-slate-300 accent-forest"
@@ -1909,7 +2085,7 @@ export default function UsersPage() {
                         <td key={a.key} className="text-center">
                           <input
                             type="checkbox"
-                            disabled={!isSuperAdmin || selectedRole === "super_admin"}
+                            disabled={!canManageUsers || selectedRole === "super_admin"}
                             checked={Boolean(roleMatrix[m.key]?.[a.key])}
                             onChange={() => toggleRolePerm(m.key, a.key)}
                             className="h-4 w-4 rounded border-slate-300 accent-forest cursor-pointer disabled:cursor-not-allowed"
@@ -2118,6 +2294,27 @@ export default function UsersPage() {
                     </optgroup>
                   </select>
                 </label>
+
+                {isSuperAdmin && formRole !== "super_admin" && (
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Camp Campus Assignment
+                    <select
+                      className="input mt-1.5"
+                      value={formCampMode}
+                      onChange={(e) =>
+                        setFormCampMode(
+                          e.target.value as "boys" | "girls" | "girls_view_boys"
+                        )
+                      }
+                    >
+                      <option value="boys">Boys Camp Only</option>
+                      <option value="girls">Girls Camp Only (No Boys Access)</option>
+                      <option value="girls_view_boys">
+                        Girls Camp Full + Boys Camp View-Only (Sub-Admin)
+                      </option>
+                    </select>
+                  </label>
+                )}
 
                 <label className="block text-xs font-semibold text-slate-700">
                   Staff / ID Code (optional)
@@ -2577,7 +2774,7 @@ export default function UsersPage() {
                     <KeyRound size={14} className="text-forest" />
                     Password for Message
                   </label>
-                  {isSuperAdmin && serverApiReady && credModal.id && (
+                  {canManageUsers && serverApiReady && credModal.id && (
                     <button
                       type="button"
                       onClick={generateRandomCredPassword}
@@ -2596,7 +2793,7 @@ export default function UsersPage() {
                     placeholder="Type existing password or set a new one..."
                     className="input w-full sm:w-auto sm:flex-1 py-1.5 font-mono text-xs"
                   />
-                  {isSuperAdmin && serverApiReady && credModal.id && (
+                  {canManageUsers && serverApiReady && credModal.id && (
                     <button
                       type="button"
                       disabled={savingCredPwd || credPasswordInput.trim().length < 6}

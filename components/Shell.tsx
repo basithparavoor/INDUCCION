@@ -150,6 +150,10 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     can,
     rolesList,
     logoutAndTrack,
+    activeWing,
+    setActiveWing,
+    campAccess,
+    isWingReadOnly,
   } = useAuth();
 
   useEffect(() => {
@@ -289,7 +293,11 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                     INDUCCION <span className="text-gold-light">5.0</span>
                   </div>
                   <div className="truncate text-[10px] font-semibold uppercase tracking-[0.2em] text-white/55">
-                    Camp Management
+                    {campAccess.isDualGenderScope
+                      ? "Boys & Girls · Div/Zone"
+                      : activeWing === "girls"
+                      ? "Girls Campus"
+                      : "Boys Campus"}
                   </div>
                 </div>
               )}
@@ -319,6 +327,32 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               <X size={18} />
             </button>
           </div>
+          {!collapsed && campAccess.canSwitchWings && (
+            <div className="mt-3 grid grid-cols-2 gap-1 rounded-xl border border-white/15 bg-black/20 p-1 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setActiveWing("boys")}
+                className={`rounded-lg px-2 py-1.5 transition ${
+                  activeWing === "boys"
+                    ? "bg-white text-forest shadow-sm"
+                    : "text-white/75 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                Boys{campAccess.boysAccess === "view" ? " (View)" : ""}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveWing("girls")}
+                className={`rounded-lg px-2 py-1.5 transition ${
+                  activeWing === "girls"
+                    ? "bg-white text-forest shadow-sm"
+                    : "text-white/75 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                Girls Camp
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Navigation Groups */}
@@ -490,6 +524,26 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
           )}
+          {isWingReadOnly && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-300 bg-sky-50 px-4 py-2 text-xs text-sky-950 shadow-sm md:px-8">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-full bg-sky-200/80 px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wide text-sky-950">
+                  <Eye size={12} /> Read-Only View
+                </span>
+                <span className="font-medium">
+                  You are viewing <strong>Boys Camp</strong> in read-only mode. Full administration is active in{" "}
+                  <strong>Girls Camp</strong>.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveWing("girls")}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400 bg-white px-3 py-1 text-xs font-bold text-sky-950 shadow-xs transition hover:bg-sky-100"
+              >
+                Switch to Girls Camp
+              </button>
+            </div>
+          )}
           <header className="flex h-16 items-center justify-between gap-3 border-b border-[#e4ebe7] bg-white/85 px-4 backdrop-blur-md md:px-8">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -511,6 +565,39 @@ export default function Shell({ children }: { children: React.ReactNode }) {
 
           {/* Pinned Shortcuts + Quick Command + Dark Mode */}
           <div className="flex items-center gap-2">
+            {campAccess.canSwitchWings ? (
+              <div className="inline-flex items-center rounded-full border border-[#d6e2dc] bg-[#f4f8f6] p-0.5 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setActiveWing("boys")}
+                  className={`rounded-full px-2.5 py-1 transition ${
+                    activeWing === "boys"
+                      ? "bg-forest text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Boys{campAccess.boysAccess === "view" ? " · View" : ""}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveWing("girls")}
+                  className={`rounded-full px-2.5 py-1 transition ${
+                    activeWing === "girls"
+                      ? "bg-rose-700 text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Girls
+                </button>
+              </div>
+            ) : (
+              !campAccess.isDualGenderScope &&
+              activeWing === "girls" && (
+                <span className="hidden sm:inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-rose-800">
+                  Girls Campus
+                </span>
+              )
+            )}
             {pinnedItems.length > 0 && (
               <div className="hidden xl:flex items-center gap-1.5 rounded-full border border-[#e3eae6] bg-[#f7faf8] px-2 py-1">
                 {pinnedItems.map((item) => {

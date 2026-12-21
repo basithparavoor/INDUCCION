@@ -13,11 +13,14 @@ import {
   signAttachmentList,
 } from "@/lib/teachingModulesStorage";
 import { resolvePermissions } from "@/lib/permissions";
+import { userBelongsToWing } from "@/lib/campWing";
+import { verifyWingCaller } from "@/lib/serverCampWing";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
 const MANAGE_ROLES = new Set([
   "super_admin",
+  "girls_sub_admin",
   "camp_director",
   "camp_coordinator",
   "academic",
@@ -33,66 +36,39 @@ function getAdminClient() {
   });
 }
 
-async function verifyCaller(req: NextRequest) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) {
-    return { error: NextResponse.json({ error: "Env missing." }, { status: 500 }) };
-  }
+async function verifyCaller(
+  req: NextRequest,
+  opts: { bodyWing?: any; requireWrite?: boolean } = {}
+) {
+  const auth = await verifyWingCaller(req, opts);
+  if ("error" in auth) return auth;
 
-  const authHeader = req.headers.get("authorization") || "";
-  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
-  if (!token) {
-    return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
-  }
-
-  const userClient = createClient(url, anonKey, {
-    global: { headers: { Authorization: `Bearer ${token}` } },
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-
-  const { data: userData, error: userErr } = await userClient.auth.getUser(token);
-  if (userErr || !userData?.user) {
-    return { error: NextResponse.json({ error: "Invalid session" }, { status: 401 }) };
-  }
-
-  const { data: callerProfile } = await userClient
-    .from("profiles")
-    .select("id,full_name,role,active,permissions")
-    .eq("id", userData.user.id)
-    .single();
-
-  if (!callerProfile || !callerProfile.active) {
-    return { error: NextResponse.json({ error: "Inactive account" }, { status: 403 }) };
-  }
-
+  const { callerProfile, roleTemplates, wing, campAccess } = auth;
   if (callerProfile.role === "divisional_head" || callerProfile.role === "sub_user") {
     return { error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
   }
 
-  let canManage = MANAGE_ROLES.has(callerProfile.role);
-  if (!canManage) {
-    const { data: rps } = await userClient.from("role_permissions").select("role,permissions");
-    const tplMap: Record<string, any> = {};
-    (rps || []).forEach((r: any) => {
-      if (r.role && r.permissions) tplMap[r.role] = r.permissions;
-    });
-    const perms = resolvePermissions(
-      callerProfile.role,
-      tplMap,
-      callerProfile.permissions || {}
-    );
-    canManage = Boolean(
-      perms.staff?.edit || perms.staff?.create || perms.schedule?.edit || perms.schedule?.create
-    );
-  }
+  const perms = resolvePermissions(
+    callerProfile.role,
+    roleTemplates,
+    callerProfile.permissions || {}
+  );
+  const canManageBase =
+    MANAGE_ROLES.has(callerProfile.role) ||
+    Boolean(perms.staff?.edit || perms.staff?.create || perms.schedule?.edit || perms.schedule?.create);
+  const isReadOnlyWing =
+    (wing === "boys" && campAccess.boysAccess === "view") ||
+    (wing === "girls" && campAccess.girlsAccess === "view");
+  const canManage = !isReadOnlyWing && canManageBase;
 
   return {
     callerId: callerProfile.id,
     callerName: callerProfile.full_name || "Admin",
     role: callerProfile.role,
     canManage,
-    userClient,
+    userClient: auth.userClient,
+    wing,
+    roleTemplates,
   };
 }
 
@@ -123,7 +99,7 @@ export async function GET(req: NextRequest) {
   const forUserId = String(searchParams.get("forUserId") || "").trim();
   const forUserRole = String(searchParams.get("forUserRole") || "").trim();
 
-  const store = await readStaffNoticesStore(admin, auth.userClient);
+  const store = await readStaffNoticesStore(admin, auth.userClient, auth.wing);
   const visible =
     auth.canManage && !forUserId
       ? store.notices
@@ -136,11 +112,15 @@ export async function GET(req: NextRequest) {
     auth.canManage
       ? db
           .from("profiles")
-          .select("id,full_name,email,role")
+          .select("id,full_name,email,role,permissions")
           .eq("active", true)
           .not("role", "in", "(divisional_head,sub_user)")
           .order("full_name")
-          .then((r: any) => r.data || [])
+          .then((r: any) =>
+            (r.data || [])
+              .filter((u: any) => userBelongsToWing(u, auth.wing, auth.roleTemplates))
+              .map(({ id, full_name, email, role }: any) => ({ id, full_name, email, role }))
+          )
       : Promise.resolve([]),
   ]);
 
@@ -149,11 +129,19 @@ export async function GET(req: NextRequest) {
     canManage: auth.canManage,
     notices: signed,
     staffOptions: staffRows,
+    wing: auth.wing,
   });
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await verifyCaller(req);
+  const contentType = req.headers.get("content-type") || "";
+  const preBody = contentType.includes("multipart/form-data")
+    ? null
+    : await req.json().catch(() => ({}));
+  const auth = await verifyCaller(req, {
+    bodyWing: preBody?.wing,
+    requireWrite: true,
+  });
   if ("error" in auth) return auth.error;
 
   if (!auth.canManage) {
@@ -164,7 +152,6 @@ export async function POST(req: NextRequest) {
   }
 
   const admin = getAdminClient();
-  const contentType = req.headers.get("content-type") || "";
   if (contentType.includes("multipart/form-data")) {
     if (!admin) {
       return NextResponse.json(
@@ -227,9 +214,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, attachment: signedAtt });
   }
 
-  const body = await req.json();
+  const body = preBody || {};
   const action = String(body.action || "");
-  const store = await readStaffNoticesStore(admin, auth.userClient);
+  const store = await readStaffNoticesStore(admin, auth.userClient, auth.wing);
 
   if (action === "save_notice") {
     const incoming = body.notice || {};
@@ -320,7 +307,7 @@ export async function POST(req: NextRequest) {
     if (existingIdx >= 0) nextList[existingIdx] = nextNotice;
     else nextList.unshift(nextNotice);
 
-    const saved = await writeStaffNoticesStore(admin, { notices: nextList }, auth.userClient);
+    const saved = await writeStaffNoticesStore(admin, { notices: nextList }, auth.userClient, auth.wing);
     const signed = await signNotices(admin, saved.notices);
     return NextResponse.json({ ok: true, notices: signed });
   }
@@ -337,7 +324,7 @@ export async function POST(req: NextRequest) {
       }
     }
     const nextList = store.notices.filter((n) => n.id !== noticeId);
-    const saved = await writeStaffNoticesStore(admin, { notices: nextList }, auth.userClient);
+    const saved = await writeStaffNoticesStore(admin, { notices: nextList }, auth.userClient, auth.wing);
     const signed = await signNotices(admin, saved.notices);
     return NextResponse.json({ ok: true, notices: signed });
   }

@@ -9,23 +9,30 @@ import ModulePage, {
 } from "@/components/ModulePage";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
+import { userBelongsToWing } from "@/lib/campWing";
 import { UserCog } from "lucide-react";
 
 export default function Staff() {
-  const { rolesList } = useAuth();
+  const { rolesList, roleTemplates, activeWing } = useAuth();
   const [profiles, setProfiles] = useState<
-    { id: string; full_name: string; email: string | null; role: string }[]
+    { id: string; full_name: string; email: string | null; role: string; permissions?: any }[]
   >([]);
 
   useEffect(() => {
     supabase
       .from("profiles")
-      .select("id,full_name,email,role")
+      .select("id,full_name,email,role,permissions")
       .eq("active", true)
       .not("role", "in", "(divisional_head,sub_user)")
       .order("full_name")
-      .then(({ data }) => setProfiles(data || []));
-  }, []);
+      .then(({ data }) =>
+        setProfiles(
+          ((data as any[]) || []).filter((p) =>
+            userBelongsToWing(p, activeWing, roleTemplates)
+          )
+        )
+      );
+  }, [activeWing, roleTemplates]);
 
   const roleLabelMap = useMemo(
     () => new Map(rolesList.map((r) => [r.value, r.label])),
@@ -129,6 +136,7 @@ export default function Staff() {
         description="Assign staff duties and link records directly to portal user accounts."
         table="staff_assignments"
         moduleKey="staff"
+        campScoped
         columns={columns}
         fields={fields}
         filters={filters}

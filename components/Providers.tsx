@@ -16,15 +16,37 @@ import {
   type RoleDefinition,
 } from "@/lib/permissions";
 
+import {
+  BOYS_CAMP_CODE,
+  GIRLS_CAMP_CODE,
+  getWingAccessLevel,
+  resolveProfileCampAccess,
+  type CampWing,
+  type ResolvedCampAccess,
+} from "@/lib/campWing";
+
 const PREVIEW_STORAGE_KEY = "induccion_preview_user_id";
+const WING_STORAGE_PREFIX = "induccion_active_wing_";
 
 function isAdminRole(role?: string | null): boolean {
   return (
     role === "super_admin" ||
     role === "camp_director" ||
-    role === "camp_coordinator"
+    role === "camp_coordinator" ||
+    role === "girls_sub_admin"
   );
 }
+
+type CampRow = CampWindow & {
+  id: string;
+  name: string;
+  code: string;
+  institution?: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  written_exam_title?: string | null;
+  viva_exam_title?: string | null;
+};
 
 type Ctx = {
   session: Session | null;
@@ -37,6 +59,16 @@ type Ctx = {
   roleTemplates: Record<string, PartialPermissionMatrix>;
   rolesList: RoleDefinition[];
   campWindow: CampWindow | null;
+  boysCamp: CampRow | null;
+  girlsCamp: CampRow | null;
+  boysCampId: string | null;
+  girlsCampId: string | null;
+  activeCamp: CampRow | null;
+  activeCampId: string | null;
+  activeWing: CampWing;
+  setActiveWing: (wing: CampWing) => void;
+  campAccess: ResolvedCampAccess;
+  isWingReadOnly: boolean;
   isStudentWindowOpen: boolean;
   loading: boolean;
   can: (mod: ModuleKey, action?: ActionKey) => boolean;
@@ -45,6 +77,13 @@ type Ctx = {
 };
 
 const defaultPerms = resolvePermissions("viewer");
+const defaultCampAccess: ResolvedCampAccess = {
+  primaryWing: "boys",
+  boysAccess: "full",
+  girlsAccess: "none",
+  canSwitchWings: false,
+  isDualGenderScope: false,
+};
 
 const AuthContext = createContext<Ctx>({
   session: null,
@@ -57,6 +96,16 @@ const AuthContext = createContext<Ctx>({
   roleTemplates: {},
   rolesList: ALL_ROLES,
   campWindow: null,
+  boysCamp: null,
+  girlsCamp: null,
+  boysCampId: null,
+  girlsCampId: null,
+  activeCamp: null,
+  activeCampId: null,
+  activeWing: "boys",
+  setActiveWing: () => {},
+  campAccess: defaultCampAccess,
+  isWingReadOnly: false,
   isStudentWindowOpen: true,
   loading: true,
   can: () => false,
@@ -71,6 +120,8 @@ export function checkWindowOpen(
   if (!win || !win.registration_window_enabled) return true;
   if (
     role === "super_admin" ||
+    role === "girls_sub_admin" ||
+    role === "principal" ||
     role === "camp_director" ||
     role === "camp_coordinator" ||
     role === "registration"
@@ -102,7 +153,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
     Record<string, PartialPermissionMatrix>
   >({});
   const [rolesList, setRolesList] = useState<RoleDefinition[]>(ALL_ROLES);
-  const [campWindow, setCampWindow] = useState<CampWindow | null>(null);
+  const [boysCamp, setBoysCamp] = useState<CampRow | null>(null);
+  const [girlsCamp, setGirlsCamp] = useState<CampRow | null>(null);
+  const [selectedWing, setSelectedWing] = useState<CampWing>("boys");
   const [loading, setLoading] = useState(true);
   const inFlightRefreshRef = useRef<Promise<void> | null>(null);
   const loadedUidRef = useRef<string | null>(null);
@@ -129,7 +182,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
           : (await supabase.auth.getSession()).data.session;
       setSession(currentSession);
       if (currentSession) {
-        const [{ data: p }, { data: rps }, { data: camp }] = await Promise.all([
+        const [{ data: p }, { data: rps }, { data: campRows }] = await Promise.all([
           supabase
             .from("profiles")
             .select("*")
@@ -142,10 +195,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
           supabase
             .from("camps")
             .select(
-              "name,code,institution,start_date,end_date,written_exam_title,viva_exam_title,registration_window_enabled,registration_start_at,registration_end_at,registration_window_scope,registration_window_note"
+              "id,name,code,institution,start_date,end_date,written_exam_title,viva_exam_title,registration_window_enabled,registration_start_at,registration_end_at,registration_window_scope,registration_window_note"
             )
-            .eq("code", "INDUCCION-2026")
-            .maybeSingle(),
+            .in("code", [BOYS_CAMP_CODE, GIRLS_CAMP_CODE]),
         ]);
         loadedUidRef.current = currentSession.user.id;
         setActualProfile(p || null);
@@ -177,8 +229,27 @@ export function Providers({ children }: { children: React.ReactNode }) {
         });
         setRoleTemplates(tplMap);
         setRolesList(mergeRolesList(rps || []));
-        setCampWindow(camp || null);
-        warmCampPdfBranding(camp);
+
+        const bCamp =
+          ((campRows as CampRow[]) || []).find((c) => c.code === BOYS_CAMP_CODE) ||
+          ((campRows as CampRow[]) || [])[0] ||
+          null;
+        const gCamp =
+          ((campRows as CampRow[]) || []).find((c) => c.code === GIRLS_CAMP_CODE) ||
+          null;
+        setBoysCamp(bCamp);
+        setGirlsCamp(gCamp);
+
+        const access = resolveProfileCampAccess(p, tplMap);
+        let initWing: CampWing = access.primaryWing;
+        if (access.canSwitchWings && typeof window !== "undefined" && p?.id) {
+          const savedWing = window.sessionStorage.getItem(`${WING_STORAGE_PREFIX}${p.id}`);
+          if (savedWing === "boys" || savedWing === "girls") {
+            initWing = savedWing;
+          }
+        }
+        setSelectedWing(initWing);
+        warmCampPdfBranding(initWing === "girls" ? gCamp || bCamp : bCamp);
       } else {
         loadedUidRef.current = null;
         if (typeof window !== "undefined") {
@@ -188,7 +259,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
         setPreviewProfile(null);
         setRoleTemplates({});
         setRolesList(ALL_ROLES);
-        setCampWindow(null);
+        setBoysCamp(null);
+        setGirlsCamp(null);
+        setSelectedWing("boys");
       }
       setLoading(false);
     })();
@@ -311,6 +384,27 @@ export function Providers({ children }: { children: React.ReactNode }) {
       previewProfile.id !== actualProfile.id
   );
   const effectiveProfile = isViewingAsUser ? previewProfile : actualProfile;
+  const campAccess = resolveProfileCampAccess(effectiveProfile, roleTemplates);
+  const activeWing: CampWing = campAccess.canSwitchWings
+    ? selectedWing
+    : campAccess.primaryWing;
+  const activeAccessLevel = getWingAccessLevel(campAccess, activeWing);
+  const isWingReadOnly = activeAccessLevel === "view";
+  const activeCamp = activeWing === "girls" ? girlsCamp || boysCamp : boysCamp;
+  const activeCampId = activeCamp?.id || boysCamp?.id || null;
+  const boysCampId = boysCamp?.id || null;
+  const girlsCampId = girlsCamp?.id || null;
+  const campWindow: CampWindow | null = activeCamp;
+
+  const setActiveWing = (wing: CampWing) => {
+    if (!campAccess.canSwitchWings) return;
+    if (getWingAccessLevel(campAccess, wing) === "none") return;
+    setSelectedWing(wing);
+    if (typeof window !== "undefined" && effectiveProfile?.id) {
+      window.sessionStorage.setItem(`${WING_STORAGE_PREFIX}${effectiveProfile.id}`, wing);
+    }
+    warmCampPdfBranding(wing === "girls" ? girlsCamp || boysCamp : boysCamp);
+  };
 
   const permissions = resolvePermissions(
     effectiveProfile?.role,
@@ -320,6 +414,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   const can = (mod: ModuleKey, action: ActionKey = "view") => {
     if (!effectiveProfile?.active) return false;
+    if (activeAccessLevel === "none" && !campAccess.isDualGenderScope) return false;
+    if (isWingReadOnly) {
+      if (mod === "users" || mod === "logs") return false;
+      if (action !== "view" && action !== "export") return false;
+    }
     return Boolean(permissions[mod]?.[action]);
   };
 
@@ -338,6 +437,16 @@ export function Providers({ children }: { children: React.ReactNode }) {
         roleTemplates,
         rolesList,
         campWindow,
+        boysCamp,
+        girlsCamp,
+        boysCampId,
+        girlsCampId,
+        activeCamp,
+        activeCampId,
+        activeWing,
+        setActiveWing,
+        campAccess,
+        isWingReadOnly,
         isStudentWindowOpen,
         loading,
         can,

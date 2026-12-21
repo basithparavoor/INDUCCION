@@ -7,6 +7,11 @@ import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/expor
 import { formatIstDateTime12h } from "@/lib/dateTime";
 import { TablePagination, usePagination } from "@/components/TablePagination";
 import {
+  recordMatchesCamp,
+  studentMatchesWing,
+  userBelongsToWing,
+} from "@/lib/campWing";
+import {
   Activity,
   Users,
   History,
@@ -105,7 +110,7 @@ function summarizeAuditDetails(row: AuditLogRow): string {
 }
 
 export default function LogsPage() {
-  const { can } = useAuth();
+  const { can, activeWing, activeCampId, boysCampId, roleTemplates } = useAuth();
   const canViewLogs = can("logs", "view");
   const canExportLogs = can("logs", "export");
 
@@ -133,7 +138,7 @@ export default function LogsPage() {
     ] = await Promise.all([
       supabase
         .from("profiles")
-        .select("id,full_name,email,role,active,last_login_at,last_logout_at,last_seen_at")
+        .select("id,full_name,email,role,active,permissions,last_login_at,last_logout_at,last_seen_at")
         .order("last_seen_at", { ascending: false, nullsFirst: false }),
       supabase
         .from("user_session_logs")
@@ -147,22 +152,55 @@ export default function LogsPage() {
         .limit(400),
       supabase
         .from("attendance_records")
-        .select("id,status,session_label,attendance_date,created_at,updated_at,marked_by,students(registration_no,full_name,arrived_at)")
+        .select("id,status,session_label,attendance_date,created_at,updated_at,marked_by,students(registration_no,full_name,arrived_at,gender,camp_id)")
         .order("created_at", { ascending: false })
         .limit(250),
       supabase
         .from("students")
-        .select("id,registration_no,full_name,gender,division,arrived,arrived_at,created_at,updated_at,registered_by,updated_by,dorm_seat_no,fee_paid,fee_paid_at")
+        .select("id,registration_no,full_name,gender,camp_id,archived,division,arrived,arrived_at,created_at,updated_at,registered_by,updated_by,dorm_seat_no,fee_paid,fee_paid_at")
         .eq("archived", false)
         .order("updated_at", { ascending: false })
         .limit(250),
     ]);
 
-    setUsers((profs as ProfileActivity[]) || []);
-    setLoginLogs((sLogs as SessionLogRow[]) || []);
-    setAuditLogs((aLogs as AuditLogRow[]) || []);
-    setAttLogs((att as any[]) || []);
-    setCheckins(arrStudents || []);
+    const scopedUsers = ((profs as any[]) || []).filter((u) =>
+      userBelongsToWing(u, activeWing, roleTemplates)
+    );
+    const wingUserIds = new Set<string>(scopedUsers.map((u) => u.id));
+
+    setUsers(scopedUsers as ProfileActivity[]);
+    setLoginLogs(
+      ((sLogs as SessionLogRow[]) || []).filter((r) =>
+        r.user_id ? wingUserIds.has(r.user_id) : activeWing === "boys"
+      )
+    );
+    setAuditLogs(
+      ((aLogs as AuditLogRow[]) || []).filter((a) => {
+        const rec = a.details?.new || a.details?.old;
+        if (rec && (rec.gender || rec.camp_id)) {
+          if (a.table_name === "students") {
+            return studentMatchesWing(rec, activeWing, activeCampId);
+          }
+          return recordMatchesCamp(rec, activeCampId, boysCampId);
+        }
+        if (a.actor_id) return wingUserIds.has(a.actor_id);
+        return activeWing === "boys";
+      })
+    );
+    setAttLogs(
+      ((att as any[]) || []).filter((a) =>
+        a.students
+          ? studentMatchesWing(a.students, activeWing, activeCampId)
+          : a.marked_by
+          ? wingUserIds.has(a.marked_by)
+          : activeWing === "boys"
+      )
+    );
+    setCheckins(
+      ((arrStudents as any[]) || []).filter((s) =>
+        studentMatchesWing(s, activeWing, activeCampId)
+      )
+    );
     setLoading(false);
   };
 
@@ -173,7 +211,8 @@ export default function LogsPage() {
       loadAll();
     }, 30000);
     return () => window.clearInterval(timer);
-  }, [canViewLogs]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canViewLogs, activeWing, activeCampId, boysCampId]);
 
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
 

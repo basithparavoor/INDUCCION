@@ -3,6 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
+import {
+  recordMatchesCamp,
+  studentMatchesWing,
+  userBelongsToWing,
+} from "@/lib/campWing";
 import { FeeReceiptModal } from "@/components/FeeReceipt";
 import { IdCardsModal } from "@/components/StudentIdCard";
 import { ExamMarksModal } from "@/components/ExamMarksModal";
@@ -73,17 +78,29 @@ function slugFieldKey(label: string) {
 }
 
 export default function ArrivalFeeCounterPage() {
-  const { profile, session, can } = useAuth();
+  const {
+    profile,
+    session,
+    can,
+    activeWing,
+    activeCampId,
+    boysCampId,
+    campAccess,
+    roleTemplates,
+  } = useAuth();
   const isAdmin =
     profile?.role === "super_admin" ||
+    profile?.role === "girls_sub_admin" ||
     profile?.role === "camp_director" ||
-    profile?.role === "camp_coordinator";
+    profile?.role === "camp_coordinator" ||
+    Boolean(campAccess.isSubAdmin) ||
+    Boolean(campAccess.isCampusPrincipal);
   const isCounterRole = isAdmin || profile?.role === "registration";
   const hasCounterAccess = can("counter", "view") || isCounterRole;
   const canEditCounter = can("counter", "edit") || can("counter", "create") || isCounterRole;
 
   const [students, setStudents] = useState<any[]>([]);
-  const [girlRegistry, setGirlRegistry] = useState<any[]>([]);
+  const [otherWingRegistry, setOtherWingRegistry] = useState<any[]>([]);
   const [teams, setTeams] = useState<
     { id: string; code: string; name: string; max_capacity?: number | null; display_order?: number | null }[]
   >([]);
@@ -181,21 +198,21 @@ export default function ArrivalFeeCounterPage() {
         .eq("archived", false)
         .order("full_name"),
       supabase.from("teams").select("*").order("code"),
-      supabase.from("dormitories").select("id,room_name").order("display_order"),
+      supabase.from("dormitories").select("id,room_name,camp_id").order("display_order"),
       supabase
         .from("camps")
         .select("camp_fee_amount,camp_fee_required,arrival_extra_fields")
-        .eq("code", "INDUCCION-2026")
+        .eq("id", activeCampId || boysCampId || "")
         .maybeSingle(),
       supabase
         .from("profiles")
-        .select("id,full_name,email,role,division,zone")
+        .select("id,full_name,email,role,division,zone,permissions")
         .eq("active", true)
         .order("full_name"),
       supabase.from("divisions").select("name").order("name"),
       supabase.from("division_zones").select("division,zone_name").order("zone_name"),
       token
-        ? fetch("/api/counter-desks", {
+        ? fetch(`/api/counter-desks?wing=${activeWing}`, {
             headers: { Authorization: `Bearer ${token}` },
           })
             .then((r) => (r.ok ? r.json() : null))
@@ -205,21 +222,25 @@ export default function ArrivalFeeCounterPage() {
 
     const allActive = (st as any[]) || [];
     setStudents(
-      allActive.filter((s) => String(s.gender || "").trim().toUpperCase() !== "FEMALE")
+      allActive.filter((s) => studentMatchesWing(s, activeWing, activeCampId))
     );
-    setGirlRegistry(
-      allActive.filter((s) => String(s.gender || "").trim().toUpperCase() === "FEMALE")
+    setOtherWingRegistry(
+      allActive.filter((s) => !studentMatchesWing(s, activeWing, activeCampId))
     );
-    const sortedTeams = ((tm as any[]) || []).sort((a, b) => {
-      const oa = Number(a.display_order ?? 999);
-      const ob = Number(b.display_order ?? 999);
-      if (oa !== ob) return oa - ob;
-      return String(a.code || "").localeCompare(String(b.code || ""), undefined, {
-        numeric: true,
+    const sortedTeams = ((tm as any[]) || [])
+      .filter((t) => recordMatchesCamp(t, activeCampId, boysCampId))
+      .sort((a, b) => {
+        const oa = Number(a.display_order ?? 999);
+        const ob = Number(b.display_order ?? 999);
+        if (oa !== ob) return oa - ob;
+        return String(a.code || "").localeCompare(String(b.code || ""), undefined, {
+          numeric: true,
+        });
       });
-    });
     setTeams(sortedTeams);
-    setDorms(dm || []);
+    setDorms(
+      ((dm as any[]) || []).filter((d) => recordMatchesCamp(d, activeCampId, boysCampId))
+    );
     setDivisionsTable(
       ((divs as any[]) || []).map((d) => String(d.name || "").trim()).filter(Boolean)
     );
@@ -262,7 +283,10 @@ export default function ArrivalFeeCounterPage() {
     }
     setCounterUsers(
       ((cu as any[]) || []).filter(
-        (u) => u.role !== "divisional_head" && u.role !== "sub_user"
+        (u) =>
+          u.role !== "divisional_head" &&
+          u.role !== "sub_user" &&
+          userBelongsToWing(u, activeWing, roleTemplates)
       )
     );
     if (camp) {
@@ -275,7 +299,7 @@ export default function ArrivalFeeCounterPage() {
 
   useEffect(() => {
     if (hasCounterAccess) loadData();
-  }, [hasCounterAccess]);
+  }, [hasCounterAccess, activeWing, activeCampId]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -327,7 +351,7 @@ export default function ArrivalFeeCounterPage() {
             "Content-Type": "application/json",
             Authorization: `Bearer ${session.access_token}`,
           },
-          body: JSON.stringify({ studentIds: [updatedStudent.id] }),
+          body: JSON.stringify({ studentIds: [updatedStudent.id], wing: activeWing }),
         });
         if (res.ok) {
           const json = await res.json();
@@ -441,7 +465,7 @@ export default function ArrivalFeeCounterPage() {
     setModalErr(null);
     setFName("");
     setFDob("");
-    setFGender("MALE");
+    setFGender(activeWing === "girls" ? "FEMALE" : "MALE");
     setFGrade("");
     setFInstitution("");
     setFParentName("");
@@ -508,20 +532,21 @@ export default function ArrivalFeeCounterPage() {
         st.full_name?.toLowerCase() === code
     );
     if (!match) {
-      const girlMatch = girlRegistry.find(
+      const otherMatch = otherWingRegistry.find(
         (st) =>
           st.registration_no?.toLowerCase() === code ||
           st.id?.toLowerCase() === code ||
           st.full_name?.toLowerCase() === code
       );
-      const msg = girlMatch
-        ? `${girlMatch.full_name} (${girlMatch.registration_no || ""}) is registered under Girls Data Collection only — camp check-in is for Boys only.`
+      const otherLabel = activeWing === "girls" ? "Boys Camp" : "Girls Camp";
+      const msg = otherMatch
+        ? `${otherMatch.full_name} (${otherMatch.registration_no || ""}) belongs to ${otherLabel} and cannot be checked in here.`
         : `No student found for "${trimmed}". Use manual search below.`;
       setFeedback({ type: "err", text: msg });
       setCamScanFeedback({ type: "err", text: msg });
       announceScanResult({
         kind: "err",
-        speech: girlMatch ? `${girlMatch.full_name}. Girls data collection only` : "Student not found",
+        speech: otherMatch ? `${otherMatch.full_name}. Belongs to ${otherLabel}` : "Student not found",
         audioEnabled: scanAudioVoice,
         voiceEnabled: scanAudioVoice,
       });
@@ -621,9 +646,10 @@ export default function ArrivalFeeCounterPage() {
     if (modalMode === "checkin" && !activeStudent) return;
     setModalErr(null);
 
-    if (String(fGender || "").trim().toUpperCase() === "FEMALE" && fMarkArrived) {
+    const enforcedGender = activeWing === "girls" ? "FEMALE" : "MALE";
+    if (String(fGender || "").trim().toUpperCase() !== enforcedGender && fMarkArrived) {
       setModalErr(
-        "Girls are registered for Data Collection only (sent to Girls Campus Principal) and cannot be checked into camp."
+        `This counter only checks in ${activeWing === "girls" ? "Girls (FEMALE)" : "Boys (MALE)"} students.`
       );
       return;
     }
@@ -646,7 +672,8 @@ export default function ArrivalFeeCounterPage() {
     const studentUpdates = {
       full_name: fName.trim().toUpperCase(),
       dob: fDob || "",
-      gender: fGender ? fGender.toUpperCase() : "",
+      gender: modalMode === "register" ? enforcedGender : fGender ? fGender.toUpperCase() : enforcedGender,
+      ...(activeCampId ? { camp_id: activeCampId } : {}),
       class_grade: fGrade ? fGrade.toUpperCase() : "",
       institution: fInstitution.trim().toUpperCase(),
       parent_name: fParentName.trim().toUpperCase(),
@@ -755,7 +782,7 @@ export default function ArrivalFeeCounterPage() {
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      const res = await fetch("/api/counter-desks", {
+      const res = await fetch(`/api/counter-desks?wing=${activeWing}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -763,7 +790,7 @@ export default function ArrivalFeeCounterPage() {
             ? { Authorization: `Bearer ${session.access_token}` }
             : {}),
         },
-        body: JSON.stringify({ desks: editDesks }),
+        body: JSON.stringify({ desks: editDesks, wing: activeWing }),
       });
       const json = await res.json();
       setSavingDesks(false);
@@ -824,14 +851,24 @@ export default function ArrivalFeeCounterPage() {
   const saveConfigSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingConfig(true);
-    const { error } = await supabase
-      .from("camps")
-      .update({
-        camp_fee_amount: Number(cfgFeeAmount || 0),
-        camp_fee_required: cfgFeeRequired,
-        arrival_extra_fields: cfgFields,
-      })
-      .eq("code", "INDUCCION-2026");
+    const targetCampId = activeCampId || boysCampId;
+    const { error } = targetCampId
+      ? await supabase
+          .from("camps")
+          .update({
+            camp_fee_amount: Number(cfgFeeAmount || 0),
+            camp_fee_required: cfgFeeRequired,
+            arrival_extra_fields: cfgFields,
+          })
+          .eq("id", targetCampId)
+      : await supabase
+          .from("camps")
+          .update({
+            camp_fee_amount: Number(cfgFeeAmount || 0),
+            camp_fee_required: cfgFeeRequired,
+            arrival_extra_fields: cfgFields,
+          })
+          .eq("code", activeWing === "girls" ? "INDUCCION-2026-GIRLS" : "INDUCCION-2026");
     setSavingConfig(false);
     if (error) {
       setFeedback({ type: "err", text: error.message });

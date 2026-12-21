@@ -25,6 +25,12 @@ import { QrCameraScannerModal, type QrScanStatusMessage } from "@/components/QrC
 import { TablePagination, usePagination } from "@/components/TablePagination";
 import { announceScanResult, unlockScanAudio } from "@/lib/scan-audio";
 import {
+  recordMatchesCamp,
+  studentMatchesWing,
+  userBelongsToWing,
+} from "@/lib/campWing";
+import { campOpsWrite } from "@/lib/campWrite";
+import {
   GraduationCap,
   Building2,
   Users,
@@ -90,14 +96,28 @@ type StaffProfile = {
 };
 
 export default function FinalExamsAndVivaPage() {
-  const { profile, can } = useAuth();
+  const {
+    profile,
+    session: authSession,
+    can,
+    roleTemplates,
+    activeWing,
+    activeCampId,
+    boysCampId,
+    campAccess,
+    isWingReadOnly,
+  } = useAuth();
   const canView = can("exams", "view");
   const canExport = can("exams", "export");
   const isExamAdmin =
-    profile?.role === "super_admin" ||
-    profile?.role === "camp_director" ||
-    profile?.role === "camp_coordinator" ||
-    profile?.role === "academic";
+    !isWingReadOnly &&
+    (profile?.role === "super_admin" ||
+      profile?.role === "girls_sub_admin" ||
+      profile?.role === "camp_director" ||
+      profile?.role === "camp_coordinator" ||
+      profile?.role === "academic" ||
+      campAccess.isSubAdmin ||
+      campAccess.isCampusPrincipal);
 
   const isVivaDeskRole = profile?.role === "viva_desk";
   const isInvigilatorRole = profile?.role === "invigilator";
@@ -227,7 +247,7 @@ export default function FinalExamsAndVivaPage() {
         "Content-Type": "application/json",
         ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, wing: activeWing }),
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error || "Hall operation failed.");
@@ -236,31 +256,44 @@ export default function FinalExamsAndVivaPage() {
 
   const load = async () => {
     setLoading(true);
+    const targetCampId = activeCampId || boysCampId;
     const [{ data: hl }, { data: dk }, { data: tm }, { data: profs }, { data: camp }] =
       await Promise.all([
         supabase.from("exam_halls").select("*").order("hall_code"),
         supabase.from("viva_desks").select("*").order("desk_code"),
-        supabase.from("teams").select("id,code,name").order("code"),
+        supabase.from("teams").select("id,code,name,camp_id").order("code"),
         supabase
           .from("profiles")
-          .select("id,full_name,email,role")
+          .select("id,full_name,email,role,permissions")
           .eq("active", true)
           .not("role", "in", "(divisional_head,sub_user)")
           .order("full_name"),
-        supabase
-          .from("camps")
-          .select(
-            "written_exam_max_marks,viva_exam_max_marks,written_exam_title,viva_exam_title"
-          )
-          .eq("code", "INDUCCION-2026")
-          .maybeSingle(),
+        targetCampId
+          ? supabase
+              .from("camps")
+              .select(
+                "written_exam_max_marks,viva_exam_max_marks,written_exam_title,viva_exam_title"
+              )
+              .eq("id", targetCampId)
+              .maybeSingle()
+          : supabase
+              .from("camps")
+              .select(
+                "written_exam_max_marks,viva_exam_max_marks,written_exam_title,viva_exam_title"
+              )
+              .eq("code", activeWing === "girls" ? "INDUCCION-2026-GIRLS" : "INDUCCION-2026")
+              .maybeSingle(),
       ]);
 
-    const allHalls = (hl as ExamHall[]) || [];
-    const allDesks = (dk as VivaDesk[]) || [];
+    const allHalls = ((hl as any[]) || []).filter((h) =>
+      recordMatchesCamp(h, activeCampId, boysCampId)
+    ) as ExamHall[];
+    const allDesks = ((dk as any[]) || []).filter((d) =>
+      recordMatchesCamp(d, activeCampId, boysCampId)
+    ) as VivaDesk[];
 
     let stList: any[] = [];
-    if (isExamAdmin) {
+    if (isExamAdmin || isWingReadOnly) {
       const { data: st } = await supabase
         .from("students")
         .select("*")
@@ -303,12 +336,20 @@ export default function FinalExamsAndVivaPage() {
     }
 
     setStudents(
-      stList.filter((s) => String(s.gender || "").trim().toUpperCase() !== "FEMALE")
+      stList.filter((s) => studentMatchesWing(s, activeWing, activeCampId))
     );
     setHalls(allHalls);
     setDesks(allDesks);
-    setTeams(tm || []);
-    setStaffProfiles((profs as StaffProfile[]) || []);
+    setTeams(
+      ((tm as any[]) || []).filter((t) =>
+        recordMatchesCamp(t, activeCampId, boysCampId)
+      )
+    );
+    setStaffProfiles(
+      ((profs as any[]) || []).filter((u) =>
+        userBelongsToWing(u, activeWing, roleTemplates)
+      ) as StaffProfile[]
+    );
 
     if (camp) {
       setWrittenMaxMarks(Number(camp.written_exam_max_marks || 100));
@@ -348,7 +389,8 @@ export default function FinalExamsAndVivaPage() {
 
   useEffect(() => {
     if (canView && profile?.id) load();
-  }, [canView, profile?.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canView, profile?.id, activeWing, activeCampId]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -529,15 +571,26 @@ export default function FinalExamsAndVivaPage() {
   const saveMaxMarks = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingConfig(true);
-    const { error } = await supabase
-      .from("camps")
-      .update({
-        written_exam_max_marks: Number(cfgWrittenMax || 100),
-        viva_exam_max_marks: Number(cfgVivaMax || 50),
-        written_exam_title: cfgWrittenTitle.trim() || "Final Written Examination",
-        viva_exam_title: cfgVivaTitle.trim() || "Final Viva Voce",
-      })
-      .eq("code", "INDUCCION-2026");
+    const targetCampId = activeCampId || boysCampId;
+    const { error } = targetCampId
+      ? await supabase
+          .from("camps")
+          .update({
+            written_exam_max_marks: Number(cfgWrittenMax || 100),
+            viva_exam_max_marks: Number(cfgVivaMax || 50),
+            written_exam_title: cfgWrittenTitle.trim() || "Final Written Examination",
+            viva_exam_title: cfgVivaTitle.trim() || "Final Viva Voce",
+          })
+          .eq("id", targetCampId)
+      : await supabase
+          .from("camps")
+          .update({
+            written_exam_max_marks: Number(cfgWrittenMax || 100),
+            viva_exam_max_marks: Number(cfgVivaMax || 50),
+            written_exam_title: cfgWrittenTitle.trim() || "Final Written Examination",
+            viva_exam_title: cfgVivaTitle.trim() || "Final Viva Voce",
+          })
+          .eq("code", activeWing === "girls" ? "INDUCCION-2026-GIRLS" : "INDUCCION-2026");
     setSavingConfig(false);
     if (error) {
       setFeedback({ type: "err", text: error.message });
@@ -1098,10 +1151,22 @@ export default function FinalExamsAndVivaPage() {
       judge_1_name: dJudge1.trim() || null,
       judge_2_name: dJudge2.trim() || null,
       room_location: dRoom.trim() || null,
+      ...(activeCampId ? { camp_id: activeCampId } : {}),
     };
-    const res = editingDeskId
+    let res: { error: any } = editingDeskId
       ? await supabase.from("viva_desks").update(payload).eq("id", editingDeskId)
       : await supabase.from("viva_desks").insert(payload);
+    if (res.error) {
+      const fb = await campOpsWrite({
+        table: "viva_desks",
+        action: editingDeskId ? "update" : "insert",
+        id: editingDeskId || undefined,
+        payload,
+        wing: activeWing,
+        token: authSession?.access_token,
+      });
+      res = { error: fb.error };
+    }
     setSavingDesk(false);
     if (res.error) {
       setFeedback({ type: "err", text: res.error.message });
@@ -1116,7 +1181,17 @@ export default function FinalExamsAndVivaPage() {
   };
 
   const deleteDesk = async (d: VivaDesk) => {
-    const { error } = await supabase.from("viva_desks").delete().eq("id", d.id);
+    let { error } = await supabase.from("viva_desks").delete().eq("id", d.id);
+    if (error) {
+      const fb = await campOpsWrite({
+        table: "viva_desks",
+        action: "delete",
+        id: d.id,
+        wing: activeWing,
+        token: authSession?.access_token,
+      });
+      error = fb.error as any;
+    }
     if (error) setFeedback({ type: "err", text: error.message });
     else {
       setFeedback({ type: "ok", text: `Deleted desk ${d.desk_name}.` });

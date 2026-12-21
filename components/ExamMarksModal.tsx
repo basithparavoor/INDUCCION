@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { useAuth } from "./Providers";
+import { studentMatchesWing } from "@/lib/campWing";
 import {
   CheckCircle2,
   GraduationCap,
@@ -40,6 +42,7 @@ export function ExamMarksModal({
   onClose: () => void;
   onSaved?: () => void;
 }) {
+  const { activeWing, activeCampId } = useAuth();
   const [students, setStudents] = useState<ExamStudent[]>([]);
   const [drafts, setDrafts] = useState<Record<string, DraftMark>>({});
   const [filter, setFilter] = useState<"pending" | "passed" | "failed" | "all">("pending");
@@ -55,7 +58,7 @@ export function ExamMarksModal({
     const { data, error } = await supabase
       .from("students")
       .select(
-        "id,registration_no,full_name,division,zone,class_grade,registered_on_spot,exam_required,exam_marks,exam_max_marks,exam_status,exam_remarks"
+        "id,registration_no,full_name,gender,camp_id,division,zone,class_grade,registered_on_spot,exam_required,exam_marks,exam_max_marks,exam_status,exam_remarks"
       )
       .eq("archived", false)
       .order("created_at", { ascending: false });
@@ -63,7 +66,9 @@ export function ExamMarksModal({
     if (error) {
       setFeedback({ type: "err", text: error.message });
     } else {
-      const list = (data as ExamStudent[]) || [];
+      const list = ((data as any[]) || []).filter((s) =>
+        studentMatchesWing(s, activeWing, activeCampId)
+      ) as ExamStudent[];
       setStudents(list);
       const nextDrafts: Record<string, DraftMark> = {};
       list.forEach((s) => {
@@ -85,7 +90,8 @@ export function ExamMarksModal({
 
   useEffect(() => {
     load();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeWing, activeCampId]);
 
   const examStudents = useMemo(() => {
     const q = search.trim().toLowerCase();

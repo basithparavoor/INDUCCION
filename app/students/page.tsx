@@ -15,6 +15,7 @@ import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import { studentBelongsToUserScope } from "@/lib/permissions";
+import { recordMatchesCamp, studentMatchesWing } from "@/lib/campWing";
 import { formatDateDmy, formatIstDateTime12h } from "@/lib/dateTime";
 import {
   Upload,
@@ -187,13 +188,28 @@ function downloadTemplateCsv() {
 }
 
 export default function Students() {
-  const { profile, loading: authLoading, campWindow, isStudentWindowOpen, refresh } = useAuth();
+  const {
+    profile,
+    loading: authLoading,
+    campWindow,
+    isStudentWindowOpen,
+    refresh,
+    activeWing,
+    activeCampId,
+    boysCampId,
+    girlsCampId,
+    campAccess,
+  } = useAuth();
   const isSuperAdmin = profile?.role === "super_admin";
-  const isCentralAdmin = [
-    "super_admin",
-    "camp_director",
-    "camp_coordinator",
-  ].includes(profile?.role);
+  const isCentralAdmin =
+    [
+      "super_admin",
+      "girls_sub_admin",
+      "camp_director",
+      "camp_coordinator",
+    ].includes(profile?.role) ||
+    Boolean(campAccess.isSubAdmin) ||
+    Boolean(campAccess.isCampusPrincipal);
   const isDivHead = profile?.role === "divisional_head";
   const isSubUser = profile?.role === "sub_user";
 
@@ -278,16 +294,29 @@ export default function Students() {
   useEffect(() => {
     if (authLoading || !profile?.id) return;
     Promise.all([
-      supabase.from("teams").select("id,name,code").order("code"),
-      supabase.from("dormitories").select("id,room_name").order("display_order"),
-      supabase.from("tgcis_campuses").select("id,campus_code,campus_name").order("display_order"),
+      supabase.from("teams").select("id,name,code,camp_id").order("code"),
+      supabase.from("dormitories").select("id,room_name,camp_id").order("display_order"),
+      supabase.from("tgcis_campuses").select("id,campus_code,campus_name,camp_id").order("display_order"),
       supabase.from("divisions").select("name").order("name"),
       supabase.from("division_zones").select("division,zone_name").order("zone_name"),
       supabase.from("profiles").select("id,full_name,role,division,zone,parent_user_id"),
     ]).then(([tmRes, dmRes, cmpRes, divRes, dzRes, profRes]) => {
-      setTeams(tmRes.data || []);
-      setDorms(dmRes.data || []);
-      setCampuses(cmpRes.data || []);
+      const wingFilter = !isDivHead && !isSubUser;
+      setTeams(
+        wingFilter
+          ? (tmRes.data || []).filter((t: any) => recordMatchesCamp(t, activeCampId, boysCampId))
+          : tmRes.data || []
+      );
+      setDorms(
+        wingFilter
+          ? (dmRes.data || []).filter((d: any) => recordMatchesCamp(d, activeCampId, boysCampId))
+          : dmRes.data || []
+      );
+      setCampuses(
+        wingFilter
+          ? (cmpRes.data || []).filter((c: any) => recordMatchesCamp(c, activeCampId, boysCampId))
+          : cmpRes.data || []
+      );
       setDivisionsTable(
         (divRes.data || []).map((d: any) => String(d.name || "").trim()).filter(Boolean)
       );
@@ -325,7 +354,7 @@ export default function Students() {
         setDivSubUserIds(new Set());
       }
     });
-  }, [authLoading, profile?.id, profile?.role, profile?.division]);
+  }, [authLoading, profile?.id, profile?.role, profile?.division, activeWing, activeCampId]);
 
   const loadNoticesHistory = async () => {
     const { data } = await supabase
@@ -456,16 +485,28 @@ export default function Students() {
       return;
     }
 
-    const { error } = await supabase
-      .from("camps")
-      .update({
-        registration_window_enabled: winEnabled,
-        registration_start_at: startIso,
-        registration_end_at: endIso,
-        registration_window_scope: winScope,
-        registration_window_note: winNote.trim() || null,
-      })
-      .eq("code", "INDUCCION-2026");
+    const targetCampId = activeCampId || boysCampId;
+    const { error } = targetCampId
+      ? await supabase
+          .from("camps")
+          .update({
+            registration_window_enabled: winEnabled,
+            registration_start_at: startIso,
+            registration_end_at: endIso,
+            registration_window_scope: winScope,
+            registration_window_note: winNote.trim() || null,
+          })
+          .eq("id", targetCampId)
+      : await supabase
+          .from("camps")
+          .update({
+            registration_window_enabled: winEnabled,
+            registration_start_at: startIso,
+            registration_end_at: endIso,
+            registration_window_scope: winScope,
+            registration_window_note: winNote.trim() || null,
+          })
+          .eq("code", activeWing === "girls" ? "INDUCCION-2026-GIRLS" : "INDUCCION-2026");
 
     if (error) {
       setWinMsg({ type: "err", text: error.message });
@@ -1357,15 +1398,23 @@ export default function Students() {
   return (
     <>
       <ModulePage
-        title="Student Management"
+        title={
+          isDivHead || isSubUser
+            ? "Student Management"
+            : activeWing === "girls"
+            ? "Girls Camp · Student Management"
+            : "Boys Camp · Student Management"
+        }
         description={
           isDivHead
-            ? `Register students in ${profile?.division || "your division"}. Teams are assigned by Admin at camp.`
+            ? `Register Boys & Girls in ${profile?.division || "your division"}. Teams are assigned at each campus.`
             : isSubUser
-            ? `Register students in ${profile?.zone || "your zone"} (${
+            ? `Register Boys & Girls in ${profile?.zone || "your zone"} (${
                 profile?.division || "assigned division"
-              }). Teams are assigned by Admin at camp.`
-            : "Student registration records with auto-generated IDs and auto-calculated age. Teams can be assigned at camp."
+              }). Teams are assigned at each campus.`
+            : activeWing === "girls"
+            ? "Girls Campus student records, ID cards, teams, and exam results."
+            : "Boys Campus student records, ID cards, teams, and exam results."
         }
         table="students"
         moduleKey="students"
@@ -1374,19 +1423,39 @@ export default function Students() {
         filters={studentFilters}
         defaultFilterValues={isCentralAdmin ? { archived: "active" } : undefined}
         refreshKey={refreshKey}
+        campScoped={!isDivHead && !isSubUser}
         defaultFormValues={
           isSubUser
             ? { division: profile?.division || "", zone: profile?.zone || "" }
             : isDivHead
             ? { division: profile?.division || "" }
-            : undefined
+            : { gender: activeWing === "girls" ? "FEMALE" : "MALE" }
         }
         rowFilter={
           isDivHead || isSubUser
             ? (row) => studentBelongsToUserScope(row, profile, divSubUserIds)
-            : undefined
+            : (row) => studentMatchesWing(row, activeWing, activeCampId)
         }
         hiddenCreatePayload={hiddenCreatePayload}
+        transformPayload={(payload) => {
+          const g = String(payload.gender || "").trim().toUpperCase();
+          if (isDivHead || isSubUser) {
+            return {
+              ...payload,
+              camp_id:
+                g === "FEMALE"
+                  ? girlsCampId || activeCampId
+                  : boysCampId || activeCampId,
+            };
+          }
+          const enforcedGender =
+            activeWing === "girls" ? "FEMALE" : g === "FEMALE" ? "MALE" : g || "MALE";
+          return {
+            ...payload,
+            gender: enforcedGender,
+            camp_id: activeCampId || payload.camp_id,
+          };
+        }}
         onFieldChange={handleFieldChange}
         onExportSinglePdf={(row) => exportStudentForms([row])}
         renderViewExtra={(row) => (
@@ -1493,12 +1562,21 @@ export default function Students() {
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600">
-                  <span>Boys (Camp): <strong className="text-slate-900">{boysCount}</strong></span>
-                  <span>· Girls (Data Only): <strong className="text-purple-800">{girlsCount}</strong></span>
+                  {(isDivHead || isSubUser) ? (
+                    <>
+                      <span>Boys: <strong className="text-slate-900">{boysCount}</strong></span>
+                      <span>· Girls: <strong className="text-rose-700">{girlsCount}</strong></span>
+                    </>
+                  ) : (
+                    <span>
+                      {activeWing === "girls" ? "Girls Camp" : "Boys Camp"}:{" "}
+                      <strong className="text-slate-900">{filteredRows.length}</strong>
+                    </span>
+                  )}
                   {isCentralAdmin ? (
                     <>
-                      <span>· Boys Arrived: <strong className="text-emerald-700">{arrivedCnt}</strong></span>
-                      <span>· Camp Not Arrived: <strong className="text-slate-700">{Math.max(0, boysCount - arrivedCnt)}</strong></span>
+                      <span>· Arrived: <strong className="text-emerald-700">{arrivedCnt}</strong></span>
+                      <span>· Not Arrived: <strong className="text-slate-700">{Math.max(0, filteredRows.length - arrivedCnt)}</strong></span>
                       <span>· Results Published: <strong className="text-forest">{publishedCnt}</strong></span>
                     </>
                   ) : (
@@ -1561,13 +1639,6 @@ export default function Students() {
                   className="btn-secondary"
                 >
                   <Archive size={15} /> Archive Not Arrived
-                </button>
-                <button
-                  type="button"
-                  onClick={openGirlsHandoverModal}
-                  className="btn-secondary border-purple-300 bg-purple-50 text-purple-900 hover:bg-purple-100"
-                >
-                  <FileSpreadsheet size={15} /> Girls Campus Handover
                 </button>
                 <Link href="/campuses" className="btn-secondary">
                   <Building2 size={15} /> TGCIS Campuses

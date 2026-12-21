@@ -16,17 +16,24 @@ import {
 } from "@/lib/serverConfigStore";
 
 export { CONFIG_BUCKET, ensureConfigBucket };
-const MODULES_STORE_PATH = "teaching-modules.json";
-const NOTICES_STORE_PATH = "staff-notices.json";
+
+function wingPath(base: string, wing?: "boys" | "girls") {
+  return wing === "girls" ? `${base}-girls.json` : `${base}.json`;
+}
+
+function wingKey(base: string, wing?: "boys" | "girls") {
+  return wing === "girls" ? `${base}-girls` : base;
+}
 
 export async function readModulesStore(
   admin: any,
-  userClient?: any
+  userClient?: any,
+  wing?: "boys" | "girls"
 ): Promise<TeachingModulesStore> {
   return readConfigJson(
     {
-      filePath: MODULES_STORE_PATH,
-      configKey: "teaching-modules",
+      filePath: wingPath("teaching-modules", wing),
+      configKey: wingKey("teaching-modules", wing),
       admin,
       userClient,
     },
@@ -38,12 +45,13 @@ export async function readModulesStore(
 export async function writeModulesStore(
   admin: any,
   store: TeachingModulesStore,
-  userClient?: any
+  userClient?: any,
+  wing?: "boys" | "girls"
 ) {
   return writeConfigJson(
     {
-      filePath: MODULES_STORE_PATH,
-      configKey: "teaching-modules",
+      filePath: wingPath("teaching-modules", wing),
+      configKey: wingKey("teaching-modules", wing),
       admin,
       userClient,
     },
@@ -54,12 +62,13 @@ export async function writeModulesStore(
 
 export async function readStaffNoticesStore(
   admin: any,
-  userClient?: any
+  userClient?: any,
+  wing?: "boys" | "girls"
 ): Promise<StaffNoticesStore> {
   return readConfigJson(
     {
-      filePath: NOTICES_STORE_PATH,
-      configKey: "staff-notices",
+      filePath: wingPath("staff-notices", wing),
+      configKey: wingKey("staff-notices", wing),
       admin,
       userClient,
     },
@@ -71,12 +80,13 @@ export async function readStaffNoticesStore(
 export async function writeStaffNoticesStore(
   admin: any,
   store: StaffNoticesStore,
-  userClient?: any
+  userClient?: any,
+  wing?: "boys" | "girls"
 ) {
   return writeConfigJson(
     {
-      filePath: NOTICES_STORE_PATH,
-      configKey: "staff-notices",
+      filePath: wingPath("staff-notices", wing),
+      configKey: wingKey("staff-notices", wing),
       admin,
       userClient,
     },

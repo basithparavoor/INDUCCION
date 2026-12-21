@@ -46,7 +46,7 @@ export function StaffNoticesPanel({
   forUserId,
   forUserRole,
 }: Props) {
-  const { session } = useAuth();
+  const { session, activeWing } = useAuth();
   const [notices, setNotices] = useState<StaffNotice[]>([]);
   const [staffOptions, setStaffOptions] = useState<StaffRecipientOption[]>([]);
   const [canManage, setCanManage] = useState(false);
@@ -91,12 +91,12 @@ export function StaffNoticesPanel({
     }
     setLoading(true);
     try {
-      const qs = forUserId
-        ? `?forUserId=${encodeURIComponent(forUserId)}&forUserRole=${encodeURIComponent(
-            forUserRole || ""
-          )}`
-        : "";
-      const res = await fetch(`/api/staff-notices${qs}`, {
+      const params = new URLSearchParams({ wing: activeWing });
+      if (forUserId) {
+        params.set("forUserId", forUserId);
+        params.set("forUserRole", forUserRole || "");
+      }
+      const res = await fetch(`/api/staff-notices?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       const json = await res.json();
@@ -113,7 +113,7 @@ export function StaffNoticesPanel({
   useEffect(() => {
     if (!session?.access_token) return;
     loadNotices();
-  }, [session?.access_token, forUserId, forUserRole]);
+  }, [session?.access_token, activeWing, forUserId, forUserRole]);
 
   const handleDownload = async (noticeId: string, att: ModuleAttachment) => {
     setDownloadingId(att.id);
@@ -297,7 +297,7 @@ export function StaffNoticesPanel({
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      const res = await fetch("/api/staff-notices", {
+      const res = await fetch(`/api/staff-notices?wing=${activeWing}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -307,6 +307,7 @@ export function StaffNoticesPanel({
         },
         body: JSON.stringify({
           action: "save_notice",
+          wing: activeWing,
           notice: {
             id: editingNotice?.id,
             title: nTitle.trim(),
@@ -343,7 +344,7 @@ export function StaffNoticesPanel({
     const {
       data: { session },
     } = await supabase.auth.getSession();
-    const res = await fetch("/api/staff-notices", {
+    const res = await fetch(`/api/staff-notices?wing=${activeWing}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -351,7 +352,7 @@ export function StaffNoticesPanel({
           ? { Authorization: `Bearer ${session.access_token}` }
           : {}),
       },
-      body: JSON.stringify({ action: "delete_notice", noticeId: notice.id }),
+      body: JSON.stringify({ action: "delete_notice", noticeId: notice.id, wing: activeWing }),
     });
     const json = await res.json();
     if (res.ok && Array.isArray(json.notices)) {

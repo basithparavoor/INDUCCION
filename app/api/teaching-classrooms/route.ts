@@ -1,73 +1,36 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
 import {
   createEmptyTeachingClassroomsConfig,
   normalizeTeachingClassroomsConfig,
   type TeachingClassroomsConfig,
 } from "@/lib/teachingClassrooms";
-
 import {
   getServiceAdminClient,
   readConfigJson,
   writeConfigJson,
 } from "@/lib/serverConfigStore";
-
-const FILE_PATH = "teaching-classrooms.json";
+import { verifyWingCaller } from "@/lib/serverCampWing";
+import { resolvePermissions } from "@/lib/permissions";
 
 const MANAGE_ROLES = new Set([
   "super_admin",
+  "girls_sub_admin",
   "camp_director",
   "camp_coordinator",
   "academic",
   "administrative_officer",
 ]);
 
-async function verifyCaller(req: NextRequest) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) {
-    return {
-      error: NextResponse.json(
-        { error: "Supabase environment variables are missing." },
-        { status: 500 }
-      ),
-    };
-  }
-
-  const authHeader = req.headers.get("authorization") || "";
-  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
-  if (!token) {
-    return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
-  }
-
-  const userClient = createClient(url, anonKey, {
-    global: { headers: { Authorization: `Bearer ${token}` } },
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-
-  const { data: userData, error: userErr } = await userClient.auth.getUser(token);
-  if (userErr || !userData?.user) {
-    return { error: NextResponse.json({ error: "Invalid session" }, { status: 401 }) };
-  }
-
-  const { data: callerProfile } = await userClient
-    .from("profiles")
-    .select("id,role,active")
-    .eq("id", userData.user.id)
-    .single();
-
-  if (!callerProfile || !callerProfile.active) {
-    return { error: NextResponse.json({ error: "Inactive account" }, { status: 403 }) };
-  }
-
-  return { callerId: callerProfile.id, role: callerProfile.role, userClient };
-}
-
-async function readConfig(admin: any, userClient: any): Promise<TeachingClassroomsConfig> {
+async function readConfig(
+  admin: any,
+  userClient: any,
+  wing: "boys" | "girls"
+): Promise<TeachingClassroomsConfig> {
+  const isGirls = wing === "girls";
   return readConfigJson(
     {
-      filePath: FILE_PATH,
-      configKey: "teaching-classrooms",
+      filePath: isGirls ? "teaching-classrooms-girls.json" : "teaching-classrooms.json",
+      configKey: isGirls ? "teaching-classrooms-girls" : "teaching-classrooms",
       admin,
       userClient,
     },
@@ -76,11 +39,17 @@ async function readConfig(admin: any, userClient: any): Promise<TeachingClassroo
   );
 }
 
-async function writeConfig(admin: any, userClient: any, cfg: TeachingClassroomsConfig) {
+async function writeConfig(
+  admin: any,
+  userClient: any,
+  cfg: TeachingClassroomsConfig,
+  wing: "boys" | "girls"
+) {
+  const isGirls = wing === "girls";
   return writeConfigJson(
     {
-      filePath: FILE_PATH,
-      configKey: "teaching-classrooms",
+      filePath: isGirls ? "teaching-classrooms-girls.json" : "teaching-classrooms.json",
+      configKey: isGirls ? "teaching-classrooms-girls" : "teaching-classrooms",
       admin,
       userClient,
     },
@@ -93,19 +62,28 @@ async function writeConfig(admin: any, userClient: any, cfg: TeachingClassroomsC
 }
 
 export async function GET(req: NextRequest) {
-  const auth = await verifyCaller(req);
-  if ("error" in auth && auth.error) return auth.error;
+  const auth = await verifyWingCaller(req);
+  if ("error" in auth) return auth.error;
 
   const admin = getServiceAdminClient();
-  const config = await readConfig(admin, auth.userClient);
-  return NextResponse.json({ ok: true, config });
+  const config = await readConfig(admin, auth.userClient, auth.wing);
+  return NextResponse.json({ ok: true, config, wing: auth.wing });
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await verifyCaller(req);
-  if ("error" in auth && auth.error) return auth.error;
+  const body = await req.json().catch(() => ({}));
+  const auth = await verifyWingCaller(req, {
+    bodyWing: body?.wing,
+    requireWrite: true,
+  });
+  if ("error" in auth) return auth.error;
 
-  if (!MANAGE_ROLES.has(auth.role)) {
+  const perms = resolvePermissions(
+    auth.callerProfile.role,
+    auth.roleTemplates,
+    auth.callerProfile.permissions
+  );
+  if (!MANAGE_ROLES.has(auth.callerProfile.role) && !perms.schedule?.edit) {
     return NextResponse.json(
       { error: "Only Camp Admins / Academic staff can manage teaching classrooms." },
       { status: 403 }
@@ -113,12 +91,11 @@ export async function POST(req: NextRequest) {
   }
 
   const admin = getServiceAdminClient();
-  const body = await req.json();
   const action = String(body.action || "");
-  const current = await readConfig(admin, auth.userClient);
+  const current = await readConfig(admin, auth.userClient, auth.wing);
 
   if (action === "save_config") {
-    const next = await writeConfig(admin, auth.userClient, body.config);
+    const next = await writeConfig(admin, auth.userClient, body.config, auth.wing);
     return NextResponse.json({ ok: true, config: next });
   }
 
@@ -146,12 +123,17 @@ export async function POST(req: NextRequest) {
       if (cid) nextPeriodMap[pid] = cid;
     });
 
-    const next = await writeConfig(admin, auth.userClient, {
-      ...current,
-      sessionModes: nextSessionModes,
-      periodClassroomMap: nextPeriodMap,
-      customPeriodStudentIds: nextCustom,
-    });
+    const next = await writeConfig(
+      admin,
+      auth.userClient,
+      {
+        ...current,
+        sessionModes: nextSessionModes,
+        periodClassroomMap: nextPeriodMap,
+        customPeriodStudentIds: nextCustom,
+      },
+      auth.wing
+    );
     return NextResponse.json({ ok: true, config: next });
   }
 
@@ -163,10 +145,15 @@ export async function POST(req: NextRequest) {
       if (classroomId) nextPeriodMap[periodId] = classroomId;
       else delete nextPeriodMap[periodId];
     }
-    const next = await writeConfig(admin, auth.userClient, {
-      ...current,
-      periodClassroomMap: nextPeriodMap,
-    });
+    const next = await writeConfig(
+      admin,
+      auth.userClient,
+      {
+        ...current,
+        periodClassroomMap: nextPeriodMap,
+      },
+      auth.wing
+    );
     return NextResponse.json({ ok: true, config: next });
   }
 
@@ -180,10 +167,15 @@ export async function POST(req: NextRequest) {
       if (studentIds === null) delete nextCustom[periodId];
       else nextCustom[periodId] = studentIds;
     }
-    const next = await writeConfig(admin, auth.userClient, {
-      ...current,
-      customPeriodStudentIds: nextCustom,
-    });
+    const next = await writeConfig(
+      admin,
+      auth.userClient,
+      {
+        ...current,
+        customPeriodStudentIds: nextCustom,
+      },
+      auth.wing
+    );
     return NextResponse.json({ ok: true, config: next });
   }
 

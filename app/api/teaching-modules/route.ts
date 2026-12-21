@@ -13,11 +13,14 @@ import {
   signAttachmentList,
 } from "@/lib/teachingModulesStorage";
 import { resolvePermissions } from "@/lib/permissions";
+import { userBelongsToWing } from "@/lib/campWing";
+import { verifyWingCaller } from "@/lib/serverCampWing";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB
 
 const MANAGE_ROLES = new Set([
   "super_admin",
+  "girls_sub_admin",
   "camp_director",
   "camp_coordinator",
   "academic",
@@ -33,71 +36,39 @@ function getAdminClient() {
   });
 }
 
-async function verifyCaller(req: NextRequest) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) {
-    return {
-      error: NextResponse.json(
-        { error: "Supabase environment variables are missing." },
-        { status: 500 }
-      ),
-    };
-  }
+async function verifyCaller(
+  req: NextRequest,
+  opts: { bodyWing?: any; requireWrite?: boolean } = {}
+) {
+  const auth = await verifyWingCaller(req, opts);
+  if ("error" in auth) return auth;
 
-  const authHeader = req.headers.get("authorization") || "";
-  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
-  if (!token) {
-    return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
-  }
-
-  const userClient = createClient(url, anonKey, {
-    global: { headers: { Authorization: `Bearer ${token}` } },
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-
-  const { data: userData, error: userErr } = await userClient.auth.getUser(token);
-  if (userErr || !userData?.user) {
-    return { error: NextResponse.json({ error: "Invalid session" }, { status: 401 }) };
-  }
-
-  const { data: callerProfile } = await userClient
-    .from("profiles")
-    .select("id,full_name,role,active,permissions")
-    .eq("id", userData.user.id)
-    .single();
-
-  if (!callerProfile || !callerProfile.active) {
-    return { error: NextResponse.json({ error: "Inactive account" }, { status: 403 }) };
-  }
-
+  const { callerProfile, roleTemplates, wing, campAccess } = auth;
   if (callerProfile.role === "divisional_head" || callerProfile.role === "sub_user") {
     return { error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
   }
 
-  let canManage = MANAGE_ROLES.has(callerProfile.role);
-  if (!canManage) {
-    const { data: rps } = await userClient
-      .from("role_permissions")
-      .select("role,permissions");
-    const tplMap: Record<string, any> = {};
-    (rps || []).forEach((r: any) => {
-      if (r.role && r.permissions) tplMap[r.role] = r.permissions;
-    });
-    const perms = resolvePermissions(
-      callerProfile.role,
-      tplMap,
-      callerProfile.permissions || {}
-    );
-    canManage = Boolean(perms.schedule?.create || perms.schedule?.edit);
-  }
+  const perms = resolvePermissions(
+    callerProfile.role,
+    roleTemplates,
+    callerProfile.permissions || {}
+  );
+  const canManageBase =
+    MANAGE_ROLES.has(callerProfile.role) ||
+    Boolean(perms.schedule?.create || perms.schedule?.edit);
+  const isReadOnlyWing =
+    (wing === "boys" && campAccess.boysAccess === "view") ||
+    (wing === "girls" && campAccess.girlsAccess === "view");
+  const canManage = !isReadOnlyWing && canManageBase;
 
   return {
     callerId: callerProfile.id,
     callerName: callerProfile.full_name || "Admin",
     role: callerProfile.role,
     canManage,
-    userClient,
+    userClient: auth.userClient,
+    wing,
+    roleTemplates,
   };
 }
 
@@ -132,7 +103,7 @@ export async function GET(req: NextRequest) {
   const admin = getAdminClient();
   const db = admin || auth.userClient;
 
-  const store = await readModulesStore(admin, auth.userClient);
+  const store = await readModulesStore(admin, auth.userClient, auth.wing);
   const visible = auth.canManage
     ? store.modules
     : store.modules.filter((m) => isModuleVisibleToUser(m, auth.callerId, auth.role));
@@ -142,11 +113,15 @@ export async function GET(req: NextRequest) {
     auth.canManage
       ? db
           .from("profiles")
-          .select("id,full_name,email,role")
+          .select("id,full_name,email,role,permissions")
           .eq("active", true)
           .not("role", "in", "(divisional_head,sub_user)")
           .order("full_name")
-          .then((r: any) => r.data || [])
+          .then((r: any) =>
+            (r.data || [])
+              .filter((u: any) => userBelongsToWing(u, auth.wing, auth.roleTemplates))
+              .map(({ id, full_name, email, role }: any) => ({ id, full_name, email, role }))
+          )
       : Promise.resolve([]),
   ]);
 
@@ -155,11 +130,19 @@ export async function GET(req: NextRequest) {
     canManage: auth.canManage,
     modules: modulesWithUrls,
     staffOptions: staffRows,
+    wing: auth.wing,
   });
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await verifyCaller(req);
+  const contentType = req.headers.get("content-type") || "";
+  const preBody = contentType.includes("multipart/form-data")
+    ? null
+    : await req.json().catch(() => ({}));
+  const auth = await verifyCaller(req, {
+    bodyWing: preBody?.wing,
+    requireWrite: true,
+  });
   if ("error" in auth) return auth.error;
 
   if (!auth.canManage) {
@@ -170,7 +153,6 @@ export async function POST(req: NextRequest) {
   }
 
   const admin = getAdminClient();
-  const contentType = req.headers.get("content-type") || "";
 
   // File upload via multipart/form-data
   if (contentType.includes("multipart/form-data")) {
@@ -246,9 +228,9 @@ export async function POST(req: NextRequest) {
   }
 
   // JSON operations
-  const body = await req.json();
+  const body = preBody || {};
   const action = String(body.action || "");
-  const store = await readModulesStore(admin, auth.userClient);
+  const store = await readModulesStore(admin, auth.userClient, auth.wing);
 
   if (action === "save_module") {
     const incoming = body.module || {};
@@ -334,7 +316,7 @@ export async function POST(req: NextRequest) {
       nextModules.push(nextMod);
     }
 
-    const saved = await writeModulesStore(admin, { modules: nextModules }, auth.userClient);
+    const saved = await writeModulesStore(admin, { modules: nextModules }, auth.userClient, auth.wing);
     const modulesWithUrls = await signModuleUrls(admin, saved.modules);
     return NextResponse.json({ ok: true, modules: modulesWithUrls });
   }
@@ -346,7 +328,7 @@ export async function POST(req: NextRequest) {
         ? { ...m, published: !m.published, updatedAt: new Date().toISOString() }
         : m
     );
-    const saved = await writeModulesStore(admin, { modules: nextModules }, auth.userClient);
+    const saved = await writeModulesStore(admin, { modules: nextModules }, auth.userClient, auth.wing);
     const modulesWithUrls = await signModuleUrls(admin, saved.modules);
     return NextResponse.json({ ok: true, modules: modulesWithUrls });
   }
@@ -363,7 +345,7 @@ export async function POST(req: NextRequest) {
       }
     }
     const nextModules = store.modules.filter((m) => m.id !== moduleId);
-    const saved = await writeModulesStore(admin, { modules: nextModules }, auth.userClient);
+    const saved = await writeModulesStore(admin, { modules: nextModules }, auth.userClient, auth.wing);
     const modulesWithUrls = await signModuleUrls(admin, saved.modules);
     return NextResponse.json({ ok: true, modules: modulesWithUrls });
   }

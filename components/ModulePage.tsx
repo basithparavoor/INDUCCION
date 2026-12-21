@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
+import { campOpsWrite } from "@/lib/campWrite";
 import type { ModuleKey } from "@/lib/permissions";
 import { exportRowsToCsv, exportRowsToPdf } from "@/lib/export";
 import { TablePagination, usePagination } from "./TablePagination";
@@ -94,6 +95,8 @@ export default function ModulePage({
   renderViewExtra,
   renderRowsSummary,
   rowFilter,
+  campScoped = false,
+  transformPayload,
 }: {
   title: string;
   description: string;
@@ -143,8 +146,18 @@ export default function ModulePage({
     selectedRows: any[]
   ) => React.ReactNode;
   rowFilter?: (row: any) => boolean;
+  campScoped?: boolean;
+  transformPayload?: (payload: Record<string, any>, mode: "create" | "edit") => Record<string, any>;
 }) {
-  const { can, profile, loading: authLoading } = useAuth();
+  const {
+    can,
+    profile,
+    loading: authLoading,
+    activeWing,
+    activeCampId,
+    boysCampId,
+    session,
+  } = useAuth();
   const canCreate = moduleKey ? can(moduleKey, "create") : true;
   const canEdit = moduleKey ? can(moduleKey, "edit") : true;
   const canDelete = moduleKey ? can(moduleKey, "delete") : true;
@@ -177,9 +190,15 @@ export default function ModulePage({
 
   const load = async () => {
     setLoading(true);
-    const { data, error } = await supabase
-      .from(table)
-      .select(selectQuery)
+    let q = supabase.from(table).select(selectQuery);
+    if (campScoped && activeCampId) {
+      if (boysCampId && activeCampId === boysCampId) {
+        q = q.or(`camp_id.eq.${activeCampId},camp_id.is.null`);
+      } else {
+        q = q.eq("camp_id", activeCampId);
+      }
+    }
+    const { data, error } = await q
       .order("created_at", { ascending: false })
       .limit(1000);
 
@@ -197,7 +216,7 @@ export default function ModulePage({
   useEffect(() => {
     if (authLoading || !profile?.id) return;
     load();
-  }, [authLoading, table, refreshKey, profile?.id, profile?.role]);
+  }, [authLoading, table, refreshKey, profile?.id, profile?.role, activeWing, activeCampId]);
 
   const scopedRows = useMemo(
     () => (rowFilter ? rows.filter(rowFilter) : rows),
@@ -405,11 +424,33 @@ export default function ModulePage({
         }
       });
     }
+    if (modalMode === "create" && campScoped && activeCampId && !payload.camp_id) {
+      payload.camp_id = activeCampId;
+    }
 
-    const res =
+    const finalPayload = transformPayload
+      ? transformPayload(payload, modalMode === "edit" ? "edit" : "create")
+      : payload;
+
+    let res: { error: any } =
       modalMode === "edit" && editingRow
-        ? await supabase.from(table).update(payload).eq("id", editingRow.id)
-        : await supabase.from(table).insert(payload);
+        ? await supabase.from(table).update(finalPayload).eq("id", editingRow.id)
+        : await supabase.from(table).insert(finalPayload);
+
+    if (
+      res.error &&
+      (res.error.code === "42501" ||
+        /row-level security|permission denied|policy/i.test(res.error.message || ""))
+    ) {
+      res = await campOpsWrite({
+        table,
+        action: modalMode === "edit" && editingRow ? "update" : "insert",
+        payload: finalPayload,
+        id: editingRow?.id || null,
+        wing: activeWing,
+        token: session?.access_token,
+      });
+    }
 
     if (res.error) {
       setFeedback({ type: "err", text: res.error.message });
@@ -432,7 +473,24 @@ export default function ModulePage({
   const confirmDelete = async () => {
     if (!deleteTargets?.length) return;
     setSaving(true);
-    const { error } = await supabase.from(table).delete().in("id", deleteTargets);
+    let { error }: { error: any } = await supabase
+      .from(table)
+      .delete()
+      .in("id", deleteTargets);
+    if (
+      error &&
+      (error.code === "42501" ||
+        /row-level security|permission denied|policy/i.test(error.message || ""))
+    ) {
+      const fb = await campOpsWrite({
+        table,
+        action: "delete",
+        ids: deleteTargets,
+        wing: activeWing,
+        token: session?.access_token,
+      });
+      error = fb.error;
+    }
     if (error) {
       setFeedback({ type: "err", text: error.message });
     } else {
@@ -453,10 +511,25 @@ export default function ModulePage({
     if (!selectedIds.size || !value) return;
     setSaving(true);
     const ids = Array.from(selectedIds);
-    const { error } = await supabase
+    let { error }: { error: any } = await supabase
       .from(table)
       .update({ [key]: value })
       .in("id", ids);
+    if (
+      error &&
+      (error.code === "42501" ||
+        /row-level security|permission denied|policy/i.test(error.message || ""))
+    ) {
+      const fb = await campOpsWrite({
+        table,
+        action: "update",
+        payload: { [key]: value },
+        ids,
+        wing: activeWing,
+        token: session?.access_token,
+      });
+      error = fb.error;
+    }
     if (error) {
       setFeedback({ type: "err", text: error.message });
     } else {

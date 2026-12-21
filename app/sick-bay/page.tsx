@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import { formatIstDateTime12h } from "@/lib/dateTime";
+import { recordMatchesCamp, studentMatchesWing } from "@/lib/campWing";
 import {
   HeartPulse,
   Search,
@@ -37,16 +38,19 @@ function fmtIst(iso: string | null | undefined): string {
 }
 
 export default function SickBayPage() {
-  const { profile, can } = useAuth();
+  const { profile, can, activeWing, activeCampId, boysCampId, campAccess } = useAuth();
   const canView = can("medical", "view");
   const canEdit = can("medical", "edit") || can("medical", "create");
   const canExport = can("medical", "export");
 
   const isFullAdminOrMedical =
     profile?.role === "super_admin" ||
+    profile?.role === "girls_sub_admin" ||
     profile?.role === "camp_director" ||
     profile?.role === "camp_coordinator" ||
-    profile?.role === "medical";
+    profile?.role === "medical" ||
+    campAccess.isSubAdmin ||
+    campAccess.isCampusPrincipal;
 
   const [students, setStudents] = useState<any[]>([]);
   const [teams, setTeams] = useState<any[]>([]);
@@ -75,36 +79,53 @@ export default function SickBayPage() {
         supabase
           .from("students")
           .select(
-            "id,registration_no,full_name,gender,class_grade,division,team_id,dormitory_id,dorm_seat_no,parent_phone,emergency_phone,arrived,is_sick,sick_reason,sick_notes,sick_since,sick_marked_by,sick_recovered_at"
+            "id,registration_no,full_name,gender,class_grade,division,team_id,dormitory_id,dorm_seat_no,parent_phone,emergency_phone,arrived,is_sick,sick_reason,sick_notes,sick_since,sick_marked_by,sick_recovered_at,camp_id"
           )
           .eq("archived", false)
           .eq("arrived", true)
           .order("full_name"),
-        supabase.from("teams").select("id,code,name,mentor_id").order("code"),
-        supabase.from("dormitories").select("id,room_name"),
+        supabase.from("teams").select("id,code,name,mentor_id,camp_id").order("code"),
+        supabase.from("dormitories").select("id,room_name,camp_id"),
         supabase
           .from("student_sick_logs")
-          .select("*, students(registration_no,full_name,team_id)")
+          .select("*, students(registration_no,full_name,team_id,gender,camp_id)")
           .order("marked_at", { ascending: false })
           .limit(300),
         supabase.from("profiles").select("id,full_name"),
       ]);
 
-    setStudents(
-      ((st as any[]) || []).filter(
-        (s) => String(s.gender || "").trim().toUpperCase() !== "FEMALE"
+    const scopedStudentsList = ((st as any[]) || []).filter((s) =>
+      studentMatchesWing(s, activeWing, activeCampId)
+    );
+    const scopedStudentIds = new Set(scopedStudentsList.map((s) => s.id));
+    setStudents(scopedStudentsList);
+    setTeams(
+      ((tm as any[]) || []).filter((t) =>
+        recordMatchesCamp(t, activeCampId, boysCampId)
       )
     );
-    setTeams(tm || []);
-    setDorms(dm || []);
-    setLogs(lg || []);
+    setDorms(
+      ((dm as any[]) || []).filter((d) =>
+        recordMatchesCamp(d, activeCampId, boysCampId)
+      )
+    );
+    setLogs(
+      ((lg as any[]) || []).filter((l) => {
+        if (l.student_id && scopedStudentIds.has(l.student_id)) return true;
+        if (l.students) {
+          return studentMatchesWing(l.students, activeWing, activeCampId);
+        }
+        return false;
+      })
+    );
     setUserNames(new Map((profs || []).map((p: any) => [p.id, p.full_name])));
     setLoading(false);
   };
 
   useEffect(() => {
     if (canView) loadData();
-  }, [canView]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canView, activeWing, activeCampId]);
 
   const teamMap = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams]);
   const dormMap = useMemo(

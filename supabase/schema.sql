@@ -2618,3 +2618,170 @@ create index if not exists students_gender_idx on public.students(gender);
 create index if not exists attendance_session_idx on public.attendance_records(session_id);
 create index if not exists attendance_marked_by_idx on public.attendance_records(marked_by);
 create index if not exists announcements_title_idx on public.announcements(title);
+
+-- Dual-Campus Separation: Boys Camp (INDUCCION-2026) & Girls Camp (INDUCCION-2026-GIRLS)
+create or replace function public.default_girls_camp_id()
+returns uuid
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select id from public.camps where code = 'INDUCCION-2026-GIRLS' limit 1
+$$;
+
+-- Updated dorm & team auto-assign supporting separate Boys & Girls camps
+create or replace function public.auto_assign_dorm_seat(p_student_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_student public.students;
+  v_dorm public.dormitories;
+  v_idx integer;
+  v_label text;
+  v_gender text;
+  v_target_camp uuid;
+begin
+  perform pg_advisory_xact_lock(hashtext('dorm_seat_assign'));
+
+  select * into v_student from public.students where id = p_student_id;
+  if not found or v_student.dormitory_id is not null then
+    return;
+  end if;
+
+  v_gender := upper(coalesce(trim(v_student.gender), ''));
+  v_target_camp := coalesce(
+    v_student.camp_id,
+    case when v_gender = 'FEMALE' then coalesce(public.default_girls_camp_id(), public.default_camp_id()) else public.default_camp_id() end
+  );
+
+  for v_dorm in
+    select *
+    from public.dormitories d
+    where coalesce(d.camp_id, public.default_camp_id()) = v_target_camp
+      and (
+        (v_gender in ('MALE','FEMALE') and d.gender_scope = v_gender)
+        or d.gender_scope = 'ALL'
+      )
+    order by
+      case when v_gender in ('MALE','FEMALE') and d.gender_scope = v_gender then 0 else 1 end,
+      d.display_order asc,
+      d.created_at asc
+  loop
+    select gs into v_idx
+    from generate_series(1, v_dorm.max_seats) as gs
+    where not exists (
+      select 1 from public.students s
+      where s.dormitory_id = v_dorm.id
+        and s.dorm_seat_index = gs
+        and s.archived = false
+    )
+    order by gs asc
+    limit 1;
+
+    if v_idx is not null then
+      v_label := public.resolve_dorm_seat_label(v_dorm, v_idx);
+      update public.students
+      set
+        dormitory_id = v_dorm.id,
+        dorm_seat_index = v_idx,
+        dorm_seat_no = v_label
+      where id = p_student_id;
+      return;
+    end if;
+  end loop;
+end;
+$$;
+
+create or replace function public.auto_assign_student_team(p_student_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_student public.students;
+  v_team public.teams;
+  v_count integer;
+  v_target_camp uuid;
+begin
+  perform pg_advisory_xact_lock(hashtext('team_auto_assign'));
+
+  select * into v_student from public.students where id = p_student_id;
+  if not found
+    or v_student.team_id is not null
+    or coalesce(v_student.archived, false) then
+    return;
+  end if;
+
+  v_target_camp := coalesce(
+    v_student.camp_id,
+    case when upper(coalesce(v_student.gender, '')) = 'FEMALE'
+      then coalesce(public.default_girls_camp_id(), public.default_camp_id())
+      else public.default_camp_id()
+    end
+  );
+
+  for v_team in
+    select *
+    from public.teams t
+    where t.camp_id = v_target_camp
+      and coalesce(t.max_capacity, 20) > 0
+    order by coalesce(t.display_order, 1) asc, t.code asc, t.created_at asc
+  loop
+    select count(*) into v_count
+    from public.students s
+    where s.team_id = v_team.id
+      and coalesce(s.archived, false) = false;
+
+    if v_count < coalesce(v_team.max_capacity, 20) then
+      update public.students
+      set team_id = v_team.id
+      where id = p_student_id;
+      return;
+    end if;
+  end loop;
+end;
+$$;
+
+-- Allow module-access & Girls Sub-Admin / Girls Principal management in RLS
+drop policy if exists "admin manage camp_periods" on public.camp_periods;
+create policy "admin manage camp_periods" on public.camp_periods
+  for all to authenticated
+  using (public.has_role(array['super_admin','camp_director','camp_coordinator','academic','girls_sub_admin']::public.app_role[]) or public.has_module_access('schedule','edit'))
+  with check (public.has_role(array['super_admin','camp_director','camp_coordinator','academic','girls_sub_admin']::public.app_role[]) or public.has_module_access('schedule','edit'));
+
+drop policy if exists "admin manage dormitories" on public.dormitories;
+create policy "admin manage dormitories" on public.dormitories
+  for all to authenticated
+  using (public.has_role(array['super_admin','camp_director','camp_coordinator','accommodation','girls_sub_admin']::public.app_role[]) or public.has_module_access('dormitories','edit'))
+  with check (public.has_role(array['super_admin','camp_director','camp_coordinator','accommodation','girls_sub_admin']::public.app_role[]) or public.has_module_access('dormitories','edit'));
+
+drop policy if exists "coord manage announcements" on public.announcements;
+create policy "coord manage announcements" on public.announcements
+  for all to authenticated
+  using (public.has_role(array['super_admin','camp_director','camp_coordinator','girls_sub_admin']::public.app_role[]) or public.has_module_access('schedule','edit') or public.has_module_access('users','edit'))
+  with check (public.has_role(array['super_admin','camp_director','camp_coordinator','girls_sub_admin']::public.app_role[]) or public.has_module_access('schedule','edit') or public.has_module_access('users','edit'));
+
+create or replace function public.can_read_profile(target_id uuid, target_parent uuid, target_div text)
+returns boolean language sql stable security definer set search_path=public
+as $$
+  select exists(
+    select 1 from public.profiles p
+    where p.id = auth.uid() and p.active = true
+      and (
+        target_id = auth.uid()
+        or p.role in ('super_admin','camp_director','camp_coordinator','volunteer_coordinator','joint_director','hr_assistant','hod_tma','girls_sub_admin')
+        or public.has_module_access('users','view')
+        or (
+          p.role = 'divisional_head' and (
+            target_parent = auth.uid()
+            or (p.division is not null and target_div is not null and lower(trim(target_div)) = lower(trim(p.division)))
+          )
+        )
+      )
+  )
+$$;

@@ -11,7 +11,12 @@ import {
   type ShortcutActionId,
   type ShortcutsConfig,
 } from "@/lib/shortcuts";
-import { studentBelongsToUserScope, type ModuleKey } from "@/lib/permissions";
+import {
+  isDivisionOrZoneRole,
+  studentBelongsToUserScope,
+  type ModuleKey,
+} from "@/lib/permissions";
+import { studentMatchesWing } from "@/lib/campWing";
 import {
   Command,
   Keyboard,
@@ -79,7 +84,7 @@ export default function ShortcutsModal({
   onRunAction: (id: ShortcutActionId | "logout") => void;
 }) {
   const router = useRouter();
-  const { profile } = useAuth();
+  const { profile, activeWing, activeCampId } = useAuth();
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
   const [recordingId, setRecordingId] = useState<ShortcutActionId | null>(null);
@@ -123,17 +128,25 @@ export default function ShortcutsModal({
       const { data, error } = await supabase
         .from("students")
         .select(
-          "id,registration_no,full_name,class_grade,gender,division,zone,registered_by,parent_phone,emergency_phone,arrived,dorm_seat_no,is_sick,result_published"
+          "id,registration_no,full_name,class_grade,gender,camp_id,division,zone,registered_by,parent_phone,emergency_phone,arrived,dorm_seat_no,is_sick,result_published"
         )
+        .eq("archived", false)
         .or(
           `full_name.ilike.%${safe}%,registration_no.ilike.%${safe}%,parent_phone.ilike.%${safe}%,emergency_phone.ilike.%${safe}%,division.ilike.%${safe}%,zone.ilike.%${safe}%`
         )
         .order("full_name")
-        .limit(30);
+        .limit(40);
       if (cancelled) return;
       if (!error && data) {
+        const isGeoScoped = isDivisionOrZoneRole(profile?.role);
         const scoped = (data as any[])
-          .filter((st) => studentBelongsToUserScope(st, profile))
+          .filter((st) => {
+            if (!studentBelongsToUserScope(st, profile)) return false;
+            if (!isGeoScoped && !studentMatchesWing(st, activeWing, activeCampId)) {
+              return false;
+            }
+            return true;
+          })
           .slice(0, 8);
         setStudentHits(scoped as QuickStudentHit[]);
       } else {
@@ -146,7 +159,7 @@ export default function ShortcutsModal({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [mode, query, canViewStudents]);
+  }, [mode, query, canViewStudents, profile, activeWing, activeCampId]);
 
   const jumpToStudent = (s: QuickStudentHit, dest: "students" | "counter" = "students") => {
     const q = s.registration_no || s.full_name;

@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
+import { recordMatchesCamp, studentMatchesWing } from "@/lib/campWing";
+import { campOpsWrite } from "@/lib/campWrite";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import {
   BedDouble,
@@ -49,13 +51,29 @@ function buildSeatSequence(maxSeats: number, prefix: string, startNum: number): 
 }
 
 export default function DormitoriesPage() {
-  const { can, profile } = useAuth();
+  const {
+    can,
+    profile,
+    session,
+    activeWing,
+    activeCampId,
+    boysCampId,
+    campAccess,
+    isWingReadOnly,
+  } = useAuth();
   const canView = can("dormitories", "view");
   const canManage =
-    can("dormitories", "edit") ||
-    ["super_admin", "camp_director", "camp_coordinator", "accommodation"].includes(
-      profile?.role || ""
-    );
+    !isWingReadOnly &&
+    (can("dormitories", "edit") ||
+      [
+        "super_admin",
+        "girls_sub_admin",
+        "camp_director",
+        "camp_coordinator",
+        "accommodation",
+      ].includes(profile?.role || "") ||
+      Boolean(campAccess.isSubAdmin) ||
+      Boolean(campAccess.isCampusPrincipal));
   const canDelete = can("dormitories", "delete");
   const canExport = can("dormitories", "export");
 
@@ -111,16 +129,20 @@ export default function DormitoriesPage() {
       supabase
         .from("students")
         .select(
-          "id,registration_no,full_name,gender,division,zone,arrived,arrived_at,dormitory_id,dorm_seat_index,dorm_seat_no"
+          "id,registration_no,full_name,gender,division,zone,arrived,arrived_at,dormitory_id,dorm_seat_index,dorm_seat_no,camp_id"
         )
         .eq("archived", false)
         .order("full_name"),
     ]);
 
-    setDorms((dm as Dormitory[]) || []);
+    setDorms(
+      ((dm as Dormitory[]) || []).filter((d: any) =>
+        recordMatchesCamp(d, activeCampId, boysCampId)
+      )
+    );
     setStudents(
-      ((st as any[]) || []).filter(
-        (s) => String(s.gender || "").trim().toUpperCase() !== "FEMALE"
+      ((st as any[]) || []).filter((s) =>
+        studentMatchesWing(s, activeWing, activeCampId)
       )
     );
     setLoading(false);
@@ -128,7 +150,7 @@ export default function DormitoriesPage() {
 
   useEffect(() => {
     if (canView) load();
-  }, [canView]);
+  }, [canView, activeWing, activeCampId]);
 
   const dormMap = useMemo(() => new Map(dorms.map((d) => [d.id, d])), [dorms]);
 
@@ -233,8 +255,15 @@ export default function DormitoriesPage() {
     });
 
     const payload = {
+      ...(activeCampId && !editingDormId ? { camp_id: activeCampId } : {}),
       room_name: roomName.trim(),
-      gender_scope: genderScope,
+      gender_scope: editingDormId
+        ? genderScope
+        : activeWing === "girls"
+        ? "FEMALE"
+        : genderScope === "ALL"
+        ? "MALE"
+        : genderScope,
       max_seats: count,
       seat_prefix: seatPrefix,
       seat_start_number: Number(seatStart || 1),
@@ -243,9 +272,24 @@ export default function DormitoriesPage() {
       notes: notes.trim() || null,
     };
 
-    const res = editingDormId
+    let res: { error: any } = editingDormId
       ? await supabase.from("dormitories").update(payload).eq("id", editingDormId)
       : await supabase.from("dormitories").insert(payload);
+
+    if (
+      res.error &&
+      (res.error.code === "42501" ||
+        /row-level security|permission denied|policy/i.test(res.error.message || ""))
+    ) {
+      res = await campOpsWrite({
+        table: "dormitories",
+        action: editingDormId ? "update" : "insert",
+        payload,
+        id: editingDormId || null,
+        wing: activeWing,
+        token: session?.access_token,
+      });
+    }
 
     // Also sync dorm_seat_no on already-assigned students if seat labels changed
     if (!res.error && editingDormId) {
@@ -279,7 +323,24 @@ export default function DormitoriesPage() {
   };
 
   const deleteDorm = async (d: Dormitory) => {
-    const { error } = await supabase.from("dormitories").delete().eq("id", d.id);
+    let { error }: { error: any } = await supabase
+      .from("dormitories")
+      .delete()
+      .eq("id", d.id);
+    if (
+      error &&
+      (error.code === "42501" ||
+        /row-level security|permission denied|policy/i.test(error.message || ""))
+    ) {
+      const fb = await campOpsWrite({
+        table: "dormitories",
+        action: "delete",
+        id: d.id,
+        wing: activeWing,
+        token: session?.access_token,
+      });
+      error = fb.error;
+    }
     if (error) {
       setFeedback({ type: "err", text: error.message });
     } else {

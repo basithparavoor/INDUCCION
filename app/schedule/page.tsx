@@ -5,6 +5,12 @@ import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/Providers";
 import { resolvePermissions } from "@/lib/permissions";
+import {
+  recordMatchesCamp,
+  studentMatchesWing,
+  userBelongsToWing,
+} from "@/lib/campWing";
+import { campOpsWrite } from "@/lib/campWrite";
 import { exportRowsToCsv, exportRowsToPdf } from "@/lib/export";
 import { formatDateDmy, formatTime12h } from "@/lib/dateTime";
 import {
@@ -258,7 +264,17 @@ function addDaysIso(isoDate: string | null | undefined, days: number): string {
 }
 
 export default function Schedule() {
-  const { profile, session, roleTemplates, can } = useAuth();
+  const {
+    profile,
+    session,
+    roleTemplates,
+    can,
+    activeWing,
+    activeCampId,
+    boysCampId,
+    campAccess,
+    isWingReadOnly,
+  } = useAuth();
   const canCreate = can("schedule", "create");
   const canEdit = can("schedule", "edit");
   const canDelete = can("schedule", "delete");
@@ -267,11 +283,16 @@ export default function Schedule() {
   const canOpenExams = can("exams", "view");
 
   const isAdmin =
-    profile?.role === "super_admin" ||
-    profile?.role === "camp_director" ||
-    profile?.role === "camp_coordinator";
+    !isWingReadOnly &&
+    (profile?.role === "super_admin" ||
+      profile?.role === "girls_sub_admin" ||
+      profile?.role === "camp_director" ||
+      profile?.role === "camp_coordinator" ||
+      campAccess.isSubAdmin ||
+      campAccess.isCampusPrincipal);
 
-  const canManagePeriods = isAdmin || profile?.role === "academic";
+  const canManagePeriods =
+    !isWingReadOnly && (isAdmin || profile?.role === "academic");
 
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [teams, setTeams] = useState<TeamRow[]>([]);
@@ -355,7 +376,7 @@ export default function Schedule() {
         .select("*")
         .order("session_date", { ascending: true })
         .order("start_time", { ascending: true }),
-      supabase.from("teams").select("id,code,name").order("code"),
+      supabase.from("teams").select("id,code,name,camp_id").order("code"),
       supabase
         .from("profiles")
         .select("id,full_name,email,role,permissions")
@@ -364,29 +385,29 @@ export default function Schedule() {
         .order("full_name"),
       supabase
         .from("camp_periods")
-        .select("id,session_id,team_id,teacher_id,teacher_ids,teacher_name,venue,subject,is_joint,allow_team_mentor"),
+        .select("id,session_id,team_id,teacher_id,teacher_ids,teacher_name,venue,subject,is_joint,allow_team_mentor,camp_id"),
       supabase
         .from("students")
-        .select("id,full_name,registration_no,gender,team_id,arrived,archived")
+        .select("id,full_name,registration_no,gender,team_id,arrived,archived,camp_id")
         .eq("archived", false)
         .order("full_name"),
       supabase
         .from("exam_halls")
-        .select("id,hall_code,hall_name,capacity,invigilator_id,invigilator_name")
+        .select("id,hall_code,hall_name,capacity,invigilator_id,invigilator_name,camp_id")
         .order("hall_code"),
       supabase
         .from("viva_desks")
-        .select("id,desk_code,desk_name,desk_user_id,judge_1_name,judge_2_name,room_location")
+        .select("id,desk_code,desk_name,desk_user_id,judge_1_name,judge_2_name,room_location,camp_id")
         .order("desk_code"),
       token
-        ? fetch("/api/teaching-classrooms", {
+        ? fetch(`/api/teaching-classrooms?wing=${activeWing}`, {
             headers: { Authorization: `Bearer ${token}` },
           })
             .then((r) => (r.ok ? r.json() : null))
             .catch(() => null)
         : Promise.resolve(null),
       token
-        ? fetch("/api/counter-desks", {
+        ? fetch(`/api/counter-desks?wing=${activeWing}`, {
             headers: { Authorization: `Bearer ${token}` },
           })
             .then((r) => (r.ok ? r.json() : null))
@@ -396,21 +417,45 @@ export default function Schedule() {
 
     if (tcJson?.config) setTeachingConfig(tcJson.config);
     setStudentsList(
-      ((stRows as any[]) || []).filter(
-        (s) => String(s.gender || "").trim().toUpperCase() !== "FEMALE"
+      ((stRows as any[]) || []).filter((s) =>
+        studentMatchesWing(s, activeWing, activeCampId)
       )
     );
 
     if (error) {
       setFeedback({ type: "err", text: error.message });
     } else {
-      setSessions((sess as SessionRow[]) || []);
+      setSessions(
+        ((sess as any[]) || []).filter((r) =>
+          recordMatchesCamp(r, activeCampId, boysCampId)
+        ) as SessionRow[]
+      );
     }
-    setTeams((tms as TeamRow[]) || []);
-    setUsers((profs as StaffUser[]) || []);
-    setPeriods((pers as PeriodSummary[]) || []);
-    setExamHalls((hallRows as ExamHallSummary[]) || []);
-    setVivaDesks((deskRows as VivaDeskSummary[]) || []);
+    setTeams(
+      ((tms as any[]) || []).filter((r) =>
+        recordMatchesCamp(r, activeCampId, boysCampId)
+      ) as TeamRow[]
+    );
+    setUsers(
+      ((profs as any[]) || []).filter((u) =>
+        userBelongsToWing(u, activeWing, roleTemplates)
+      ) as StaffUser[]
+    );
+    setPeriods(
+      ((pers as any[]) || []).filter((r) =>
+        recordMatchesCamp(r, activeCampId, boysCampId)
+      ) as PeriodSummary[]
+    );
+    setExamHalls(
+      ((hallRows as any[]) || []).filter((r) =>
+        recordMatchesCamp(r, activeCampId, boysCampId)
+      ) as ExamHallSummary[]
+    );
+    setVivaDesks(
+      ((deskRows as any[]) || []).filter((r) =>
+        recordMatchesCamp(r, activeCampId, boysCampId)
+      ) as VivaDeskSummary[]
+    );
     const loadedDesks: CounterDeskRow[] = Array.isArray(cdJson?.desks) ? cdJson.desks : [];
     if (loadedDesks.length > 0) {
       setCounterDesks(loadedDesks);
@@ -439,7 +484,8 @@ export default function Schedule() {
 
   useEffect(() => {
     loadData();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeWing, activeCampId]);
 
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
 
@@ -464,12 +510,62 @@ export default function Schedule() {
         "Content-Type": "application/json",
         ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, wing: activeWing }),
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error || "Teaching classrooms update failed.");
     if (json.config) setTeachingConfig(json.config);
     return json.config as TeachingClassroomsConfig;
+  };
+
+  const periodWrite = async (
+    action: "insert" | "update" | "delete",
+    opts: { payload?: any; id?: string; ids?: string[]; campId?: string | null }
+  ) => {
+    const campId = opts.campId || activeCampId || undefined;
+    if (action === "insert") {
+      const rows = Array.isArray(opts.payload)
+        ? opts.payload.map((r) => ({ ...r, ...(campId ? { camp_id: r.camp_id || campId } : {}) }))
+        : { ...opts.payload, ...(campId ? { camp_id: opts.payload?.camp_id || campId } : {}) };
+      const { data, error } = await supabase.from("camp_periods").insert(rows).select("*");
+      if (!error) return { data, error: null };
+      return await campOpsWrite({
+        table: "camp_periods",
+        action: "insert",
+        payload: rows,
+        wing: activeWing,
+        token: session?.access_token,
+      });
+    }
+    if (action === "update" && opts.id) {
+      const row = { ...opts.payload, ...(campId ? { camp_id: opts.payload?.camp_id || campId } : {}) };
+      const { data, error } = await supabase.from("camp_periods").update(row).eq("id", opts.id).select("*");
+      if (!error) return { data, error: null };
+      return await campOpsWrite({
+        table: "camp_periods",
+        action: "update",
+        id: opts.id,
+        payload: row,
+        wing: activeWing,
+        token: session?.access_token,
+      });
+    }
+    if (action === "delete") {
+      if (opts.ids && opts.ids.length === 0) return { data: null, error: null };
+      const { error } = opts.ids?.length
+        ? await supabase.from("camp_periods").delete().in("id", opts.ids)
+        : await supabase.from("camp_periods").delete().eq("id", opts.id!);
+      if (!error) return { data: null, error: null };
+      return await campOpsWrite({
+        table: "camp_periods",
+        action: "delete",
+        id: opts.id,
+        ids: opts.ids,
+        wing: activeWing,
+        token: session?.access_token,
+      });
+    }
+    return { data: null, error: null };
   };
 
   const syncSessionToPeriods = async (
@@ -484,6 +580,7 @@ export default function Schedule() {
     const sEnd = saved.end_time || "10:00";
     const kind = getSessionKind(saved);
     const attReq = saved.attendance_required !== false;
+    const campIdForSession = (saved as any).camp_id || activeCampId || undefined;
 
     const { data: existingRows } = await supabase
       .from("camp_periods")
@@ -499,20 +596,14 @@ export default function Schedule() {
       kind === "parents_only"
     ) {
       if (existing.length > 0) {
-        await supabase
-          .from("camp_periods")
-          .delete()
-          .in("id", existing.map((r) => r.id));
+        await periodWrite("delete", { ids: existing.map((r) => r.id), campId: campIdForSession });
       }
       return;
     }
 
     if (kind === "students_and_parents" && !attReq) {
       if (existing.length > 0) {
-        await supabase
-          .from("camp_periods")
-          .delete()
-          .in("id", existing.map((r) => r.id));
+        await periodWrite("delete", { ids: existing.map((r) => r.id), campId: campIdForSession });
       }
       return;
     }
@@ -527,10 +618,7 @@ export default function Schedule() {
 
       if (!attReq) {
         if (existing.length > 0) {
-          await supabase
-            .from("camp_periods")
-            .delete()
-            .in("id", existing.map((r) => r.id));
+          await periodWrite("delete", { ids: existing.map((r) => r.id), campId: campIdForSession });
         }
         return;
       }
@@ -538,7 +626,7 @@ export default function Schedule() {
         .filter((r) => r.team_id !== null || !r.is_joint)
         .map((r) => r.id);
       if (nonJointIds.length > 0) {
-        await supabase.from("camp_periods").delete().in("id", nonJointIds);
+        await periodWrite("delete", { ids: nonJointIds, campId: campIdForSession });
       }
       const existingJoint = existing.find((r) => r.team_id === null && r.is_joint);
       const actPayload = {
@@ -559,9 +647,9 @@ export default function Schedule() {
         enforce_time_window: true,
       };
       if (existingJoint?.id) {
-        await supabase.from("camp_periods").update(actPayload).eq("id", existingJoint.id);
+        await periodWrite("update", { id: existingJoint.id, payload: actPayload, campId: campIdForSession });
       } else {
-        await supabase.from("camp_periods").insert(actPayload);
+        await periodWrite("insert", { payload: actPayload, campId: campIdForSession });
       }
       return;
     }
@@ -579,7 +667,7 @@ export default function Schedule() {
         .filter((r) => r.team_id !== null || !r.is_joint)
         .map((r) => r.id);
       if (nonJointIds.length > 0) {
-        await supabase.from("camp_periods").delete().in("id", nonJointIds);
+        await periodWrite("delete", { ids: nonJointIds, campId: campIdForSession });
       }
 
       const existingJoint = existing.find((r) => r.team_id === null && r.is_joint);
@@ -602,12 +690,9 @@ export default function Schedule() {
       };
 
       if (existingJoint?.id) {
-        await supabase
-          .from("camp_periods")
-          .update(mentorActPayload)
-          .eq("id", existingJoint.id);
+        await periodWrite("update", { id: existingJoint.id, payload: mentorActPayload, campId: campIdForSession });
       } else {
-        await supabase.from("camp_periods").insert(mentorActPayload);
+        await periodWrite("insert", { payload: mentorActPayload, campId: campIdForSession });
       }
       return;
     }
@@ -625,7 +710,7 @@ export default function Schedule() {
         .filter((r) => r.team_id !== null || !r.is_joint)
         .map((r) => r.id);
       if (nonJointIds.length > 0) {
-        await supabase.from("camp_periods").delete().in("id", nonJointIds);
+        await periodWrite("delete", { ids: nonJointIds, campId: campIdForSession });
       }
 
       const existingJoint = existing.find((r) => r.team_id === null && r.is_joint);
@@ -654,12 +739,9 @@ export default function Schedule() {
       };
 
       if (existingJoint?.id) {
-        await supabase
-          .from("camp_periods")
-          .update(jointPayload)
-          .eq("id", existingJoint.id);
+        await periodWrite("update", { id: existingJoint.id, payload: jointPayload, campId: campIdForSession });
       } else {
-        await supabase.from("camp_periods").insert(jointPayload);
+        await periodWrite("insert", { payload: jointPayload, campId: campIdForSession });
       }
       return;
     }
@@ -672,14 +754,14 @@ export default function Schedule() {
 
     const jointIdsToDelete = existing.filter((r) => r.is_joint).map((r) => r.id);
     if (jointIdsToDelete.length > 0) {
-      await supabase.from("camp_periods").delete().in("id", jointIdsToDelete);
+      await periodWrite("delete", { ids: jointIdsToDelete, campId: campIdForSession });
     }
 
     if (groupingMode === "classroom") {
       // Remove any old team-based rows for this session
       const teamRowIds = existing.filter((r) => r.team_id !== null).map((r) => r.id);
       if (teamRowIds.length > 0) {
-        await supabase.from("camp_periods").delete().in("id", teamRowIds);
+        await periodWrite("delete", { ids: teamRowIds, campId: campIdForSession });
       }
 
       const periodMapCopy = activeCfg.periodClassroomMap || {};
@@ -697,7 +779,7 @@ export default function Schedule() {
         });
 
       if (orphanClassroomIds.length > 0) {
-        await supabase.from("camp_periods").delete().in("id", orphanClassroomIds);
+        await periodWrite("delete", { ids: orphanClassroomIds, campId: campIdForSession });
       }
 
       const nextPeriodMapPatch: Record<string, string> = {};
@@ -710,9 +792,10 @@ export default function Schedule() {
           .join(", ");
 
         if (prev) {
-          await supabase
-            .from("camp_periods")
-            .update({
+          await periodWrite("update", {
+            id: prev.id,
+            campId: campIdForSession,
+            payload: {
               period_date: saved.session_date,
               period_name: saved.title,
               subject: prev.subject || saved.title,
@@ -723,13 +806,13 @@ export default function Schedule() {
               attendance_required: attReq,
               enforce_time_window: true,
               venue: prev.venue || cls.venue || null,
-            })
-            .eq("id", prev.id);
+            },
+          });
           nextPeriodMapPatch[prev.id] = cls.id;
         } else {
-          const { data: insertedPeriod, error: pErr } = await supabase
-            .from("camp_periods")
-            .insert({
+          const { data: insertedRaw, error: pErr } = await periodWrite("insert", {
+            campId: campIdForSession,
+            payload: {
               session_id: saved.id,
               team_id: null,
               is_joint: false,
@@ -745,10 +828,10 @@ export default function Schedule() {
               allow_team_mentor: false,
               attendance_required: attReq,
               enforce_time_window: true,
-            })
-            .select("id")
-            .single();
+            },
+          });
           if (pErr) throw pErr;
+          const insertedPeriod = Array.isArray(insertedRaw) ? insertedRaw[0] : insertedRaw;
           if (insertedPeriod?.id) {
             nextPeriodMapPatch[insertedPeriod.id] = cls.id;
           }
@@ -768,7 +851,7 @@ export default function Schedule() {
     // Team-based mode: remove any leftover classroom (team_id === null) rows
     const nonTeamIdsToDelete = existing.filter((r) => r.team_id === null).map((r) => r.id);
     if (nonTeamIdsToDelete.length > 0) {
-      await supabase.from("camp_periods").delete().in("id", nonTeamIdsToDelete);
+      await periodWrite("delete", { ids: nonTeamIdsToDelete, campId: campIdForSession });
     }
 
     if (activeCfg.sessionModes?.[saved.id] === "classroom" || nonTeamIdsToDelete.length > 0) {
@@ -789,9 +872,10 @@ export default function Schedule() {
     for (const tm of allTeams) {
       const prev = existingByTeam.get(tm.id);
       if (prev) {
-        await supabase
-          .from("camp_periods")
-          .update({
+        await periodWrite("update", {
+          id: prev.id,
+          campId: campIdForSession,
+          payload: {
             period_date: saved.session_date,
             period_name: saved.title,
             subject: prev.subject || saved.title,
@@ -800,8 +884,8 @@ export default function Schedule() {
             is_joint: false,
             attendance_required: attReq,
             enforce_time_window: true,
-          })
-          .eq("id", prev.id);
+          },
+        });
       } else {
         toInsert.push({
           session_id: saved.id,
@@ -820,7 +904,7 @@ export default function Schedule() {
     }
 
     if (toInsert.length > 0) {
-      await supabase.from("camp_periods").insert(toInsert);
+      await periodWrite("insert", { payload: toInsert, campId: campIdForSession });
     }
   };
 
@@ -1115,14 +1199,36 @@ export default function Schedule() {
             notes: notes.trim() || null,
           };
 
-    const res = editingSession
+    const finalPayload = {
+      ...payload,
+      ...(activeCampId ? { camp_id: activeCampId } : {}),
+    };
+
+    let res: { data: any; error: any } = editingSession
       ? await supabase
           .from("sessions")
-          .update(payload)
+          .update(finalPayload)
           .eq("id", editingSession.id)
           .select("*")
           .single()
-      : await supabase.from("sessions").insert(payload).select("*").single();
+      : await supabase.from("sessions").insert(finalPayload).select("*").single();
+
+    if (res.error) {
+      const fb = await campOpsWrite({
+        table: "sessions",
+        action: editingSession ? "update" : "insert",
+        id: editingSession?.id,
+        payload: finalPayload,
+        wing: activeWing,
+        token: session?.access_token,
+      });
+      if (!fb.error) {
+        const row = Array.isArray(fb.data) ? fb.data[0] : fb.data;
+        res = { data: row, error: null };
+      } else {
+        res = { data: null, error: fb.error };
+      }
+    }
 
     if (res.error || !res.data) {
       setFeedback({
@@ -1149,7 +1255,7 @@ export default function Schedule() {
               "Content-Type": "application/json",
               Authorization: `Bearer ${s.access_token}`,
             },
-            body: JSON.stringify({ desks: normalizedDesks }),
+            body: JSON.stringify({ desks: normalizedDesks, wing: activeWing }),
           });
         }
       } catch {
@@ -1229,10 +1335,20 @@ export default function Schedule() {
   const confirmDelete = async () => {
     if (!deleteTarget) return;
     setSaving(true);
-    const { error } = await supabase
+    let { error } = await supabase
       .from("sessions")
       .delete()
       .eq("id", deleteTarget.id);
+    if (error) {
+      const fb = await campOpsWrite({
+        table: "sessions",
+        action: "delete",
+        id: deleteTarget.id,
+        wing: activeWing,
+        token: session?.access_token,
+      });
+      error = fb.error as any;
+    }
     setSaving(false);
     if (error) {
       setFeedback({ type: "err", text: error.message });

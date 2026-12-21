@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import {
+  resolveProfileCampAccess,
+  userBelongsToWing,
+  withCampMeta,
+} from "@/lib/campWing";
+import { resolvePermissions } from "@/lib/permissions";
 
 function getAdminClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -10,7 +16,10 @@ function getAdminClient() {
   });
 }
 
-async function verifyCaller(req: NextRequest) {
+async function verifyCaller(
+  req: NextRequest,
+  requiredAction: "view" | "create" | "edit" | "delete" = "view"
+) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !anonKey) {
@@ -38,22 +47,56 @@ async function verifyCaller(req: NextRequest) {
     return { error: NextResponse.json({ error: "Invalid session" }, { status: 401 }) };
   }
 
-  const { data: callerProfile } = await userClient
-    .from("profiles")
-    .select("id,role,active")
-    .eq("id", userData.user.id)
-    .single();
+  const [{ data: callerProfile }, { data: rps }] = await Promise.all([
+    userClient
+      .from("profiles")
+      .select("id,role,active,permissions")
+      .eq("id", userData.user.id)
+      .single(),
+    userClient.from("role_permissions").select("role,permissions"),
+  ]);
 
-  if (!callerProfile || !callerProfile.active || callerProfile.role !== "super_admin") {
+  if (!callerProfile || !callerProfile.active) {
+    return { error: NextResponse.json({ error: "Inactive account" }, { status: 403 }) };
+  }
+
+  const roleTemplates: Record<string, any> = {};
+  (rps || []).forEach((r: any) => {
+    if (r.role && r.permissions) roleTemplates[r.role] = r.permissions;
+  });
+
+  const campAccess = resolveProfileCampAccess(callerProfile, roleTemplates);
+  const isSuperAdmin = callerProfile.role === "super_admin";
+  const perms = resolvePermissions(
+    callerProfile.role,
+    roleTemplates,
+    callerProfile.permissions
+  );
+  const isGirlsSubAdmin =
+    !isSuperAdmin &&
+    campAccess.primaryWing === "girls" &&
+    campAccess.girlsAccess === "full" &&
+    (campAccess.isSubAdmin || campAccess.isCampusPrincipal || Boolean(perms.users?.[requiredAction]));
+
+  if (!isSuperAdmin && !isGirlsSubAdmin) {
     return {
       error: NextResponse.json(
-        { error: "Only active super_admin accounts can manage users." },
+        { error: "Only active super_admin or Girls Camp Sub-Admin/Principal can manage users." },
         { status: 403 }
       ),
     };
   }
 
-  return { url, anonKey, userClient, callerId: userData.user.id };
+  return {
+    url,
+    anonKey,
+    userClient,
+    callerId: userData.user.id,
+    callerProfile,
+    roleTemplates,
+    isSuperAdmin,
+    isGirlsSubAdmin,
+  };
 }
 
 export async function GET(req: NextRequest) {
@@ -62,12 +105,12 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ configured: false, users: [] });
   }
 
-  const check = await verifyCaller(req);
+  const check = await verifyCaller(req, "view");
   if ("error" in check) return check.error;
 
   const [{ data: usersPage, error: listErr }, { data: profiles }, { data: vaultRows }] =
     await Promise.all([
-      admin.auth.admin.listUsers({ perPage: 200 }),
+      admin.auth.admin.listUsers({ perPage: 300 }),
       admin.from("profiles").select("*").order("created_at", { ascending: false }),
       admin.from("user_credentials_vault").select("user_id,visible_password"),
     ]);
@@ -80,7 +123,8 @@ export async function GET(req: NextRequest) {
   const vaultMap = new Map(
     (vaultRows || []).map((v: any) => [v.user_id, v.visible_password])
   );
-  const combined = (usersPage?.users || []).map((u) => {
+
+  let combined = (usersPage?.users || []).map((u) => {
     const prof: any = profileMap.get(u.id);
     return {
       id: u.id,
@@ -99,11 +143,19 @@ export async function GET(req: NextRequest) {
     };
   });
 
+  if (check.isGirlsSubAdmin) {
+    combined = combined.filter(
+      (u) =>
+        u.role !== "super_admin" &&
+        userBelongsToWing(u, "girls", check.roleTemplates)
+    );
+  }
+
   return NextResponse.json({ configured: true, users: combined });
 }
 
 export async function POST(req: NextRequest) {
-  const check = await verifyCaller(req);
+  const check = await verifyCaller(req, "create");
   if ("error" in check) return check.error;
 
   const body = await req.json();
@@ -114,15 +166,30 @@ export async function POST(req: NextRequest) {
   const staffCode = body.staff_code ? String(body.staff_code).trim() : null;
   const division = body.division ? String(body.division).trim() : null;
   const zone = body.zone ? String(body.zone).trim() : null;
-  const parentUserId = body.parent_user_id ? String(body.parent_user_id) : null;
+  let parentUserId = body.parent_user_id ? String(body.parent_user_id) : null;
   const active = body.active !== false;
-  const permissions = body.permissions || {};
+  let permissions = body.permissions || {};
 
   if (!email || !password || !fullName) {
     return NextResponse.json(
       { error: "Email, password, and full name are required." },
       { status: 400 }
     );
+  }
+
+  if (check.isGirlsSubAdmin) {
+    if (role === "super_admin" || role === "divisional_head" || role === "sub_user") {
+      return NextResponse.json(
+        { error: "Girls Camp Sub-Admin cannot create Super Admin or Divisional/Zone roles." },
+        { status: 403 }
+      );
+    }
+    permissions = withCampMeta(permissions, {
+      primaryWing: "girls",
+      boysAccess: "none",
+      girlsAccess: "full",
+    });
+    if (!parentUserId) parentUserId = check.callerId;
   }
 
   const admin = getAdminClient();
@@ -158,7 +225,23 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: profErr.message }, { status: 400 });
     }
 
+    await admin.from("user_credentials_vault").upsert({
+      user_id: created.user.id,
+      visible_password: password,
+      updated_at: new Date().toISOString(),
+    });
+
     return NextResponse.json({ id: created.user.id, email });
+  }
+
+  if (!check.isSuperAdmin) {
+    return NextResponse.json(
+      {
+        error:
+          "Creating users requires SUPABASE_SERVICE_ROLE_KEY on the server.",
+      },
+      { status: 400 }
+    );
   }
 
   const { url, anonKey, userClient } = check;
@@ -205,8 +288,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: profErr.message }, { status: 400 });
   }
 
-  const vaultDb = getAdminClient() || userClient;
-  await vaultDb.from("user_credentials_vault").upsert({
+  await userClient.from("user_credentials_vault").upsert({
     user_id: signedUp.user.id,
     visible_password: password,
     updated_at: new Date().toISOString(),
@@ -216,7 +298,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const check = await verifyCaller(req);
+  const check = await verifyCaller(req, "edit");
   if ("error" in check) return check.error;
 
   const body = await req.json();
@@ -226,6 +308,30 @@ export async function PATCH(req: NextRequest) {
   }
 
   const admin = getAdminClient();
+  const db = admin || check.userClient;
+
+  if (check.isGirlsSubAdmin) {
+    const { data: targetProf } = await db
+      .from("profiles")
+      .select("id,role,permissions")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (
+      !targetProf ||
+      targetProf.role === "super_admin" ||
+      !userBelongsToWing(targetProf, "girls", check.roleTemplates)
+    ) {
+      return NextResponse.json(
+        { error: "You can only edit Girls Camp users." },
+        { status: 403 }
+      );
+    }
+    if (body.role === "super_admin") {
+      return NextResponse.json({ error: "Cannot assign Super Admin." }, { status: 403 });
+    }
+  }
+
   if (admin) {
     const authUpdates: Record<string, any> = {};
     if (body.email) authUpdates.email = String(body.email).trim().toLowerCase();
@@ -242,7 +348,6 @@ export async function PATCH(req: NextRequest) {
     }
   }
 
-  const db = admin || check.userClient;
   const profileUpdates: Record<string, any> = {};
   if (body.email !== undefined) profileUpdates.email = String(body.email).trim().toLowerCase();
   if (body.full_name !== undefined) profileUpdates.full_name = String(body.full_name).trim();
@@ -260,7 +365,25 @@ export async function PATCH(req: NextRequest) {
     profileUpdates.parent_user_id = body.parent_user_id ? String(body.parent_user_id) : null;
   }
   if (body.active !== undefined) profileUpdates.active = Boolean(body.active);
-  if (body.permissions !== undefined) profileUpdates.permissions = body.permissions || {};
+  if (body.permissions !== undefined) {
+    if (check.isGirlsSubAdmin) {
+      const { data: existingTarget } = await db
+        .from("profiles")
+        .select("role,permissions")
+        .eq("id", id)
+        .maybeSingle();
+      const prevMeta = resolveProfileCampAccess(existingTarget, check.roleTemplates);
+      profileUpdates.permissions = withCampMeta(body.permissions || {}, {
+        primaryWing: "girls",
+        boysAccess: prevMeta.boysAccess === "view" ? "view" : "none",
+        girlsAccess: "full",
+        ...(prevMeta.isSubAdmin ? { isSubAdmin: true } : {}),
+        ...(prevMeta.isCampusPrincipal ? { isCampusPrincipal: true } : {}),
+      });
+    } else {
+      profileUpdates.permissions = body.permissions || {};
+    }
+  }
 
   if (Object.keys(profileUpdates).length > 0) {
     const { error: profErr } = await db
@@ -295,7 +418,7 @@ export async function DELETE(req: NextRequest) {
     );
   }
 
-  const check = await verifyCaller(req);
+  const check = await verifyCaller(req, "delete");
   if ("error" in check) return check.error;
 
   const { searchParams } = new URL(req.url);
@@ -305,9 +428,28 @@ export async function DELETE(req: NextRequest) {
   }
   if (id === check.callerId) {
     return NextResponse.json(
-      { error: "You cannot delete your own active super_admin account." },
+      { error: "You cannot delete your own active account." },
       { status: 400 }
     );
+  }
+
+  if (check.isGirlsSubAdmin) {
+    const { data: targetProf } = await admin
+      .from("profiles")
+      .select("id,role,permissions")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (
+      !targetProf ||
+      targetProf.role === "super_admin" ||
+      !userBelongsToWing(targetProf, "girls", check.roleTemplates)
+    ) {
+      return NextResponse.json(
+        { error: "You can only delete Girls Camp users." },
+        { status: 403 }
+      );
+    }
   }
 
   const { error } = await admin.auth.admin.deleteUser(id);

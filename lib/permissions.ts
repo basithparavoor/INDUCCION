@@ -33,6 +33,7 @@ export type RoleDefinition = {
 
 export const ALL_ROLES: RoleDefinition[] = [
   { value: "super_admin", label: "Super Admin", description: "Full system, user, role & data control", isSystem: true },
+  { value: "girls_sub_admin", label: "Girls Sub-Admin", description: "Full control of Girls Camp & read-only view of Boys Camp", isSystem: true },
   { value: "camp_director", label: "Camp Director", description: "Full camp operations & audit visibility", isSystem: true },
   { value: "joint_director", label: "Joint Director", description: "View all division, zone, head & sub-user registration counts", isSystem: true },
   { value: "hr_assistant", label: "HR Assistant", description: "View & export students, divisions, staff duties, teams & attendance", isSystem: true },
@@ -149,6 +150,8 @@ export function getDefaultRolePermissions(role: Role): PermissionMatrix {
   };
 
   switch (role) {
+    case "girls_sub_admin":
+      return buildAllPermissions();
     case "camp_director":
       return {
         ...base,

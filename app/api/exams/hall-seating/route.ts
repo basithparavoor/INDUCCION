@@ -1,68 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
 import { formatHallSeatLabel } from "@/lib/examHallLayout";
+import { verifyWingCaller } from "@/lib/serverCampWing";
+import { resolvePermissions } from "@/lib/permissions";
 
 const ALLOWED_ROLES = new Set([
   "super_admin",
+  "girls_sub_admin",
   "camp_director",
   "camp_coordinator",
   "academic",
 ]);
-
-function getAdminClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !serviceKey) return null;
-  return createClient(url, serviceKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-}
-
-async function verifyCaller(req: NextRequest) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) {
-    return {
-      error: NextResponse.json(
-        { error: "Supabase environment variables are missing." },
-        { status: 500 }
-      ),
-    };
-  }
-
-  const authHeader = req.headers.get("authorization") || "";
-  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
-  if (!token) {
-    return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
-  }
-
-  const userClient = createClient(url, anonKey, {
-    global: { headers: { Authorization: `Bearer ${token}` } },
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-
-  const { data: userData, error: userErr } = await userClient.auth.getUser(token);
-  if (userErr || !userData?.user) {
-    return { error: NextResponse.json({ error: "Invalid session" }, { status: 401 }) };
-  }
-
-  const { data: callerProfile } = await userClient
-    .from("profiles")
-    .select("id,role,active")
-    .eq("id", userData.user.id)
-    .single();
-
-  if (!callerProfile || !callerProfile.active || !ALLOWED_ROLES.has(callerProfile.role)) {
-    return {
-      error: NextResponse.json(
-        { error: "Only exam administrators can manage exam hall seating." },
-        { status: 403 }
-      ),
-    };
-  }
-
-  return { callerId: userData.user.id, userClient };
-}
 
 function isSchemaColumnError(err: { message?: string; code?: string } | null | undefined) {
   if (!err) return false;
@@ -128,17 +75,36 @@ async function applyStudentSlots(
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await verifyCaller(req);
-  if ("error" in auth && auth.error) return auth.error;
-
-  const admin = getAdminClient() || auth.userClient;
-
   const body = await req.json();
+  const auth = await verifyWingCaller(req, {
+    bodyWing: body?.wing,
+    requireWrite: true,
+  });
+  if ("error" in auth) return auth.error;
+
+  const perms = resolvePermissions(
+    auth.callerProfile.role,
+    auth.roleTemplates,
+    auth.callerProfile.permissions
+  );
+  if (
+    !ALLOWED_ROLES.has(auth.callerProfile.role) &&
+    !perms.exams?.edit &&
+    !perms.exams?.create
+  ) {
+    return NextResponse.json(
+      { error: "Only exam administrators can manage exam hall seating." },
+      { status: 403 }
+    );
+  }
+
+  const admin = auth.admin || auth.userClient;
   const action = String(body.action || "");
 
   if (action === "save_hall") {
     const hallId = body.hallId ? String(body.hallId) : null;
     const basePayload = {
+      ...(auth.targetCampId ? { camp_id: auth.targetCampId } : {}),
       hall_code: String(body.hall_code || "").trim().toUpperCase(),
       hall_name: String(body.hall_name || "").trim(),
       capacity: body.capacity ? Number(body.capacity) : null,
