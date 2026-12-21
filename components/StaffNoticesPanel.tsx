@@ -481,8 +481,8 @@ export function StaffNoticesPanel({
                       </span>
                     )}
                   </div>
-                  <h3 className="font-bold text-sm text-slate-900">{n.title}</h3>
-                  <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-line">
+                  <h3 className="font-bold text-sm text-slate-900 break-words [overflow-wrap:anywhere]">{n.title}</h3>
+                  <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-line break-words [overflow-wrap:anywhere]">
                     {n.body}
                   </p>
                   {canManage && n.targetScope === "selected" && recipientNames.length > 0 && (
@@ -530,19 +530,19 @@ export function StaffNoticesPanel({
                     return (
                       <div
                         key={att.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#dce4df] bg-[#f9fbfa] px-3 py-2"
+                        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-xl border border-[#dce4df] bg-[#f9fbfa] px-3 py-2 min-w-0"
                       >
-                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <div className="flex items-center gap-2 min-w-0 w-full sm:w-auto sm:flex-1">
                           <span
                             className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold shrink-0 ${badge.cls}`}
                           >
                             <BIcon size={11} /> {badge.label}
                           </span>
-                          <span className="text-xs font-semibold text-slate-800 truncate">
+                          <span className="text-xs font-semibold text-slate-800 break-words [overflow-wrap:anywhere]">
                             {att.title}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="grid grid-cols-2 sm:flex sm:items-center gap-1.5 w-full sm:w-auto shrink-0">
                           <button
                             type="button"
                             onClick={() => {
@@ -553,7 +553,7 @@ export function StaffNoticesPanel({
                                 att,
                               });
                             }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#d6e2dc] bg-white px-2.5 py-1 text-[11px] font-semibold text-forest hover:bg-mint-soft"
+                            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#d6e2dc] bg-white px-2.5 py-1 text-[11px] font-semibold text-forest hover:bg-mint-soft"
                           >
                             <Eye size={12} /> Preview
                           </button>
@@ -562,7 +562,7 @@ export function StaffNoticesPanel({
                               type="button"
                               disabled={isDl}
                               onClick={() => handleDownload(n.id, att)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-forest px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#103b32] disabled:opacity-60"
+                              className="inline-flex items-center justify-center gap-1 rounded-lg bg-forest px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#103b32] disabled:opacity-60"
                             >
                               {isDl ? (
                                 <Loader2 size={12} className="animate-spin" />

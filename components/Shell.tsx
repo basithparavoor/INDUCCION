@@ -544,33 +544,33 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
           )}
-          <header className="flex h-16 items-center justify-between gap-3 border-b border-[#e4ebe7] bg-white/85 px-4 backdrop-blur-md md:px-8">
-          <div className="flex items-center gap-3 min-w-0">
+          <header className="flex h-16 items-center justify-between gap-2 border-b border-[#e4ebe7] bg-white/85 px-3 backdrop-blur-md sm:px-4 md:px-8">
+          <div className="flex flex-1 items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               aria-label="Open menu"
-              className="rounded-xl border border-slate-200 p-2 text-slate-700 hover:bg-slate-50 md:hidden"
+              className="shrink-0 rounded-xl border border-slate-200 p-2 text-slate-700 hover:bg-slate-50 md:hidden"
               onClick={() => setOpen(!open)}
             >
               {open ? <X size={18} /> : <Menu size={18} />}
             </button>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-bold text-slate-900">
                 {activeMeta.title}
               </div>
-              <div className="truncate text-xs text-slate-500">
+              <div className="truncate text-[11px] sm:text-xs text-slate-500">
                 {activeMeta.subtitle}
               </div>
             </div>
           </div>
 
           {/* Pinned Shortcuts + Quick Command + Dark Mode */}
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {campAccess.canSwitchWings ? (
-              <div className="inline-flex items-center rounded-full border border-[#d6e2dc] bg-[#f4f8f6] p-0.5 text-xs font-bold">
+              <div className="inline-flex items-center rounded-full border border-[#d6e2dc] bg-[#f4f8f6] p-0.5 text-[11px] sm:text-xs font-bold">
                 <button
                   type="button"
                   onClick={() => setActiveWing("boys")}
-                  className={`rounded-full px-2.5 py-1 transition ${
+                  className={`rounded-full px-2 py-0.5 sm:px-2.5 sm:py-1 transition ${
                     activeWing === "boys"
                       ? "bg-forest text-white shadow-xs"
                       : "text-slate-600 hover:text-slate-900"
@@ -581,7 +581,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={() => setActiveWing("girls")}
-                  className={`rounded-full px-2.5 py-1 transition ${
+                  className={`rounded-full px-2 py-0.5 sm:px-2.5 sm:py-1 transition ${
                     activeWing === "girls"
                       ? "bg-rose-700 text-white shadow-xs"
                       : "text-slate-600 hover:text-slate-900"
@@ -637,7 +637,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => setModalMode("palette")}
               title="Search Students & Quick Jump (Ctrl+K)"
-              className="inline-flex items-center gap-2 rounded-full border border-[#dce6e0] bg-[#f7faf8] px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-forest hover:bg-mint-soft"
+              className="inline-flex items-center gap-2 rounded-full border border-[#dce6e0] bg-[#f7faf8] p-2 sm:px-3 sm:py-1.5 text-xs font-semibold text-slate-700 transition hover:border-forest hover:bg-mint-soft"
             >
               <Command size={13} className="text-forest" />
               <span className="hidden sm:inline">Search / Jump</span>
@@ -650,7 +650,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => setModalMode("setup")}
               title="Shortcuts Setup"
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#dce6e0] bg-[#f7faf8] p-2 text-slate-600 transition hover:border-forest hover:bg-mint-soft hover:text-forest"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-[#dce6e0] bg-[#f7faf8] p-2 text-slate-600 transition hover:border-forest hover:bg-mint-soft hover:text-forest"
             >
               <Keyboard size={14} />
             </button>
@@ -679,7 +679,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           </header>
         </div>
 
-        <div className="mx-auto max-w-[1440px] p-3.5 sm:p-6 md:p-8">{children}</div>
+        <div className="mx-auto w-full max-w-[1440px] min-w-0 p-3.5 sm:p-6 md:p-8">{children}</div>
       </main>
 
       <ShortcutsModal

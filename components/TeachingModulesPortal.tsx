@@ -505,7 +505,7 @@ export function TeachingModulesPortal({
     : null;
 
   return (
-    <div className={compact ? "card overflow-hidden" : "space-y-5"}>
+    <div className={compact ? "card overflow-hidden min-w-0" : "space-y-5 min-w-0"}>
       {/* Header */}
       <div
         className={
@@ -585,11 +585,11 @@ export function TeachingModulesPortal({
         <div
           className={
             compact
-              ? "flex flex-wrap items-center justify-between gap-2 border-b border-[#eef2ef] bg-[#f9fbfa] px-4 py-2.5 sm:px-6"
-              : "card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
+              ? "flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 border-b border-[#eef2ef] bg-[#f9fbfa] px-4 py-2.5 sm:px-6"
+              : "card flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 py-3 sm:px-5 sm:py-3.5"
           }
         >
-          <div className="flex flex-1 items-center gap-2 min-w-[180px]">
+          <div className="flex w-full sm:w-auto sm:flex-1 items-center gap-2 min-w-0">
             <Search size={15} className="text-slate-400 shrink-0" />
             <input
               value={search}
@@ -621,18 +621,18 @@ export function TeachingModulesPortal({
       )}
 
       {/* Modules Grid / List */}
-      <div className={compact ? "p-4 sm:p-6 space-y-4" : "grid gap-4 lg:grid-cols-2"}>
+      <div className={compact ? "p-3.5 sm:p-6 space-y-4 min-w-0" : "grid grid-cols-1 gap-4 lg:grid-cols-2 min-w-0"}>
         {filteredModules.map((mod) => (
           <div
             key={mod.id}
             className={`${
               compact
-                ? "rounded-2xl border border-[#e3eae6] bg-[#fbfdfc] p-4 space-y-3"
-                : "card p-5 space-y-3"
+                ? "min-w-0 overflow-hidden rounded-2xl border border-[#e3eae6] bg-[#fbfdfc] p-3.5 sm:p-4 space-y-3"
+                : "card min-w-0 overflow-hidden p-4 sm:p-5 space-y-3"
             }`}
           >
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0 space-y-1">
+            <div className="flex items-start justify-between gap-2 min-w-0">
+              <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {mod.subject && (
                     <span className="rounded-full bg-mint-soft px-2.5 py-0.5 text-[10px] font-bold uppercase text-forest">
@@ -656,18 +656,18 @@ export function TeachingModulesPortal({
                     </span>
                   )}
                 </div>
-                <h3 className="font-bold text-base text-slate-900 uppercase">
+                <h3 className="font-bold text-sm sm:text-base text-slate-900 uppercase break-words [overflow-wrap:anywhere]">
                   {mod.title}
                 </h3>
                 {mod.description && (
-                  <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-line">
+                  <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-line break-words [overflow-wrap:anywhere]">
                     {mod.description}
                   </p>
                 )}
               </div>
 
               {canManage && (
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
                   <button
                     type="button"
                     title={mod.published ? "Hide from Teachers" : "Publish to Teachers"}
@@ -698,7 +698,7 @@ export function TeachingModulesPortal({
             </div>
 
             {/* Attachments */}
-            <div className="space-y-2 pt-1">
+            <div className="space-y-2 pt-1 min-w-0">
               {mod.attachments.map((att) => {
                 const badge = getAttachmentBadge(att);
                 const BIcon = badge.Icon;
@@ -706,19 +706,19 @@ export function TeachingModulesPortal({
                 return (
                   <div
                     key={att.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#dce4df] bg-white px-3.5 py-2.5"
+                    className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-xl border border-[#dce4df] bg-white px-3 sm:px-3.5 py-2.5 min-w-0"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <div className="flex items-center gap-2.5 min-w-0 w-full sm:w-auto sm:flex-1">
                       <span
                         className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold shrink-0 ${badge.cls}`}
                       >
                         <BIcon size={12} /> {badge.label}
                       </span>
-                      <div className="min-w-0">
-                        <div className="truncate text-xs font-semibold text-slate-900">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-slate-900 break-words [overflow-wrap:anywhere]">
                           {att.title}
                         </div>
-                        <div className="truncate text-[10px] text-slate-400">
+                        <div className="text-[10px] text-slate-400 break-words [overflow-wrap:anywhere]">
                           {att.sourceType === "upload"
                             ? `${att.fileName}${att.fileSize ? ` · ${formatBytes(att.fileSize)}` : ""}`
                             : "In-portal preview & direct download"}
@@ -726,14 +726,14 @@ export function TeachingModulesPortal({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="grid grid-cols-2 sm:flex sm:items-center gap-1.5 w-full sm:w-auto shrink-0">
                       <button
                         type="button"
                         onClick={() => {
                           setPreviewLoading(true);
                           setPreviewTarget({ modTitle: mod.title, modId: mod.id, att });
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#d6e2dc] bg-[#f8faf9] px-2.5 py-1.5 text-xs font-semibold text-forest hover:bg-mint-soft transition"
+                        className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#d6e2dc] bg-[#f8faf9] px-2.5 py-1.5 text-xs font-semibold text-forest hover:bg-mint-soft transition"
                       >
                         <Eye size={13} /> Preview
                       </button>
@@ -742,7 +742,7 @@ export function TeachingModulesPortal({
                           type="button"
                           disabled={isDl}
                           onClick={() => handleDownload(mod.id, att)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-forest px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#103b32] disabled:opacity-60 transition"
+                          className="inline-flex items-center justify-center gap-1 rounded-lg bg-forest px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#103b32] disabled:opacity-60 transition"
                         >
                           {isDl ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
                           {isDl ? "Downloading..." : "Download"}
