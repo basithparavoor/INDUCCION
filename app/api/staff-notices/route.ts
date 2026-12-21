@@ -83,8 +83,15 @@ async function signNotices(admin: any, notices: StaffNotice[]): Promise<StaffNot
 
 function isNoticeVisibleToUser(n: StaffNotice, callerId: string, callerRole: string): boolean {
   if ((n.targetScope || "all") !== "selected") return true;
-  if (Array.isArray(n.targetUserIds) && n.targetUserIds.includes(callerId)) return true;
-  if (Array.isArray(n.targetRoles) && n.targetRoles.includes(callerRole)) return true;
+  const userIds = Array.isArray(n.targetUserIds) ? n.targetUserIds.filter(Boolean) : [];
+  const roles = Array.isArray(n.targetRoles) ? n.targetRoles.filter(Boolean) : [];
+  // When specific users are selected, restrict visibility strictly to those selected users
+  if (userIds.length > 0) {
+    return userIds.includes(callerId);
+  }
+  if (roles.length > 0) {
+    return roles.includes(callerRole);
+  }
   return false;
 }
 
@@ -96,16 +103,18 @@ export async function GET(req: NextRequest) {
   const db = admin || auth.userClient;
 
   const { searchParams } = new URL(req.url);
-  const forUserId = String(searchParams.get("forUserId") || "").trim();
-  const forUserRole = String(searchParams.get("forUserRole") || "").trim();
+  const rawForUserId = String(searchParams.get("forUserId") || "").trim();
+  const rawForUserRole = String(searchParams.get("forUserRole") || "").trim();
+  const forUserId = auth.canManage ? rawForUserId : "";
+  const forUserRole = auth.canManage ? rawForUserRole : "";
+  const effectiveManage = auth.canManage && !forUserId;
 
   const store = await readStaffNoticesStore(admin, auth.userClient, auth.wing);
-  const visible =
-    auth.canManage && !forUserId
-      ? store.notices
-      : store.notices.filter((n) =>
-          isNoticeVisibleToUser(n, forUserId || auth.callerId, forUserRole || auth.role)
-        );
+  const visible = effectiveManage
+    ? store.notices
+    : store.notices.filter((n) =>
+        isNoticeVisibleToUser(n, forUserId || auth.callerId, forUserRole || auth.role)
+      );
 
   const [signed, staffRows] = await Promise.all([
     signNotices(admin, visible),

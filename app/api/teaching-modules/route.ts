@@ -91,8 +91,15 @@ function isModuleVisibleToUser(
 ): boolean {
   if (m.published === false) return false;
   if ((m.targetScope || "all") !== "selected") return true;
-  if (Array.isArray(m.targetUserIds) && m.targetUserIds.includes(callerId)) return true;
-  if (Array.isArray(m.targetRoles) && m.targetRoles.includes(callerRole)) return true;
+  const userIds = Array.isArray(m.targetUserIds) ? m.targetUserIds.filter(Boolean) : [];
+  const roles = Array.isArray(m.targetRoles) ? m.targetRoles.filter(Boolean) : [];
+  // When specific users are selected, restrict visibility strictly to those selected users
+  if (userIds.length > 0) {
+    return userIds.includes(callerId);
+  }
+  if (roles.length > 0) {
+    return roles.includes(callerRole);
+  }
   return false;
 }
 
@@ -103,14 +110,23 @@ export async function GET(req: NextRequest) {
   const admin = getAdminClient();
   const db = admin || auth.userClient;
 
+  const { searchParams } = new URL(req.url);
+  const rawForUserId = String(searchParams.get("forUserId") || "").trim();
+  const rawForUserRole = String(searchParams.get("forUserRole") || "").trim();
+  const forUserId = auth.canManage ? rawForUserId : "";
+  const forUserRole = auth.canManage ? rawForUserRole : "";
+  const effectiveManage = auth.canManage && !forUserId;
+
   const store = await readModulesStore(admin, auth.userClient, auth.wing);
-  const visible = auth.canManage
+  const visible = effectiveManage
     ? store.modules
-    : store.modules.filter((m) => isModuleVisibleToUser(m, auth.callerId, auth.role));
+    : store.modules.filter((m) =>
+        isModuleVisibleToUser(m, forUserId || auth.callerId, forUserRole || auth.role)
+      );
 
   const [modulesWithUrls, staffRows] = await Promise.all([
     signModuleUrls(admin, visible),
-    auth.canManage
+    effectiveManage
       ? db
           .from("profiles")
           .select("id,full_name,email,role,permissions")
@@ -127,7 +143,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     ok: true,
-    canManage: auth.canManage,
+    canManage: effectiveManage,
     modules: modulesWithUrls,
     staffOptions: staffRows,
     wing: auth.wing,

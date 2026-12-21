@@ -46,7 +46,9 @@ export function StaffNoticesPanel({
   forUserId,
   forUserRole,
 }: Props) {
-  const { session, activeWing } = useAuth();
+  const { session, activeWing, profile, isViewingAsUser } = useAuth();
+  const effectiveTargetId = forUserId || (isViewingAsUser ? profile?.id : undefined);
+  const effectiveTargetRole = forUserRole || (isViewingAsUser ? profile?.role : undefined);
   const [notices, setNotices] = useState<StaffNotice[]>([]);
   const [staffOptions, setStaffOptions] = useState<StaffRecipientOption[]>([]);
   const [canManage, setCanManage] = useState(false);
@@ -92,9 +94,9 @@ export function StaffNoticesPanel({
     setLoading(true);
     try {
       const params = new URLSearchParams({ wing: activeWing });
-      if (forUserId) {
-        params.set("forUserId", forUserId);
-        params.set("forUserRole", forUserRole || "");
+      if (effectiveTargetId) {
+        params.set("forUserId", effectiveTargetId);
+        params.set("forUserRole", effectiveTargetRole || "");
       }
       const res = await fetch(`/api/staff-notices?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -103,7 +105,7 @@ export function StaffNoticesPanel({
       if (res.ok) {
         setNotices(Array.isArray(json.notices) ? json.notices : []);
         setStaffOptions(Array.isArray(json.staffOptions) ? json.staffOptions : []);
-        setCanManage(Boolean(json.canManage) && !forUserId);
+        setCanManage(Boolean(json.canManage) && !effectiveTargetId);
       }
     } finally {
       setLoading(false);
@@ -113,7 +115,7 @@ export function StaffNoticesPanel({
   useEffect(() => {
     if (!session?.access_token) return;
     loadNotices();
-  }, [session?.access_token, activeWing, forUserId, forUserRole]);
+  }, [session?.access_token, activeWing, effectiveTargetId, effectiveTargetRole]);
 
   const handleDownload = async (noticeId: string, att: ModuleAttachment) => {
     setDownloadingId(att.id);

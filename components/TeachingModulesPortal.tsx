@@ -47,6 +47,8 @@ type Props = {
   compact?: boolean;
   title?: string;
   subtitle?: string;
+  forUserId?: string;
+  forUserRole?: string;
 };
 
 export function getAttachmentBadge(att: ModuleAttachment) {
@@ -115,8 +117,12 @@ export function TeachingModulesPortal({
   compact = false,
   title = "Teaching Modules & Study Materials",
   subtitle = "Download or preview PDFs, documents, and shared Google Drive resources directly inside the portal",
+  forUserId,
+  forUserRole,
 }: Props) {
-  const { session, activeWing } = useAuth();
+  const { session, activeWing, profile, isViewingAsUser } = useAuth();
+  const effectiveTargetId = forUserId || (isViewingAsUser ? profile?.id : undefined);
+  const effectiveTargetRole = forUserRole || (isViewingAsUser ? profile?.role : undefined);
   const [modules, setModules] = useState<TeachingModule[]>([]);
   const [staffOptions, setStaffOptions] = useState<StaffRecipientOption[]>([]);
   const [canManage, setCanManage] = useState(false);
@@ -164,7 +170,12 @@ export function TeachingModulesPortal({
     }
     setLoading(true);
     try {
-      const res = await fetch(`/api/teaching-modules?wing=${activeWing}`, {
+      const params = new URLSearchParams({ wing: activeWing });
+      if (effectiveTargetId) {
+        params.set("forUserId", effectiveTargetId);
+        params.set("forUserRole", effectiveTargetRole || "");
+      }
+      const res = await fetch(`/api/teaching-modules?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       const json = await res.json();
@@ -173,7 +184,7 @@ export function TeachingModulesPortal({
       } else {
         setModules(Array.isArray(json.modules) ? json.modules : []);
         setStaffOptions(Array.isArray(json.staffOptions) ? json.staffOptions : []);
-        setCanManage(Boolean(json.canManage));
+        setCanManage(Boolean(json.canManage) && !effectiveTargetId);
       }
     } catch (err: any) {
       setFeedback({ type: "err", text: err?.message || "Failed to load teaching modules." });
@@ -185,7 +196,7 @@ export function TeachingModulesPortal({
   useEffect(() => {
     if (!session?.access_token) return;
     loadModules();
-  }, [session?.access_token, activeWing]);
+  }, [session?.access_token, activeWing, effectiveTargetId, effectiveTargetRole]);
 
   const subjectOptions = useMemo(
     () =>
@@ -359,7 +370,7 @@ export function TeachingModulesPortal({
         fd.append("file", file);
         fd.append("moduleId", folderId);
         fd.append("title", file.name);
-        const res = await fetch("/api/teaching-modules", {
+        const res = await fetch(`/api/teaching-modules?wing=${activeWing}`, {
           method: "POST",
           headers: session?.access_token
             ? { Authorization: `Bearer ${session.access_token}` }
@@ -1078,7 +1089,7 @@ export function TeachingModulesPortal({
                     </div>
 
                     <div>
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                         <span className="text-[11px] font-semibold text-slate-700">
                           Selected Teachers / Staff ({mTargetUserIds.length} selected)
                         </span>
@@ -1090,9 +1101,21 @@ export function TeachingModulesPortal({
                           className="rounded-full border border-[#d6e0da] bg-white px-3 py-1 text-[11px] outline-none w-44"
                         />
                       </div>
+                      {mTargetUserIds.length > 0 && (
+                        <p className="mb-1.5 text-[10px] font-medium text-emerald-700">
+                          Restricted strictly to the {mTargetUserIds.length} selected user(s) below (role pills act only as a filter when specific users are checked).
+                        </p>
+                      )}
                       <div className="max-h-36 overflow-y-auto rounded-xl border border-[#dce4df] bg-white divide-y divide-[#eef2ef]">
                         {staffOptions
                           .filter((u) => {
+                            if (
+                              mTargetRoles.length > 0 &&
+                              !mTargetRoles.includes(u.role) &&
+                              !mTargetUserIds.includes(u.id)
+                            ) {
+                              return false;
+                            }
                             const q = staffSearch.trim().toLowerCase();
                             if (!q) return true;
                             return (

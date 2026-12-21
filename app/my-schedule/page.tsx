@@ -1057,7 +1057,11 @@ export default function MyScheduleAndDutiesPage() {
       {/* Teaching Modules & Materials */}
       {effectiveUser?.role !== "invigilator" &&
         effectiveUser?.role !== "viva_desk" && (
-          <TeachingModulesPortal compact />
+          <TeachingModulesPortal
+            compact
+            forUserId={isViewingOtherUser ? effectiveUserId : undefined}
+            forUserRole={isViewingOtherUser ? effectiveUser?.role : undefined}
+          />
         )}
 
       {/* Recent Attendance Taken by Me — Grouped by Date, Time & Period/Session */}
