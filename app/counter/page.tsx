@@ -8,6 +8,7 @@ import {
   studentMatchesWing,
   userBelongsToWing,
 } from "@/lib/campWing";
+import { campOpsWrite } from "@/lib/campWrite";
 import { FeeReceiptModal } from "@/components/FeeReceipt";
 import { IdCardsModal } from "@/components/StudentIdCard";
 import { ExamMarksModal } from "@/components/ExamMarksModal";
@@ -906,23 +907,28 @@ export default function ArrivalFeeCounterPage() {
     e.preventDefault();
     setSavingConfig(true);
     const targetCampId = activeCampId || boysCampId;
-    const { error } = targetCampId
-      ? await supabase
-          .from("camps")
-          .update({
-            camp_fee_amount: Number(cfgFeeAmount || 0),
-            camp_fee_required: cfgFeeRequired,
-            arrival_extra_fields: cfgFields,
-          })
-          .eq("id", targetCampId)
+    const campPayload = {
+      camp_fee_amount: Number(cfgFeeAmount || 0),
+      camp_fee_required: cfgFeeRequired,
+      arrival_extra_fields: cfgFields,
+    };
+    let { error } = targetCampId
+      ? await supabase.from("camps").update(campPayload).eq("id", targetCampId)
       : await supabase
           .from("camps")
-          .update({
-            camp_fee_amount: Number(cfgFeeAmount || 0),
-            camp_fee_required: cfgFeeRequired,
-            arrival_extra_fields: cfgFields,
-          })
+          .update(campPayload)
           .eq("code", activeWing === "girls" ? "INDUCCION-2026-GIRLS" : "INDUCCION-2026");
+    if (error && targetCampId) {
+      const fb = await campOpsWrite({
+        table: "camps",
+        action: "update",
+        id: targetCampId,
+        payload: campPayload,
+        wing: activeWing,
+        token: session?.access_token,
+      });
+      error = fb.error as any;
+    }
     setSavingConfig(false);
     if (error) {
       setFeedback({ type: "err", text: error.message });
@@ -1265,8 +1271,11 @@ export default function ArrivalFeeCounterPage() {
               className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
             >
               <option value="all">All Genders</option>
-              <option value="MALE">MALE</option>
-              <option value="FEMALE">FEMALE</option>
+              {activeWing === "girls" ? (
+                <option value="FEMALE">FEMALE</option>
+              ) : (
+                <option value="MALE">MALE</option>
+              )}
             </select>
 
             {(search ||
@@ -1624,6 +1633,8 @@ export default function ArrivalFeeCounterPage() {
                     Date of Birth {calcAge(fDob) ? `(Age: ${calcAge(fDob)})` : ""}
                     <input
                       type="date"
+                      min="2006-01-01"
+                      max={new Date().toISOString().slice(0, 10)}
                       className="input mt-1"
                       value={fDob}
                       onChange={(e) => setFDob(e.target.value)}
@@ -1638,7 +1649,11 @@ export default function ArrivalFeeCounterPage() {
                       onChange={(e) => setFGender(e.target.value)}
                     >
                       <option value="">Select…</option>
-                      <option value="MALE">MALE (Boys Camp)</option>
+                      {activeWing === "girls" ? (
+                        <option value="FEMALE">FEMALE (Girls Camp)</option>
+                      ) : (
+                        <option value="MALE">MALE (Boys Camp)</option>
+                      )}
                     </select>
                   </label>
 

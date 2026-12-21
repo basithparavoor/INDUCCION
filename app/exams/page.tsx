@@ -572,25 +572,29 @@ export default function FinalExamsAndVivaPage() {
     e.preventDefault();
     setSavingConfig(true);
     const targetCampId = activeCampId || boysCampId;
-    const { error } = targetCampId
-      ? await supabase
-          .from("camps")
-          .update({
-            written_exam_max_marks: Number(cfgWrittenMax || 100),
-            viva_exam_max_marks: Number(cfgVivaMax || 50),
-            written_exam_title: cfgWrittenTitle.trim() || "Final Written Examination",
-            viva_exam_title: cfgVivaTitle.trim() || "Final Viva Voce",
-          })
-          .eq("id", targetCampId)
+    const cfgPayload = {
+      written_exam_max_marks: Number(cfgWrittenMax || 100),
+      viva_exam_max_marks: Number(cfgVivaMax || 50),
+      written_exam_title: cfgWrittenTitle.trim() || "Final Written Examination",
+      viva_exam_title: cfgVivaTitle.trim() || "Final Viva Voce",
+    };
+    let { error } = targetCampId
+      ? await supabase.from("camps").update(cfgPayload).eq("id", targetCampId)
       : await supabase
           .from("camps")
-          .update({
-            written_exam_max_marks: Number(cfgWrittenMax || 100),
-            viva_exam_max_marks: Number(cfgVivaMax || 50),
-            written_exam_title: cfgWrittenTitle.trim() || "Final Written Examination",
-            viva_exam_title: cfgVivaTitle.trim() || "Final Viva Voce",
-          })
+          .update(cfgPayload)
           .eq("code", activeWing === "girls" ? "INDUCCION-2026-GIRLS" : "INDUCCION-2026");
+    if (error && targetCampId) {
+      const fb = await campOpsWrite({
+        table: "camps",
+        action: "update",
+        id: targetCampId,
+        payload: cfgPayload,
+        wing: activeWing,
+        token: authSession?.access_token,
+      });
+      error = fb.error as any;
+    }
     setSavingConfig(false);
     if (error) {
       setFeedback({ type: "err", text: error.message });
@@ -614,12 +618,29 @@ export default function FinalExamsAndVivaPage() {
       return;
     }
     setSavingStudentId(st.id);
-    const { error } = await supabase.rpc("save_written_exam_marks", {
+    let { error } = await supabase.rpc("save_written_exam_marks", {
       p_student_id: st.id,
       p_marks: val,
       p_remarks: d.remarks.trim() || null,
       p_pass_status: d.passStatus || "pending",
     });
+    if (error) {
+      const fb = await campOpsWrite({
+        table: "students",
+        action: "update",
+        id: st.id,
+        payload: {
+          written_exam_marks: val,
+          written_exam_remarks: d.remarks.trim() || null,
+          final_pass_status: d.passStatus || "pending",
+          written_exam_graded_at: new Date().toISOString(),
+          written_exam_graded_by: profile?.id || null,
+        },
+        wing: activeWing,
+        token: authSession?.access_token,
+      });
+      error = fb.error as any;
+    }
     setSavingStudentId(null);
     if (error) {
       setFeedback({ type: "err", text: error.message });
@@ -649,13 +670,45 @@ export default function FinalExamsAndVivaPage() {
       return;
     }
     setSavingStudentId(st.id);
-    const { data, error } = await supabase.rpc("save_viva_marks", {
+    let { data, error } = await supabase.rpc("save_viva_marks", {
       p_student_id: st.id,
       p_judge1_marks: j1,
       p_judge2_marks: j2,
       p_remarks: d.remarks.trim() || null,
       p_pass_status: d.passStatus || "pending",
     });
+    if (error) {
+      const avg =
+        j1 !== null && j2 !== null
+          ? Number(((j1 + j2) / 2).toFixed(2))
+          : j1 !== null
+          ? j1
+          : j2 !== null
+          ? j2
+          : null;
+      const fb = await campOpsWrite({
+        table: "students",
+        action: "update",
+        id: st.id,
+        payload: {
+          viva_judge1_marks: j1,
+          viva_judge2_marks: j2,
+          viva_marks: avg,
+          viva_remarks: d.remarks.trim() || null,
+          final_pass_status: d.passStatus || "pending",
+          viva_graded_at: new Date().toISOString(),
+          viva_graded_by: profile?.id || null,
+        },
+        wing: activeWing,
+        token: authSession?.access_token,
+      });
+      if (!fb.error) {
+        data = avg;
+        error = null;
+      } else {
+        error = fb.error as any;
+      }
+    }
     setSavingStudentId(null);
     if (error) {
       setFeedback({ type: "err", text: error.message });
@@ -670,10 +723,25 @@ export default function FinalExamsAndVivaPage() {
 
   const quickSetPassStatus = async (ids: string[], nextStatus: "passed" | "failed" | "pending", label?: string) => {
     if (!ids.length) return;
-    const { error } = await supabase.rpc("admin_set_final_pass_status", {
+    let { error } = await supabase.rpc("admin_set_final_pass_status", {
       p_student_ids: ids,
       p_pass_status: nextStatus,
     });
+    if (error) {
+      const fb = await campOpsWrite({
+        table: "students",
+        action: "update",
+        ids,
+        payload: {
+          final_pass_status: nextStatus,
+          final_passed_at: nextStatus === "passed" ? new Date().toISOString() : null,
+          final_passed_by: nextStatus === "passed" ? profile?.id || null : null,
+        },
+        wing: activeWing,
+        token: authSession?.access_token,
+      });
+      error = fb.error as any;
+    }
     if (error) {
       setFeedback({ type: "err", text: error.message });
     } else {
@@ -1290,17 +1358,39 @@ export default function FinalExamsAndVivaPage() {
     } else {
       const d = assignModal.target as VivaDesk;
       if (removed.length) {
-        const { error } = await supabase.rpc("assign_students_to_desk", {
+        let { error } = await supabase.rpc("assign_students_to_desk", {
           p_desk_id: null,
           p_student_ids: removed,
         });
+        if (error) {
+          const fb = await campOpsWrite({
+            table: "students",
+            action: "update",
+            ids: removed,
+            payload: { viva_desk_id: null },
+            wing: activeWing,
+            token: authSession?.access_token,
+          });
+          error = fb.error as any;
+        }
         if (error) errMsg = error.message;
       }
       if (!errMsg && chosen.length) {
-        const { error } = await supabase.rpc("assign_students_to_desk", {
+        let { error } = await supabase.rpc("assign_students_to_desk", {
           p_desk_id: d.id,
           p_student_ids: chosen,
         });
+        if (error) {
+          const fb = await campOpsWrite({
+            table: "students",
+            action: "update",
+            ids: chosen,
+            payload: { viva_desk_id: d.id },
+            wing: activeWing,
+            token: authSession?.access_token,
+          });
+          error = fb.error as any;
+        }
         if (error) errMsg = error.message;
       }
     }

@@ -383,6 +383,8 @@ export default function Login() {
                     <input
                       className="input mt-2 font-mono"
                       type="date"
+                      min="2006-01-01"
+                      max={new Date().toISOString().slice(0, 10)}
                       required
                       value={dob}
                       onChange={(e) => setDob(e.target.value)}

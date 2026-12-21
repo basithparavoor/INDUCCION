@@ -386,8 +386,50 @@ export default function Teams() {
   };
 
   const runAutoAssignPending = async () => {
+    const pending = students.filter((s) => s.arrived && !s.team_id);
+    if (!pending.length) {
+      setFeedback({ type: "ok", text: "All arrived students in this camp are already assigned to teams." });
+      return;
+    }
     setAutoAssigning(true);
     setFeedback(null);
+
+    try {
+      const {
+        data: { session: sess },
+      } = await supabase.auth.getSession();
+      if (sess?.access_token) {
+        const res = await fetch("/api/checkin/auto-assign", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${sess.access_token}`,
+          },
+          body: JSON.stringify({
+            studentIds: pending.map((s) => s.id),
+            wing: activeWing,
+            assignTeamOnly: true,
+          }),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const assignedNow = (json.students || []).filter((s: any) => Boolean(s.team_id)).length;
+          setAutoAssigning(false);
+          setFeedback({
+            type: "ok",
+            text:
+              assignedNow > 0
+                ? `Auto-assigned ${assignedNow} arrived student${assignedNow === 1 ? "" : "s"} into ${activeWing === "girls" ? "Girls" : "Boys"} teams.`
+                : "All teams are at full capacity or no team assignments needed.",
+          });
+          await loadData();
+          return;
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+
     const { data, error } = await supabase.rpc("admin_auto_assign_pending_teams");
     if (!error) {
       setAutoAssigning(false);
@@ -401,47 +443,6 @@ export default function Teams() {
       await loadData();
       return;
     }
-
-    // Try server API first so capacity and locking work cleanly even before DDL
-    const pending = students.filter((s) => s.arrived && !s.team_id);
-    if (!pending.length) {
-      setAutoAssigning(false);
-      setFeedback({ type: "ok", text: "No unassigned arrived students pending." });
-      return;
-    }
-
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (session?.access_token) {
-        const res = await fetch("/api/checkin/auto-assign", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${session.access_token}`,
-          },
-          body: JSON.stringify({ studentIds: pending.map((s) => s.id), wing: activeWing }),
-        });
-        if (res.ok) {
-          const json = await res.json();
-          const assignedNow = (json.students || []).filter((s: any) => Boolean(s.team_id)).length;
-          setAutoAssigning(false);
-          setFeedback({
-            type: "ok",
-            text:
-              assignedNow > 0
-                ? `Auto-assigned ${assignedNow} arrived student${assignedNow === 1 ? "" : "s"} sequentially into teams.${json.teamFull ? " Remaining students could not fit because all teams reached capacity." : ""}`
-                : "All teams are currently at full capacity.",
-          });
-          await loadData();
-          return;
-        }
-      }
-    } catch {
-      // Fallback below
-    }
-
     // Direct sequential auto-assignment fallback
     const counts = new Map<string, number>();
     teams.forEach((t) => counts.set(t.id, (membersByTeam.get(t.id) || []).length));
@@ -450,10 +451,21 @@ export default function Teams() {
     for (const st of pending) {
       const target = teams.find((t) => (counts.get(t.id) || 0) < getTeamCap(t));
       if (!target) break;
-      const { error: uErr } = await supabase
+      let { error: uErr } = await supabase
         .from("students")
         .update({ team_id: target.id })
         .eq("id", st.id);
+      if (uErr) {
+        const fb = await campOpsWrite({
+          table: "students",
+          action: "update",
+          id: st.id,
+          payload: { team_id: target.id },
+          wing: activeWing,
+          token: session?.access_token,
+        });
+        uErr = fb.error as any;
+      }
       if (!uErr) {
         counts.set(target.id, (counts.get(target.id) || 0) + 1);
         assignedCnt += 1;
@@ -478,7 +490,7 @@ export default function Teams() {
       p_team_id: nextTeamId,
       p_ignore_capacity: forceIgnoreCap,
     });
-    if (error && /function .* does not exist/i.test(error.message)) {
+    if (error) {
       if (nextTeamId && !forceIgnoreCap) {
         const tm = teamMap.get(nextTeamId);
         const curCount = (membersByTeam.get(nextTeamId) || []).filter((s) => s.id !== studentId).length;
@@ -491,19 +503,19 @@ export default function Teams() {
           return;
         }
       }
-      const { error: upErr } = await supabase
-        .from("students")
-        .update({ team_id: nextTeamId })
-        .eq("id", studentId);
+      const fb = await campOpsWrite({
+        table: "students",
+        action: "update",
+        id: studentId,
+        payload: { team_id: nextTeamId },
+        wing: activeWing,
+        token: session?.access_token,
+      });
       setDrawerMovingId(null);
-      if (upErr) {
-        setFeedback({ type: "err", text: upErr.message });
+      if (fb.error) {
+        setFeedback({ type: "err", text: fb.error.message });
         return;
       }
-    } else if (error) {
-      setDrawerMovingId(null);
-      setFeedback({ type: "err", text: error.message });
-      return;
     }
 
     setDrawerMovingId(null);
@@ -534,19 +546,20 @@ export default function Teams() {
         p_team_id: nextTeamId,
         p_ignore_capacity: ignoreCapacity,
       });
-      if (error && /function .* does not exist/i.test(error.message)) {
-        const { error: uErr } = await supabase
-          .from("students")
-          .update({ team_id: nextTeamId })
-          .eq("id", sid);
-        if (uErr) {
-          errText = uErr.message;
+      if (error) {
+        const fb = await campOpsWrite({
+          table: "students",
+          action: "update",
+          id: sid,
+          payload: { team_id: nextTeamId },
+          wing: activeWing,
+          token: session?.access_token,
+        });
+        if (fb.error) {
+          errText = fb.error.message;
           break;
         }
         moved += 1;
-      } else if (error) {
-        errText = error.message;
-        break;
       } else {
         moved += 1;
       }

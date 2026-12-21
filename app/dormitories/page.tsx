@@ -349,8 +349,48 @@ export default function DormitoriesPage() {
     }
   };
 
-  // Auto-assign any pending arrived students
+  // Auto-assign any pending arrived students strictly within the active camp wing
   const runAutoAssignPending = async () => {
+    const pending = students.filter((s) => s.arrived && !s.dormitory_id);
+    if (!pending.length) {
+      setFeedback({ type: "ok", text: "All arrived students in this camp already have dormitory seats." });
+      return;
+    }
+    if (dorms.length === 0) {
+      setFeedback({ type: "err", text: "Add at least one dormitory first before auto-assigning seats." });
+      return;
+    }
+    try {
+      const token =
+        session?.access_token ||
+        (await supabase.auth.getSession()).data.session?.access_token;
+      if (token) {
+        const res = await fetch("/api/checkin/auto-assign", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            studentIds: pending.map((s) => s.id),
+            wing: activeWing,
+            assignDormOnly: true,
+          }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (res.ok) {
+          const assignedCount = (json.students || []).filter((s: any) => Boolean(s.dormitory_id)).length;
+          setFeedback({
+            type: "ok",
+            text: `Auto-assigned dormitory seats to ${assignedCount} arrived student(s).`,
+          });
+          await load();
+          return;
+        }
+      }
+    } catch {
+      // fallback below
+    }
     const { data, error } = await supabase.rpc("admin_auto_assign_pending_dorms");
     if (error) {
       setFeedback({ type: "err", text: error.message });
@@ -388,15 +428,67 @@ export default function DormitoriesPage() {
     return list;
   }, [targetDormId, dormMap, occupantsByDorm, transferStudent?.id]);
 
+  const applyDormSeatFallback = async (
+    studentId: string,
+    dormId: string | null,
+    seatIndex: number | null
+  ) => {
+    if (!dormId) {
+      return await campOpsWrite({
+        table: "students",
+        action: "update",
+        id: studentId,
+        payload: { dormitory_id: null, dorm_seat_index: null, dorm_seat_no: null },
+        wing: activeWing,
+        token: session?.access_token,
+      });
+    }
+    const d = dormMap.get(dormId);
+    if (!d) return { data: null, error: { message: "Dormitory not found." } };
+    const occ = occupantsByDorm.get(dormId) || new Map();
+    let idx = seatIndex;
+    if (!idx) {
+      for (let i = 1; i <= d.max_seats; i++) {
+        const occSt = occ.get(i);
+        if (!occSt || occSt.id === studentId) {
+          idx = i;
+          break;
+        }
+      }
+    }
+    if (!idx) return { data: null, error: { message: `Dormitory ${d.room_name} has no free seats.` } };
+    const occByOther = occ.get(idx);
+    if (occByOther && occByOther.id !== studentId) {
+      return { data: null, error: { message: `Seat ${getSeatLabel(d, idx)} is already occupied by ${occByOther.full_name}.` } };
+    }
+    const label = getSeatLabel(d, idx);
+    return await campOpsWrite({
+      table: "students",
+      action: "update",
+      id: studentId,
+      payload: { dormitory_id: dormId, dorm_seat_index: idx, dorm_seat_no: label },
+      wing: activeWing,
+      token: session?.access_token,
+    });
+  };
+
   const submitTransfer = async (vacate = false) => {
     if (!transferStudent) return;
     setSavingTransfer(true);
-    const { error } = await supabase.rpc("admin_assign_dorm_seat", {
+    let { error }: { error: any } = await supabase.rpc("admin_assign_dorm_seat", {
       p_student_id: transferStudent.id,
       p_dormitory_id: vacate ? null : targetDormId || null,
       p_seat_index:
         vacate || targetSeatIdx === "auto" ? null : Number(targetSeatIdx),
     });
+    if (error) {
+      const fb = await applyDormSeatFallback(
+        transferStudent.id,
+        vacate ? null : targetDormId || null,
+        vacate || targetSeatIdx === "auto" ? null : Number(targetSeatIdx)
+      );
+      error = fb.error;
+    }
     setSavingTransfer(false);
     if (error) {
       setFeedback({ type: "err", text: error.message });
@@ -414,11 +506,19 @@ export default function DormitoriesPage() {
 
   const assignStudentToEmptySlot = async (studentId: string, studentName: string) => {
     if (!emptySeatSlot) return;
-    const { error } = await supabase.rpc("admin_assign_dorm_seat", {
+    let { error }: { error: any } = await supabase.rpc("admin_assign_dorm_seat", {
       p_student_id: studentId,
       p_dormitory_id: emptySeatSlot.dorm.id,
       p_seat_index: emptySeatSlot.seatIdx,
     });
+    if (error) {
+      const fb = await applyDormSeatFallback(
+        studentId,
+        emptySeatSlot.dorm.id,
+        emptySeatSlot.seatIdx
+      );
+      error = fb.error;
+    }
     if (error) {
       setFeedback({ type: "err", text: error.message });
     } else {

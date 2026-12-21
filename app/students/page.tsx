@@ -16,6 +16,7 @@ import { useAuth } from "@/components/Providers";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
 import { studentBelongsToUserScope } from "@/lib/permissions";
 import { recordMatchesCamp, studentMatchesWing } from "@/lib/campWing";
+import { campOpsWrite } from "@/lib/campWrite";
 import { formatDateDmy, formatIstDateTime12h } from "@/lib/dateTime";
 import {
   Upload,
@@ -190,6 +191,7 @@ function downloadTemplateCsv() {
 export default function Students() {
   const {
     profile,
+    session,
     loading: authLoading,
     campWindow,
     isStudentWindowOpen,
@@ -362,12 +364,16 @@ export default function Students() {
       .select("*")
       .order("created_at", { ascending: false })
       .limit(40);
-    setNoticesHistory(data || []);
+    setNoticesHistory(
+      ((data as any[]) || []).filter((n) =>
+        recordMatchesCamp(n, activeCampId, boysCampId)
+      )
+    );
   };
 
   useEffect(() => {
     if (noticeOpen) loadNoticesHistory();
-  }, [noticeOpen]);
+  }, [noticeOpen, activeCampId]);
 
   const openPublishModal = (rowsToPublish: any[], label: string) => {
     setPublishTargetIds(rowsToPublish.map((r) => r.id).filter(Boolean));
@@ -383,12 +389,37 @@ export default function Students() {
     e.preventDefault();
     if (!publishTargetIds.length) return;
     setSavingPublish(true);
-    const { data: cnt, error } = await supabase.rpc("admin_publish_student_results", {
+    let { data: cnt, error } = await supabase.rpc("admin_publish_student_results", {
       p_student_ids: publishTargetIds,
       p_publish: pubAction === "publish",
       p_eligibility_status: pubAction === "publish" ? pubEligibility : null,
       p_remarks: pubRemarks.trim() || null,
     });
+    if (error) {
+      const fb = await campOpsWrite({
+        table: "students",
+        action: "update",
+        ids: publishTargetIds,
+        payload: {
+          result_published: pubAction === "publish",
+          result_published_at: pubAction === "publish" ? new Date().toISOString() : null,
+          ...(pubAction === "publish"
+            ? {
+                eligibility_status: pubEligibility,
+                eligibility_remarks: pubRemarks.trim() || null,
+              }
+            : {}),
+        },
+        wing: activeWing,
+        token: session?.access_token,
+      });
+      if (!fb.error) {
+        cnt = publishTargetIds.length;
+        error = null;
+      } else {
+        error = fb.error as any;
+      }
+    }
     setSavingPublish(false);
     if (error) {
       setOpMsg({ type: "err", text: error.message });
@@ -424,7 +455,8 @@ export default function Students() {
       return;
     }
     setSavingNotice(true);
-    const { error } = await supabase.from("student_notices").insert({
+    const noticePayload = {
+      ...(activeCampId ? { camp_id: activeCampId } : {}),
       title: noticeTitle.trim(),
       body: noticeBody.trim(),
       priority: noticePriority,
@@ -432,7 +464,18 @@ export default function Students() {
       target_student_ids: noticeScope === "selected" ? noticeTargetIds : [],
       created_by: profile?.id || null,
       created_by_name: profile?.full_name || "Camp Admin",
-    });
+    };
+    let { error } = await supabase.from("student_notices").insert(noticePayload);
+    if (error) {
+      const fb = await campOpsWrite({
+        table: "student_notices",
+        action: "insert",
+        payload: noticePayload,
+        wing: activeWing,
+        token: session?.access_token,
+      });
+      error = fb.error as any;
+    }
     setSavingNotice(false);
     if (error) {
       setOpMsg({ type: "err", text: error.message });
@@ -451,7 +494,16 @@ export default function Students() {
   };
 
   const deleteStudentNotice = async (nid: string) => {
-    await supabase.from("student_notices").delete().eq("id", nid);
+    const { error } = await supabase.from("student_notices").delete().eq("id", nid);
+    if (error) {
+      await campOpsWrite({
+        table: "student_notices",
+        action: "delete",
+        id: nid,
+        wing: activeWing,
+        token: session?.access_token,
+      });
+    }
     await loadNoticesHistory();
   };
 
@@ -486,27 +538,31 @@ export default function Students() {
     }
 
     const targetCampId = activeCampId || boysCampId;
-    const { error } = targetCampId
-      ? await supabase
-          .from("camps")
-          .update({
-            registration_window_enabled: winEnabled,
-            registration_start_at: startIso,
-            registration_end_at: endIso,
-            registration_window_scope: winScope,
-            registration_window_note: winNote.trim() || null,
-          })
-          .eq("id", targetCampId)
+    const winPayload = {
+      registration_window_enabled: winEnabled,
+      registration_start_at: startIso,
+      registration_end_at: endIso,
+      registration_window_scope: winScope,
+      registration_window_note: winNote.trim() || null,
+    };
+    let { error } = targetCampId
+      ? await supabase.from("camps").update(winPayload).eq("id", targetCampId)
       : await supabase
           .from("camps")
-          .update({
-            registration_window_enabled: winEnabled,
-            registration_start_at: startIso,
-            registration_end_at: endIso,
-            registration_window_scope: winScope,
-            registration_window_note: winNote.trim() || null,
-          })
+          .update(winPayload)
           .eq("code", activeWing === "girls" ? "INDUCCION-2026-GIRLS" : "INDUCCION-2026");
+
+    if (error && targetCampId) {
+      const fb = await campOpsWrite({
+        table: "camps",
+        action: "update",
+        id: targetCampId,
+        payload: winPayload,
+        wing: activeWing,
+        token: session?.access_token,
+      });
+      error = fb.error as any;
+    }
 
     if (error) {
       setWinMsg({ type: "err", text: error.message });
@@ -608,6 +664,15 @@ export default function Students() {
       if (profile?.division) obj.division = profile.division;
       if (profile?.zone) obj.zone = profile.zone;
       if (profile?.id) obj.registered_by = profile.id;
+      if (!isDivHead && !isSubUser) {
+        obj.gender = activeWing === "girls" ? "FEMALE" : "MALE";
+        if (activeCampId) obj.camp_id = activeCampId;
+      } else {
+        obj.camp_id =
+          obj.gender === "FEMALE"
+            ? girlsCampId || activeCampId
+            : boysCampId || activeCampId;
+      }
 
       ready.push(obj);
     }
@@ -626,7 +691,17 @@ export default function Students() {
 
     for (let i = 0; i < parsedRows.length; i += chunkSize) {
       const chunk = parsedRows.slice(i, i + chunkSize);
-      const { error } = await supabase.from("students").insert(chunk);
+      let { error } = await supabase.from("students").insert(chunk);
+      if (error) {
+        const fb = await campOpsWrite({
+          table: "students",
+          action: "insert",
+          payload: chunk,
+          wing: activeWing,
+          token: session?.access_token,
+        });
+        error = fb.error as any;
+      }
       if (error) {
         setImportMsg({
           type: "err",
@@ -893,7 +968,14 @@ export default function Students() {
       placeholder: "Auto-generated (IND26-Bxxxx / IND26-Gxxxx)",
     },
     { key: "full_name", label: "Student full name", required: true, uppercase: true },
-    { key: "dob", label: "Date of birth", type: "date", required: true },
+    {
+      key: "dob",
+      label: "Date of birth",
+      type: "date",
+      required: true,
+      min: "2006-01-01",
+      max: new Date().toISOString().slice(0, 10),
+    },
     {
       key: "age_calc",
       label: "Age (auto-calculated)",
@@ -906,10 +988,15 @@ export default function Students() {
       label: "Gender",
       type: "select",
       required: true,
-      options: [
-        { value: "MALE", label: "MALE" },
-        { value: "FEMALE", label: "FEMALE" },
-      ],
+      options:
+        isDivHead || isSubUser
+          ? [
+              { value: "MALE", label: "MALE" },
+              { value: "FEMALE", label: "FEMALE" },
+            ]
+          : activeWing === "girls"
+          ? [{ value: "FEMALE", label: "FEMALE" }]
+          : [{ value: "MALE", label: "MALE" }],
     },
     {
       key: "class_grade",
@@ -1059,11 +1146,22 @@ export default function Students() {
     {
       key: "gender",
       label: "Genders",
-      options: [
-        { value: "MALE", label: "MALE" },
-        { value: "FEMALE", label: "FEMALE" },
-        { value: "__missing__", label: "Gender Blank" },
-      ],
+      options:
+        isDivHead || isSubUser
+          ? [
+              { value: "MALE", label: "MALE" },
+              { value: "FEMALE", label: "FEMALE" },
+              { value: "__missing__", label: "Gender Blank" },
+            ]
+          : activeWing === "girls"
+          ? [
+              { value: "FEMALE", label: "FEMALE" },
+              { value: "__missing__", label: "Gender Blank" },
+            ]
+          : [
+              { value: "MALE", label: "MALE" },
+              { value: "__missing__", label: "Gender Blank" },
+            ],
     },
     {
       key: "class_grade",
@@ -1257,7 +1355,7 @@ export default function Students() {
     let targetIds = ids;
     if (isArrived && rowsContext) {
       const allowedIds = rowsContext
-        .filter((r) => ids.includes(r.id) && String(r.gender || "").toUpperCase() !== "FEMALE")
+        .filter((r) => ids.includes(r.id) && studentMatchesWing(r, activeWing, activeCampId))
         .map((r) => r.id);
       const skippedCount = ids.length - allowedIds.length;
       if (skippedCount > 0) {
@@ -1265,32 +1363,47 @@ export default function Students() {
           type: "err",
           text:
             allowedIds.length > 0
-              ? `Skipped ${skippedCount} girl record(s) — Girls are for Data Collection only and not added to Boys Camp.`
-              : "Girls are registered for Data Collection only (to be sent to Girls Campus Principal) and cannot be checked into Boys Camp.",
+              ? `Skipped ${skippedCount} student(s) belonging to the other camp wing.`
+              : `Selected student(s) do not belong to ${activeWing === "girls" ? "Girls Camp" : "Boys Camp"}.`,
         });
       }
       targetIds = allowedIds;
       if (!targetIds.length) return;
     }
 
-    const { error } = await supabase.rpc("mark_student_arrival", {
+    let { error } = await supabase.rpc("mark_student_arrival", {
       target_ids: targetIds,
       is_arrived: isArrived,
     });
+    if (error) {
+      const fb = await campOpsWrite({
+        table: "students",
+        action: "update",
+        ids: targetIds,
+        payload: {
+          arrived: isArrived,
+          arrived_at: isArrived ? new Date().toISOString() : null,
+          arrived_by: isArrived ? profile?.id || null : null,
+        },
+        wing: activeWing,
+        token: session?.access_token,
+      });
+      error = fb.error as any;
+    }
     if (!error) {
       if (isArrived) {
         try {
           const {
-            data: { session },
+            data: { session: sess },
           } = await supabase.auth.getSession();
-          if (session?.access_token) {
+          if (sess?.access_token) {
             await fetch("/api/checkin/auto-assign", {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
-                Authorization: `Bearer ${session.access_token}`,
+                Authorization: `Bearer ${sess.access_token}`,
               },
-              body: JSON.stringify({ studentIds: targetIds }),
+              body: JSON.stringify({ studentIds: targetIds, wing: activeWing }),
             });
           }
         } catch {
@@ -1298,6 +1411,8 @@ export default function Students() {
         }
       }
       await reload();
+    } else {
+      setOpMsg({ type: "err", text: error.message });
     }
   };
 
@@ -1371,28 +1486,67 @@ export default function Students() {
     reload: () => Promise<void>
   ) => {
     if (!ids.length) return;
-    const { error } = await supabase.rpc("archive_students", {
+    let { error } = await supabase.rpc("archive_students", {
       target_ids: ids,
       archive_not_arrived: false,
       is_archived: isArchived,
     });
+    if (error) {
+      const fb = await campOpsWrite({
+        table: "students",
+        action: "update",
+        ids,
+        payload: {
+          archived: isArchived,
+          archived_at: isArchived ? new Date().toISOString() : null,
+          archived_by: isArchived ? profile?.id || null : null,
+        },
+        wing: activeWing,
+        token: session?.access_token,
+      });
+      error = fb.error as any;
+    }
     if (!error) {
       await reload();
+    } else {
+      setOpMsg({ type: "err", text: error.message });
     }
   };
 
   const archiveAllNotArrived = async () => {
     setArchiving(true);
-    const { error } = await supabase.rpc("archive_students", {
-      target_ids: null,
-      archive_not_arrived: true,
-      is_archived: true,
-    });
+    const { data: unarrived } = await supabase
+      .from("students")
+      .select("id,gender,camp_id,arrived,archived")
+      .eq("archived", false)
+      .eq("arrived", false);
+    const scopedIds = (unarrived || [])
+      .filter((s: any) => studentMatchesWing(s, activeWing, activeCampId))
+      .map((s: any) => s.id);
+    if (scopedIds.length > 0) {
+      let { error } = await supabase.rpc("archive_students", {
+        target_ids: scopedIds,
+        archive_not_arrived: false,
+        is_archived: true,
+      });
+      if (error) {
+        await campOpsWrite({
+          table: "students",
+          action: "update",
+          ids: scopedIds,
+          payload: {
+            archived: true,
+            archived_at: new Date().toISOString(),
+            archived_by: profile?.id || null,
+          },
+          wing: activeWing,
+          token: session?.access_token,
+        });
+      }
+    }
     setArchiving(false);
     setArchiveConfirmOpen(false);
-    if (!error) {
-      setRefreshKey((k) => k + 1);
-    }
+    setRefreshKey((k) => k + 1);
   };
 
   return (

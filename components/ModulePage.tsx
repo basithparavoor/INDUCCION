@@ -52,6 +52,8 @@ export type ModuleField = {
   omitFromPayload?: boolean;
   uppercase?: boolean;
   placeholder?: string;
+  min?: string;
+  max?: string;
   options?: { value: string; label: string }[];
   getOptions?: (form: Record<string, any>) => { value: string; label: string }[];
 };
@@ -1336,6 +1338,8 @@ export default function ModulePage({
                         disabled={f.disabled}
                         readOnly={f.readOnly}
                         placeholder={f.placeholder}
+                        min={f.min}
+                        max={f.max}
                         value={form[f.key] ?? ""}
                         onChange={(e) =>
                           updateFormField(

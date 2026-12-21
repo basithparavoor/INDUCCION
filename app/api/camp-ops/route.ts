@@ -12,6 +12,8 @@ const TABLE_MODULE_MAP: Record<string, string> = {
   teams: "teams",
   students: "students",
   staff_assignments: "staff",
+  student_notices: "students",
+  camps: "counter",
 };
 
 export async function POST(req: NextRequest) {
@@ -51,11 +53,30 @@ export async function POST(req: NextRequest) {
       ? "delete"
       : "edit";
 
-  if (!isSuper && !perms[mod as keyof typeof perms]?.[permAction]) {
+  const isCampConfigAllowed =
+    table === "camps" &&
+    action === "update" &&
+    (perms.counter?.edit || perms.exams?.edit || perms.students?.edit);
+
+  if (!isSuper && !isCampConfigAllowed && !perms[mod as keyof typeof perms]?.[permAction]) {
     return NextResponse.json({ error: "Permission denied." }, { status: 403 });
   }
 
   const db = admin || userClient;
+
+  if (table === "camps") {
+    if (action !== "update" || !targetCampId) {
+      return NextResponse.json({ error: "Invalid camp config operation." }, { status: 400 });
+    }
+    const { data, error } = await db
+      .from("camps")
+      .update({ ...(body?.payload || {}) })
+      .eq("id", targetCampId)
+      .select("*");
+    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    return NextResponse.json({ ok: true, data });
+  }
+
   const payload = body?.payload;
   const id = body?.id ? String(body.id) : null;
   const ids: string[] = Array.isArray(body?.ids)

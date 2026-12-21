@@ -116,7 +116,16 @@ export function openDatePicker(inputEl: HTMLInputElement) {
     }
   }
 
-  let viewYear = selYear;
+  const minDateStr = (inputEl.min || "").trim();
+  const maxDateStr = (inputEl.max || "").trim();
+  const minYear = /^\d{4}-\d{2}-\d{2}$/.test(minDateStr)
+    ? Number(minDateStr.slice(0, 4))
+    : todayYear - 12;
+  const maxYear = /^\d{4}-\d{2}-\d{2}$/.test(maxDateStr)
+    ? Number(maxDateStr.slice(0, 4))
+    : todayYear + 12;
+
+  let viewYear = Math.min(Math.max(selYear, minYear), maxYear);
   let viewMonth = selMonth;
   let openPopover: "month" | "year" | null = null;
 
@@ -193,7 +202,7 @@ export function openDatePicker(inputEl: HTMLInputElement) {
           pop.appendChild(item);
         });
       } else {
-        for (let y = todayYear - 12; y <= todayYear + 12; y++) {
+        for (let y = minYear; y <= maxYear; y++) {
           const item = document.createElement("button");
           item.type = "button";
           item.className = `festos-dp-popover-item ${y === viewYear ? "selected" : ""}`;
@@ -275,22 +284,29 @@ export function openDatePicker(inputEl: HTMLInputElement) {
         cDay = cell - firstWeekday + 1;
       }
 
+      const cellIso = `${cYear}-${pad2(cMonth + 1)}-${pad2(cDay)}`;
+      const isOutOfRange =
+        (Boolean(minDateStr) && cellIso < minDateStr) ||
+        (Boolean(maxDateStr) && cellIso > maxDateStr);
       const isSelected = cYear === selYear && cMonth === selMonth && cDay === selDay;
       const isToday = cYear === todayYear && cMonth === todayMonth && cDay === todayDay;
 
       const btn = document.createElement("button");
       btn.type = "button";
+      btn.disabled = isOutOfRange;
       btn.className = [
         "festos-dp-day",
         isOther ? "other-month" : "",
         isSelected ? "selected" : "",
         isToday ? "today" : "",
+        isOutOfRange ? "opacity-30 pointer-events-none" : "",
       ]
         .filter(Boolean)
         .join(" ");
       btn.textContent = String(cDay);
 
       btn.onclick = () => {
+        if (isOutOfRange) return;
         openPopover = null;
         selYear = cYear;
         selMonth = cMonth;
@@ -303,6 +319,7 @@ export function openDatePicker(inputEl: HTMLInputElement) {
       };
 
       btn.ondblclick = () => {
+        if (isOutOfRange) return;
         selYear = cYear;
         selMonth = cMonth;
         selDay = cDay;

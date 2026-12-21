@@ -353,10 +353,30 @@ export default function TgcisCampusesPage() {
     okMessage?: string
   ) => {
     if (!studentIds.length) return false;
-    const { data: cnt, error } = await supabase.rpc("admin_assign_students_to_campus", {
+    let { data: cnt, error } = await supabase.rpc("admin_assign_students_to_campus", {
       p_campus_id: campusId,
       p_student_ids: studentIds,
     });
+    if (error) {
+      const fb = await campOpsWrite({
+        table: "students",
+        action: "update",
+        ids: studentIds,
+        payload: {
+          assigned_campus_id: campusId,
+          campus_assigned_at: campusId ? new Date().toISOString() : null,
+          campus_assigned_by: campusId ? profile?.id || null : null,
+        },
+        wing: activeWing,
+        token: session?.access_token,
+      });
+      if (!fb.error) {
+        cnt = studentIds.length;
+        error = null;
+      } else {
+        error = fb.error as any;
+      }
+    }
     if (error) {
       setFeedback({ type: "err", text: error.message });
       return false;
