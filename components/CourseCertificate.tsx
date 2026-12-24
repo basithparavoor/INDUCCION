@@ -30,15 +30,15 @@ async function fetchLogoDataUrl(): Promise<string | null> {
   }
 }
 
-async function fetchAcademicSignatureDataUrl(): Promise<string | null> {
+async function fetchPublicImageDataUrl(path: string): Promise<string | null> {
   try {
-    const res = await fetch("/academic-coordinator-sign.png");
+    const res = await fetch(path);
     if (!res.ok) return null;
     const blob = await res.blob();
     return await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onloadend = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error("Signature load failed"));
+      reader.onerror = () => reject(new Error(`Image load failed: ${path}`));
       reader.readAsDataURL(blob);
     });
   } catch {
@@ -192,18 +192,19 @@ export async function exportCourseCertificatesPdf(
   const centerX = pageW / 2; // 148.5mm
 
   const brand = getCampBrand();
-  const [logoUrl, signUrl] = await Promise.all([
+  const [logoUrl, campDirectorSignUrl, signUrl] = await Promise.all([
     loadCampLogoDataUrl(),
-    fetchAcademicSignatureDataUrl(),
+    fetchPublicImageDataUrl("/camp-director-sign.png"),
+    fetchPublicImageDataUrl("/academic-coordinator-sign.png"),
   ]);
   const teamMap = opts?.teamMap || new Map<string, string>();
   const courseTitle =
     opts?.courseTitle?.trim() || `${brand.name} Academic & Leadership Course`;
   const campDates = opts?.campDates?.trim() || brand.fullDateRange;
-  const sigLeftTitle = opts?.signatoryLeftTitle?.trim() || "Camp Director";
-  const sigLeftSub = opts?.signatoryLeftSub?.trim() || brand.name;
-  const sigRightTitle = opts?.signatoryRightTitle?.trim() || "Academic Coordinator";
-  const sigRightSub = opts?.signatoryRightSub?.trim() || "TGCIS";
+  const sigLeftTitle = opts?.signatoryLeftTitle?.trim() || "RABBANI THAIBI";
+  const sigLeftSub = opts?.signatoryLeftSub?.trim() || `Camp Director · ${brand.name}`;
+  const sigRightTitle = opts?.signatoryRightTitle?.trim() || "BASITH ADANY";
+  const sigRightSub = opts?.signatoryRightSub?.trim() || "Academic Coordinator · TGCIS";
   const issueDate = opts?.issueDateText?.trim() || "December 2026";
 
   for (let i = 0; i < students.length; i++) {
@@ -418,6 +419,13 @@ export async function exportCourseCertificatesPdf(
     const sigLineY = 175.5;
 
     // Signature 1 (Left)
+    if (campDirectorSignUrl) {
+      try {
+        doc.addImage(campDirectorSignUrl, "PNG", 34, sigLineY - 15.2, 30, 16.4);
+      } catch {
+        // Ignore signature image error
+      }
+    }
     doc.setDrawColor(18, 61, 53);
     doc.setLineWidth(0.45);
     doc.line(26, sigLineY, 72, sigLineY);
@@ -529,10 +537,10 @@ export function CertificatesModal({
     "INDUCCION 5.0 Academic & Leadership Course"
   );
   const [campDates, setCampDates] = useState("21st – 24th December 2026");
-  const [sigLeftTitle, setSigLeftTitle] = useState("Camp Director");
-  const [sigLeftSub, setSigLeftSub] = useState("INDUCCION 5.0");
-  const [sigRightTitle, setSigRightTitle] = useState("Academic Coordinator");
-  const [sigRightSub, setSigRightSub] = useState("TGCIS");
+  const [sigLeftTitle, setSigLeftTitle] = useState("RABBANI THAIBI");
+  const [sigLeftSub, setSigLeftSub] = useState("Camp Director · INDUCCION 5.0");
+  const [sigRightTitle, setSigRightTitle] = useState("BASITH ADANY");
+  const [sigRightSub, setSigRightSub] = useState("Academic Coordinator · TGCIS");
   const [issueDateText, setIssueDateText] = useState("December 2026");
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -836,7 +844,12 @@ export function CertificatesModal({
 
                 <div className="mt-4 flex flex-wrap items-end justify-between gap-4 pt-4 text-left sm:pr-12">
                   <div className="flex flex-wrap items-end gap-6 text-center text-[11px]">
-                    <div>
+                    <div className="flex flex-col items-center">
+                      <img
+                        src="/camp-director-sign.png"
+                        alt="Camp Director Signature"
+                        className="-mb-1.5 h-9 w-auto object-contain pointer-events-none select-none"
+                      />
                       <div className="w-24 border-b border-[#123d35]" />
                       <div className="mt-1 font-bold uppercase text-[#123d35] text-[10px]">
                         {sigLeftTitle}
