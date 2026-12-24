@@ -204,7 +204,8 @@ export async function exportCourseCertificatesPdf(
   const sigLeftTitle = opts?.signatoryLeftTitle?.trim() || "RABBANI THAIBI";
   const sigLeftSub = opts?.signatoryLeftSub?.trim() || `Camp Director · ${brand.name}`;
   const sigRightTitle = opts?.signatoryRightTitle?.trim() || "BASITH ADANY";
-  const sigRightSub = opts?.signatoryRightSub?.trim() || "Academic Coordinator · TGCIS";
+  const sigRightSub =
+    opts?.signatoryRightSub?.trim() || `Academic Coordinator · ${brand.name}`;
   const issueDate = opts?.issueDateText?.trim() || "December 2026";
 
   for (let i = 0; i < students.length; i++) {
@@ -540,7 +541,9 @@ export function CertificatesModal({
   const [sigLeftTitle, setSigLeftTitle] = useState("RABBANI THAIBI");
   const [sigLeftSub, setSigLeftSub] = useState("Camp Director · INDUCCION 5.0");
   const [sigRightTitle, setSigRightTitle] = useState("BASITH ADANY");
-  const [sigRightSub, setSigRightSub] = useState("Academic Coordinator · TGCIS");
+  const [sigRightSub, setSigRightSub] = useState(
+    "Academic Coordinator · INDUCCION 5.0"
+  );
   const [issueDateText, setIssueDateText] = useState("December 2026");
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
