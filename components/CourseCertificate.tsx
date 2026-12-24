@@ -30,6 +30,22 @@ async function fetchLogoDataUrl(): Promise<string | null> {
   }
 }
 
+async function fetchAcademicSignatureDataUrl(): Promise<string | null> {
+  try {
+    const res = await fetch("/academic-coordinator-sign.png");
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error("Signature load failed"));
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
+
 export function getCertificateCode(student: any): string {
   const reg = getStudentQrCodeValue(student);
   return `CERT-${reg || "STUDENT"}`;
@@ -176,7 +192,10 @@ export async function exportCourseCertificatesPdf(
   const centerX = pageW / 2; // 148.5mm
 
   const brand = getCampBrand();
-  const logoUrl = await loadCampLogoDataUrl();
+  const [logoUrl, signUrl] = await Promise.all([
+    loadCampLogoDataUrl(),
+    fetchAcademicSignatureDataUrl(),
+  ]);
   const teamMap = opts?.teamMap || new Map<string, string>();
   const courseTitle =
     opts?.courseTitle?.trim() || `${brand.name} Academic & Leadership Course`;
@@ -184,8 +203,7 @@ export async function exportCourseCertificatesPdf(
   const sigLeftTitle = opts?.signatoryLeftTitle?.trim() || "Camp Director";
   const sigLeftSub = opts?.signatoryLeftSub?.trim() || brand.name;
   const sigRightTitle = opts?.signatoryRightTitle?.trim() || "Academic Coordinator";
-  const sigRightSub =
-    opts?.signatoryRightSub?.trim() || brand.institution;
+  const sigRightSub = opts?.signatoryRightSub?.trim() || "TGCIS";
   const issueDate = opts?.issueDateText?.trim() || "December 2026";
 
   for (let i = 0; i < students.length; i++) {
@@ -423,6 +441,13 @@ export async function exportCourseCertificatesPdf(
     doc.text(issueDate, 99, sigLineY + 2.8, { align: "center" });
 
     // Signature 2 (Center-Right)
+    if (signUrl) {
+      try {
+        doc.addImage(signUrl, "PNG", 134, sigLineY - 17, 26, 19.8);
+      } catch {
+        // Ignore signature image error
+      }
+    }
     doc.setDrawColor(18, 61, 53);
     doc.setLineWidth(0.45);
     doc.line(124, sigLineY, 170, sigLineY);
@@ -507,7 +532,7 @@ export function CertificatesModal({
   const [sigLeftTitle, setSigLeftTitle] = useState("Camp Director");
   const [sigLeftSub, setSigLeftSub] = useState("INDUCCION 5.0");
   const [sigRightTitle, setSigRightTitle] = useState("Academic Coordinator");
-  const [sigRightSub, setSigRightSub] = useState("Thaiba Garden College");
+  const [sigRightSub, setSigRightSub] = useState("TGCIS");
   const [issueDateText, setIssueDateText] = useState("December 2026");
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -824,7 +849,12 @@ export function CertificatesModal({
                       </div>
                       <div className="text-slate-500">{issueDateText}</div>
                     </div>
-                    <div>
+                    <div className="flex flex-col items-center">
+                      <img
+                        src="/academic-coordinator-sign.png"
+                        alt="Academic Coordinator Signature"
+                        className="-mb-2 h-10 w-auto object-contain pointer-events-none select-none"
+                      />
                       <div className="w-24 border-b border-[#123d35]" />
                       <div className="mt-1 font-bold uppercase text-[#123d35] text-[10px]">
                         {sigRightTitle}
