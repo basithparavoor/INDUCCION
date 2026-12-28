@@ -1886,7 +1886,7 @@ export default function FinalExamsAndVivaPage() {
                     writtenMax: writtenMaxMarks,
                     vivaMax: vivaMaxMarks,
                     subtitle: [
-                      "Passed & Failed Only",
+                      "Passed Only",
                       classFilter === "all"
                         ? "All Classes"
                         : classFilter === "__missing__"
