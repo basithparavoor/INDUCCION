@@ -600,8 +600,8 @@ create policy "staff mark attendance" on public.attendance_records
   );
 
 -- Final Written Exam, Exam Halls, Invigilators, Viva Desks (2 Judges per Desk) & Marks
-alter table public.camps add column if not exists written_exam_max_marks numeric not null default 100;
-alter table public.camps add column if not exists viva_exam_max_marks numeric not null default 50;
+alter table public.camps add column if not exists written_exam_max_marks numeric not null default 75;
+alter table public.camps add column if not exists viva_exam_max_marks numeric not null default 60;
 alter table public.camps add column if not exists written_exam_title text not null default 'Final Written Examination';
 alter table public.camps add column if not exists viva_exam_title text not null default 'Final Viva Voce';
 
@@ -1615,9 +1615,9 @@ begin
         'team_name', t.name,
         'arrived', coalesce(s.arrived, false),
         'written_exam_marks', s.written_exam_marks,
-        'written_exam_max_marks', coalesce(v_camp.written_exam_max_marks, 100),
+        'written_exam_max_marks', coalesce(v_camp.written_exam_max_marks, 75),
         'viva_marks', s.viva_marks,
-        'viva_exam_max_marks', coalesce(v_camp.viva_exam_max_marks, 50),
+        'viva_exam_max_marks', coalesce(v_camp.viva_exam_max_marks, 60),
         'result_published', s.result_published,
         'result_published_at', s.result_published_at,
         'eligibility_status', coalesce(s.eligibility_status, 'pending'),

@@ -6,6 +6,7 @@ import { useAuth } from "@/components/Providers";
 import { recordMatchesCamp, studentMatchesWing } from "@/lib/campWing";
 import { campOpsWrite } from "@/lib/campWrite";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
+import { calcCombinedExamStats } from "@/lib/examBreakdowns";
 import { TablePagination, usePagination } from "@/components/TablePagination";
 import {
   Award,
@@ -466,6 +467,16 @@ export default function TgcisCampusesPage() {
       key: "viva_marks",
       label: "Viva",
       format: (v) => (v !== null && v !== undefined ? String(v) : "—"),
+    },
+    {
+      key: "id",
+      label: "Total (%)",
+      format: (_, r) => {
+        const st = calcCombinedExamStats(r.written_exam_marks, r.viva_marks);
+        return st.totalObtained !== null
+          ? `${st.totalObtained}/${st.totalMax} (${st.percentageText})`
+          : "—";
+      },
     },
     {
       key: "assigned_campus_id",
@@ -979,7 +990,19 @@ export default function TgcisCampusesPage() {
                           {s.team_id ? teamMap.get(s.team_id) || "—" : "—"}
                         </td>
                         <td className="font-mono text-xs">
-                          W:{s.written_exam_marks ?? "—"} · V:{s.viva_marks ?? "—"}
+                          {(() => {
+                            const st = calcCombinedExamStats(s.written_exam_marks, s.viva_marks);
+                            return (
+                              <>
+                                W:{s.written_exam_marks ?? "—"} · V:{s.viva_marks ?? "—"}
+                                {st.percentageText !== "—" && (
+                                  <span className="ml-1.5 font-bold text-forest">
+                                    ({st.percentageText})
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
                         </td>
                         <td className="font-mono text-xs text-slate-600">
                           {s.parent_phone || "—"}
@@ -1282,7 +1305,19 @@ export default function TgcisCampusesPage() {
                         {[s.division, s.zone].filter(Boolean).join(" · ") || "—"}
                       </td>
                       <td className="font-mono text-xs">
-                        W:{s.written_exam_marks ?? "—"} · V:{s.viva_marks ?? "—"}
+                        {(() => {
+                          const st = calcCombinedExamStats(s.written_exam_marks, s.viva_marks);
+                          return (
+                            <>
+                              W:{s.written_exam_marks ?? "—"} · V:{s.viva_marks ?? "—"}
+                              {st.percentageText !== "—" && (
+                                <span className="ml-1.5 font-bold text-forest">
+                                  ({st.percentageText})
+                                </span>
+                              )}
+                            </>
+                          );
+                        })()}
                       </td>
                       <td>
                         <div className="flex flex-wrap gap-1">
@@ -1592,7 +1627,19 @@ export default function TgcisCampusesPage() {
                       </div>
                     </div>
                     <div className="text-right font-mono text-[11px] text-slate-600 shrink-0">
-                      W:{s.written_exam_marks ?? "—"} · V:{s.viva_marks ?? "—"}
+                      {(() => {
+                        const st = calcCombinedExamStats(s.written_exam_marks, s.viva_marks);
+                        return (
+                          <>
+                            W:{s.written_exam_marks ?? "—"} · V:{s.viva_marks ?? "—"}
+                            {st.percentageText !== "—" && (
+                              <span className="ml-1 font-bold text-forest">
+                                ({st.percentageText})
+                              </span>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
                   </label>
                 );

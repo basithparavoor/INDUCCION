@@ -18,6 +18,7 @@ import { studentBelongsToUserScope } from "@/lib/permissions";
 import { recordMatchesCamp, studentMatchesWing } from "@/lib/campWing";
 import { campOpsWrite } from "@/lib/campWrite";
 import { formatDateDmy, formatIstDateTime12h } from "@/lib/dateTime";
+import { calcCombinedExamStats } from "@/lib/examBreakdowns";
 import {
   Upload,
   Download,
@@ -1624,7 +1625,7 @@ export default function Students() {
                     {String(row.eligibility_status || "published").replaceAll("_", " ")}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="grid grid-cols-3 gap-2 text-xs">
                   <div className="rounded-xl border border-[#e3eae6] bg-white px-3 py-2">
                     <span className="block text-[10px] uppercase text-slate-400">Written Exam</span>
                     <span className="font-mono font-bold text-slate-900">
@@ -1635,6 +1636,17 @@ export default function Students() {
                     <span className="block text-[10px] uppercase text-slate-400">Viva Score</span>
                     <span className="font-mono font-bold text-slate-900">
                       {row.viva_marks ?? "—"}
+                    </span>
+                  </div>
+                  <div className="rounded-xl border border-emerald-200 bg-mint-soft px-3 py-2">
+                    <span className="block text-[10px] uppercase text-forest">Total &amp; %</span>
+                    <span className="font-mono font-extrabold text-forest">
+                      {(() => {
+                        const st = calcCombinedExamStats(row.written_exam_marks, row.viva_marks);
+                        return st.totalObtained !== null
+                          ? `${st.totalObtained}/${st.totalMax} (${st.percentageText})`
+                          : "—";
+                      })()}
                     </span>
                   </div>
                 </div>

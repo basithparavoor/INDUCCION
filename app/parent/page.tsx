@@ -7,6 +7,11 @@ import { StudentIdCardPreview } from "@/components/StudentIdCard";
 import { exportCourseCertificatesPdf } from "@/components/CourseCertificate";
 import { formatIstDateTime12h } from "@/lib/dateTime";
 import {
+  VIVA_DEFAULT_MAX,
+  WRITTEN_DEFAULT_MAX,
+  calcCombinedExamStats,
+} from "@/lib/examBreakdowns";
+import {
   Award,
   Bell,
   BedDouble,
@@ -96,19 +101,18 @@ export default function ParentPortalPage() {
     total: 0,
   };
 
-  const totalScore =
-    st?.result_published &&
-    st?.written_exam_marks !== null &&
-    st?.viva_marks !== null
-      ? Number(st.written_exam_marks || 0) + Number(st.viva_marks || 0)
-      : st?.result_published && st?.written_exam_marks !== null
-      ? Number(st.written_exam_marks)
-      : st?.result_published && st?.viva_marks !== null
-      ? Number(st.viva_marks)
-      : null;
-
+  const examStats = st?.result_published
+    ? calcCombinedExamStats(
+        st?.written_exam_marks,
+        st?.viva_marks,
+        Number(st?.written_exam_max_marks || WRITTEN_DEFAULT_MAX),
+        Number(st?.viva_exam_max_marks || VIVA_DEFAULT_MAX)
+      )
+    : null;
+  const totalScore = examStats?.totalObtained ?? null;
   const totalMax =
-    Number(st?.written_exam_max_marks || 0) + Number(st?.viva_exam_max_marks || 0);
+    Number(st?.written_exam_max_marks || WRITTEN_DEFAULT_MAX) +
+    Number(st?.viva_exam_max_marks || VIVA_DEFAULT_MAX);
 
   return (
     <div className="min-h-screen bg-[#f4f7f5]">
@@ -253,7 +257,7 @@ export default function ParentPortalPage() {
                 </div>
 
                 {st.result_published && (
-                  <div className="grid grid-cols-3 gap-3 shrink-0 w-full sm:w-auto">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0 w-full sm:w-auto">
                     <div className="rounded-2xl border border-[#dce4df] bg-white p-3.5 text-center">
                       <div className="text-[10px] font-bold uppercase text-slate-400">
                         Written Exam
@@ -261,7 +265,7 @@ export default function ParentPortalPage() {
                       <div className="mt-1 font-mono text-lg font-extrabold text-slate-900">
                         {st.written_exam_marks ?? "—"}
                         <span className="text-xs font-normal text-slate-400">
-                          /{st.written_exam_max_marks}
+                          /{st.written_exam_max_marks || WRITTEN_DEFAULT_MAX}
                         </span>
                       </div>
                     </div>
@@ -272,7 +276,7 @@ export default function ParentPortalPage() {
                       <div className="mt-1 font-mono text-lg font-extrabold text-slate-900">
                         {st.viva_marks ?? "—"}
                         <span className="text-xs font-normal text-slate-400">
-                          /{st.viva_exam_max_marks}
+                          /{st.viva_exam_max_marks || VIVA_DEFAULT_MAX}
                         </span>
                       </div>
                     </div>
@@ -285,6 +289,14 @@ export default function ParentPortalPage() {
                         <span className="text-xs font-normal text-slate-500">
                           /{totalMax || "—"}
                         </span>
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 text-center">
+                      <div className="text-[10px] font-bold uppercase text-emerald-800">
+                        Total %
+                      </div>
+                      <div className="mt-1 font-mono text-lg font-extrabold text-emerald-900">
+                        {examStats?.percentageText || "—"}
                       </div>
                     </div>
                   </div>

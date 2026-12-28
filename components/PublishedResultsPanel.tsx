@@ -8,6 +8,11 @@ import {
   studentBelongsToUserScope,
 } from "@/lib/permissions";
 import { exportRowsToCsv, exportRowsToPdf, type ExportColumn } from "@/lib/export";
+import {
+  VIVA_DEFAULT_MAX,
+  WRITTEN_DEFAULT_MAX,
+  calcCombinedExamStats,
+} from "@/lib/examBreakdowns";
 import { TablePagination, usePagination } from "./TablePagination";
 import {
   Award,
@@ -174,7 +179,7 @@ export function PublishedResultsPanel({
       label: "Written",
       format: (v, r) =>
         v !== null && v !== undefined
-          ? `${v}/${r.written_exam_max_marks || 100}`
+          ? `${v}/${r.written_exam_max_marks || WRITTEN_DEFAULT_MAX}`
           : "—",
     },
     {
@@ -182,8 +187,23 @@ export function PublishedResultsPanel({
       label: "Viva",
       format: (v, r) =>
         v !== null && v !== undefined
-          ? `${v}/${r.viva_exam_max_marks || 50}`
+          ? `${v}/${r.viva_exam_max_marks || VIVA_DEFAULT_MAX}`
           : "—",
+    },
+    {
+      key: "id",
+      label: "Total (%)",
+      format: (_, r) => {
+        const st = calcCombinedExamStats(
+          r.written_exam_marks,
+          r.viva_marks,
+          r.written_exam_max_marks || WRITTEN_DEFAULT_MAX,
+          r.viva_exam_max_marks || VIVA_DEFAULT_MAX
+        );
+        return st.totalObtained !== null
+          ? `${st.totalObtained}/${st.totalMax} (${st.percentageText})`
+          : "—";
+      },
     },
     {
       key: "eligibility_status",
@@ -374,12 +394,12 @@ export function PublishedResultsPanel({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#f8faf9] p-2.5 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-xl bg-[#f8faf9] p-2.5 text-xs">
                   <div>
                     <span className="block text-[10px] uppercase text-slate-400">Written</span>
                     <span className="font-mono font-bold text-slate-900">
                       {r.written_exam_marks !== null && r.written_exam_marks !== undefined
-                        ? `${r.written_exam_marks}/${r.written_exam_max_marks || 100}`
+                        ? `${r.written_exam_marks}/${r.written_exam_max_marks || WRITTEN_DEFAULT_MAX}`
                         : "—"}
                     </span>
                   </div>
@@ -387,8 +407,24 @@ export function PublishedResultsPanel({
                     <span className="block text-[10px] uppercase text-slate-400">Viva</span>
                     <span className="font-mono font-bold text-slate-900">
                       {r.viva_marks !== null && r.viva_marks !== undefined
-                        ? `${r.viva_marks}/${r.viva_exam_max_marks || 50}`
+                        ? `${r.viva_marks}/${r.viva_exam_max_marks || VIVA_DEFAULT_MAX}`
                         : "—"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[10px] uppercase text-slate-400">Total &amp; %</span>
+                    <span className="font-mono font-extrabold text-forest">
+                      {(() => {
+                        const st = calcCombinedExamStats(
+                          r.written_exam_marks,
+                          r.viva_marks,
+                          r.written_exam_max_marks || WRITTEN_DEFAULT_MAX,
+                          r.viva_exam_max_marks || VIVA_DEFAULT_MAX
+                        );
+                        return st.totalObtained !== null
+                          ? `${st.totalObtained}/${st.totalMax} (${st.percentageText})`
+                          : "—";
+                      })()}
                     </span>
                   </div>
                   <div>
@@ -419,6 +455,7 @@ export function PublishedResultsPanel({
                   <th>Added By</th>
                   <th>Written</th>
                   <th>Viva</th>
+                  <th>Total (%)</th>
                   <th>Eligibility</th>
                   <th>TGCIS Campus</th>
                   <th>Remarks</th>
@@ -451,13 +488,26 @@ export function PublishedResultsPanel({
                     </td>
                     <td className="font-mono text-xs font-bold text-slate-800">
                       {r.written_exam_marks !== null && r.written_exam_marks !== undefined
-                        ? `${r.written_exam_marks}/${r.written_exam_max_marks || 100}`
+                        ? `${r.written_exam_marks}/${r.written_exam_max_marks || WRITTEN_DEFAULT_MAX}`
                         : "—"}
                     </td>
                     <td className="font-mono text-xs font-bold text-slate-800">
                       {r.viva_marks !== null && r.viva_marks !== undefined
-                        ? `${r.viva_marks}/${r.viva_exam_max_marks || 50}`
+                        ? `${r.viva_marks}/${r.viva_exam_max_marks || VIVA_DEFAULT_MAX}`
                         : "—"}
+                    </td>
+                    <td className="font-mono text-xs font-extrabold text-forest">
+                      {(() => {
+                        const st = calcCombinedExamStats(
+                          r.written_exam_marks,
+                          r.viva_marks,
+                          r.written_exam_max_marks || WRITTEN_DEFAULT_MAX,
+                          r.viva_exam_max_marks || VIVA_DEFAULT_MAX
+                        );
+                        return st.totalObtained !== null
+                          ? `${st.totalObtained}/${st.totalMax} (${st.percentageText})`
+                          : "—";
+                      })()}
                     </td>
                     <td>
                       <span
