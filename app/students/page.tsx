@@ -141,10 +141,22 @@ function normalizeGender(val: string): string {
   return v;
 }
 
+const ALLOWED_CLASS_GRADES = [
+  "5TH",
+  "6TH",
+  "7TH",
+  "8TH",
+  "9TH",
+  "OTHER CLASS",
+] as const;
+
 function normalizeGrade(val: string): string {
   const v = val.trim().toUpperCase();
+  if (v === "5" || v === "5TH") return "5TH";
+  if (v === "6" || v === "6TH") return "6TH";
   if (v === "7" || v === "7TH") return "7TH";
   if (v === "8" || v === "8TH") return "8TH";
+  if (v === "9" || v === "9TH") return "9TH";
   if (v === "OTHER" || v === "OTHERS" || v === "OTHER CLASS") return "OTHER CLASS";
   return v;
 }
@@ -661,10 +673,9 @@ export default function Students() {
 
       const hasAllRequired = requiredKeys.every((k) => Boolean(obj[k]));
       const validGender = obj.gender === "MALE" || obj.gender === "FEMALE";
-      const validGrade =
-        obj.class_grade === "7TH" ||
-        obj.class_grade === "8TH" ||
-        obj.class_grade === "OTHER CLASS";
+      const validGrade = (ALLOWED_CLASS_GRADES as readonly string[]).includes(
+        obj.class_grade
+      );
 
       if (!hasAllRequired || !validGender || !validGrade) {
         skipped++;
@@ -1157,11 +1168,7 @@ export default function Students() {
       label: "To Class / Grade",
       type: "select",
       required: true,
-      options: [
-        { value: "7TH", label: "7TH" },
-        { value: "8TH", label: "8TH" },
-        { value: "OTHER CLASS", label: "OTHER CLASS" },
-      ],
+      options: ALLOWED_CLASS_GRADES.map((g) => ({ value: g, label: g })),
     },
     { key: "institution", label: "Current institution", required: true, uppercase: true },
     { key: "parent_name", label: "Parent name", required: true, uppercase: true },
@@ -2625,7 +2632,7 @@ export default function Students() {
                     Required columns: <code className="font-mono">full_name</code>,{" "}
                     <code className="font-mono">dob</code> (YYYY-MM-DD),{" "}
                     <code className="font-mono">gender</code> (MALE/FEMALE),{" "}
-                    <code className="font-mono">class_grade</code> (7TH/8TH/OTHER CLASS),{" "}
+                    <code className="font-mono">class_grade</code> (5TH/6TH/7TH/8TH/9TH/OTHER CLASS),{" "}
                     <code className="font-mono">institution</code>,{" "}
                     <code className="font-mono">parent_name</code>,{" "}
                     <code className="font-mono">parent_phone</code>,{" "}

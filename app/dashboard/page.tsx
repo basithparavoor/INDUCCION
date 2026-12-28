@@ -937,11 +937,14 @@ export default function Dashboard() {
   if (isSubUser) {
     const totalZone = analytics.length;
     const myDirect = analytics.filter((s) => s.registered_by === profile?.id).length;
-    const g7 = analytics.filter((s) => s.class_grade === "7TH").length;
-    const g8 = analytics.filter((s) => s.class_grade === "8TH").length;
-    const gOther = analytics.filter(
-      (s) => s.class_grade && s.class_grade !== "7TH" && s.class_grade !== "8TH"
-    ).length;
+    const gradeSummary = ["5TH", "6TH", "7TH", "8TH", "9TH", "OTHER CLASS"]
+      .map((g) => ({
+        label: g === "OTHER CLASS" ? "Other" : g,
+        count: analytics.filter((s) => s.class_grade === g).length,
+      }))
+      .filter((x) => x.label === "7TH" || x.label === "8TH" || x.count > 0)
+      .map((x) => `${x.label}: ${x.count}`)
+      .join(" · ");
 
     return (
       <div className="space-y-7">
@@ -1011,12 +1014,8 @@ export default function Dashboard() {
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
               Class Breakdown
             </div>
-            <div className="mt-3 text-2xl font-extrabold text-slate-900">
-              {loading
-                ? "—"
-                : gOther > 0
-                ? `7TH: ${g7} · 8TH: ${g8} · Other: ${gOther}`
-                : `7TH: ${g7} · 8TH: ${g8}`}
+            <div className="mt-3 text-xl font-extrabold text-slate-900">
+              {loading ? "—" : gradeSummary}
             </div>
             <div className="mt-2 text-xs text-slate-400">By target grade</div>
           </div>
@@ -1125,11 +1124,14 @@ export default function Dashboard() {
   // 3. HR ASSISTANT & JOINT DIRECTOR ANALYTICS DASHBOARD
   // =========================================================================
   if (isExecAnalytics) {
-    const g7 = subUsers.filter((s) => s.class_grade === "7TH").length;
-    const g8 = subUsers.filter((s) => s.class_grade === "8TH").length;
-    const gOther = subUsers.filter(
-      (s) => s.class_grade && s.class_grade !== "7TH" && s.class_grade !== "8TH"
-    ).length;
+    const execGradeSummary = ["5TH", "6TH", "7TH", "8TH", "9TH", "OTHER CLASS"]
+      .map((g) => ({
+        label: g === "OTHER CLASS" ? "Other" : g,
+        count: subUsers.filter((s) => s.class_grade === g).length,
+      }))
+      .filter((x) => x.label === "7TH" || x.label === "8TH" || x.count > 0)
+      .map((x) => `${x.label}: ${x.count}`)
+      .join(" · ");
     const male = subUsers.filter((s) => s.gender === "MALE").length;
     const female = subUsers.filter((s) => s.gender === "FEMALE").length;
 
@@ -1188,10 +1190,7 @@ export default function Dashboard() {
             {
               label: "Total Registrations",
               value: execMetrics.totalRegistrations,
-              note:
-                gOther > 0
-                  ? `7TH: ${g7} · 8TH: ${g8} · Other: ${gOther}`
-                  : `7TH: ${g7} · 8TH: ${g8}`,
+              note: execGradeSummary,
               icon: Users,
               accent: "bg-emerald-50 text-forest border-emerald-100",
             },
