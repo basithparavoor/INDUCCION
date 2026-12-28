@@ -330,6 +330,7 @@ export default function FinalExamsAndVivaPage() {
               .maybeSingle(),
         token
           ? fetch(`/api/exams/mark-breakdowns?wing=${activeWing}`, {
+              cache: "no-store",
               headers: { Authorization: `Bearer ${token}` },
             })
               .then((r) => (r.ok ? r.json() : null))
@@ -721,6 +722,44 @@ export default function FinalExamsAndVivaPage() {
     }
   };
 
+  const updateWrittenTotalDirect = (studentId: string, value: string) => {
+    setWrittenDrafts((prev) => {
+      const cur = prev[studentId] || {
+        marks: "",
+        sections: toStringBreakdown(undefined, WRITTEN_SECTIONS),
+        remarks: "",
+        passStatus: "pending",
+      };
+      return {
+        ...prev,
+        [studentId]: {
+          ...cur,
+          marks: value,
+          sections: toStringBreakdown(undefined, WRITTEN_SECTIONS),
+        },
+      };
+    });
+  };
+
+  const updateVivaTotalDirect = (studentId: string, value: string) => {
+    setVivaDrafts((prev) => {
+      const cur = prev[studentId] || {
+        total: "",
+        subjects: toStringBreakdown(undefined, VIVA_SUBJECTS),
+        remarks: "",
+        passStatus: "pending",
+      };
+      return {
+        ...prev,
+        [studentId]: {
+          ...cur,
+          total: value,
+          subjects: toStringBreakdown(undefined, VIVA_SUBJECTS),
+        },
+      };
+    });
+  };
+
   const updateWrittenSection = (studentId: string, secKey: string, value: string) => {
     setWrittenDrafts((prev) => {
       const cur = prev[studentId] || {
@@ -829,6 +868,7 @@ export default function FinalExamsAndVivaPage() {
 
     const passStatus = wDraft.passStatus || "pending";
     setSavingStudentId(st.id);
+    const token = await getAccessToken();
 
     let { error } = await supabase.rpc("save_written_exam_marks", {
       p_student_id: st.id,
@@ -849,7 +889,7 @@ export default function FinalExamsAndVivaPage() {
           written_exam_graded_by: profile?.id || null,
         },
         wing: activeWing,
-        token: authSession?.access_token,
+        token,
       });
       error = fb.error as any;
     }
@@ -877,35 +917,32 @@ export default function FinalExamsAndVivaPage() {
             viva_graded_by: profile?.id || null,
           },
           wing: activeWing,
-          token: authSession?.access_token,
+          token,
         });
         vErr = fbV.error as any;
       }
       if (vErr) error = vErr;
     }
 
-    if (!error) {
-      const token = await getAccessToken();
-      if (token) {
-        const bdRes = await fetch("/api/exams/mark-breakdowns", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            wing: activeWing,
-            studentId: st.id,
-            mode: "both",
-            written: parseBreakdownStrings(wDraft.sections, WRITTEN_SECTIONS) || null,
-            viva: parseBreakdownStrings(vDraft.subjects, VIVA_SUBJECTS) || null,
-          }),
-        })
-          .then((r) => r.json())
-          .catch(() => null);
-        if (bdRes?.error) {
-          error = { message: bdRes.error } as any;
-        }
+    if (!error && token) {
+      const bdRes = await fetch("/api/exams/mark-breakdowns", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          wing: activeWing,
+          studentId: st.id,
+          mode: "both",
+          written: parseBreakdownStrings(wDraft.sections, WRITTEN_SECTIONS) || null,
+          viva: parseBreakdownStrings(vDraft.subjects, VIVA_SUBJECTS) || null,
+        }),
+      })
+        .then((r) => r.json())
+        .catch(() => null);
+      if (bdRes?.error) {
+        error = { message: bdRes.error } as any;
       }
     }
 
@@ -953,6 +990,7 @@ export default function FinalExamsAndVivaPage() {
       return;
     }
     setSavingStudentId(st.id);
+    const token = await getAccessToken();
     let { error } = await supabase.rpc("save_viva_marks", {
       p_student_id: st.id,
       p_judge1_marks: vivaVal,
@@ -975,31 +1013,28 @@ export default function FinalExamsAndVivaPage() {
           viva_graded_by: profile?.id || null,
         },
         wing: activeWing,
-        token: authSession?.access_token,
+        token,
       });
       error = fb.error as any;
     }
-    if (!error) {
-      const token = await getAccessToken();
-      if (token) {
-        const bdRes = await fetch("/api/exams/mark-breakdowns", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            wing: activeWing,
-            studentId: st.id,
-            mode: "viva",
-            viva: parseBreakdownStrings(d.subjects, VIVA_SUBJECTS) || null,
-          }),
-        })
-          .then((r) => r.json())
-          .catch(() => null);
-        if (bdRes?.error) {
-          error = { message: bdRes.error } as any;
-        }
+    if (!error && token) {
+      const bdRes = await fetch("/api/exams/mark-breakdowns", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          wing: activeWing,
+          studentId: st.id,
+          mode: "viva",
+          viva: parseBreakdownStrings(d.subjects, VIVA_SUBJECTS) || null,
+        }),
+      })
+        .then((r) => r.json())
+        .catch(() => null);
+      if (bdRes?.error) {
+        error = { message: bdRes.error } as any;
       }
     }
     setSavingStudentId(null);
@@ -2295,12 +2330,7 @@ export default function FinalExamsAndVivaPage() {
                           placeholder={`/${writtenMaxMarks}`}
                           className="input mt-0.5 py-1.5 text-xs font-mono font-bold"
                           value={draft.marks}
-                          onChange={(e) =>
-                            setWrittenDrafts((prev) => ({
-                              ...prev,
-                              [s.id]: { ...draft, marks: e.target.value },
-                            }))
-                          }
+                          onChange={(e) => updateWrittenTotalDirect(s.id, e.target.value)}
                         />
                       </label>
                       <label className="text-[10px] font-semibold text-slate-600">
@@ -2313,12 +2343,7 @@ export default function FinalExamsAndVivaPage() {
                           placeholder={`/${vivaMaxMarks}`}
                           className="input mt-0.5 py-1.5 text-xs font-mono font-bold"
                           value={vDraft.total}
-                          onChange={(e) =>
-                            setVivaDrafts((prev) => ({
-                              ...prev,
-                              [s.id]: { ...vDraft, total: e.target.value },
-                            }))
-                          }
+                          onChange={(e) => updateVivaTotalDirect(s.id, e.target.value)}
                         />
                       </label>
                     </div>
@@ -2478,12 +2503,7 @@ export default function FinalExamsAndVivaPage() {
                                 className="input w-20 py-1.5 text-xs font-mono font-bold"
                                 placeholder="0"
                                 value={draft.marks}
-                                onChange={(e) =>
-                                  setWrittenDrafts((prev) => ({
-                                    ...prev,
-                                    [s.id]: { ...draft, marks: e.target.value },
-                                  }))
-                                }
+                                onChange={(e) => updateWrittenTotalDirect(s.id, e.target.value)}
                               />
                               <input
                                 className="input w-24 py-1.5 text-xs"
@@ -2507,12 +2527,7 @@ export default function FinalExamsAndVivaPage() {
                               className="input w-20 py-1.5 text-xs font-mono font-bold"
                               placeholder="0"
                               value={vDraft.total}
-                              onChange={(e) =>
-                                setVivaDrafts((prev) => ({
-                                  ...prev,
-                                  [s.id]: { ...vDraft, total: e.target.value },
-                                }))
-                              }
+                              onChange={(e) => updateVivaTotalDirect(s.id, e.target.value)}
                             />
                           </td>
                           <td className="font-mono font-extrabold text-forest">
@@ -3726,12 +3741,7 @@ export default function FinalExamsAndVivaPage() {
                             className="input w-20 py-1 px-2 text-xs font-mono font-bold"
                             placeholder="0"
                             value={d.total}
-                            onChange={(e) =>
-                              setVivaDrafts((prev) => ({
-                                ...prev,
-                                [s.id]: { ...d, total: e.target.value },
-                              }))
-                            }
+                            onChange={(e) => updateVivaTotalDirect(s.id, e.target.value)}
                           />
                         </div>
                       </div>
