@@ -40,6 +40,7 @@ import {
   computeStudentRanks,
   describeExamSort,
   exportCallListPdf,
+  exportParentsResultListPdf,
   extractClassOptions,
   formatBreakdownSummary,
   formatPercentageText,
@@ -1902,6 +1903,28 @@ export default function FinalExamsAndVivaPage() {
                 className="btn-secondary"
               >
                 <Phone size={15} /> Call List PDF
+              </button>
+              <button
+                type="button"
+                disabled={!filteredStudents.length}
+                onClick={async () => {
+                  const res = await exportParentsResultListPdf(filteredStudents, {
+                    subtitle: [
+                      "Passed Candidates · Parents Group Share List",
+                      classFilter === "all"
+                        ? "All Classes"
+                        : classFilter === "__missing__"
+                        ? "Class: Unassigned"
+                        : `Class: ${classFilter}`,
+                    ].join(" · "),
+                  });
+                  if (!res.ok) {
+                    setFeedback({ type: "err", text: res.reason });
+                  }
+                }}
+                className="btn-secondary"
+              >
+                <Award size={15} /> Parents Result PDF
               </button>
             </>
           )}

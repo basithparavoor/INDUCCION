@@ -25,6 +25,7 @@ import {
   compareStudentsByExamSort,
   computeStudentRanks,
   exportCallListPdf,
+  exportParentsResultListPdf,
 } from "@/lib/examBreakdowns";
 import {
   Upload,
@@ -2113,6 +2114,21 @@ export default function Students() {
                 >
                   <Phone size={15} />
                   Call List PDF
+                </button>
+                <button
+                  type="button"
+                  disabled={!filteredRows.length}
+                  onClick={async () => {
+                    const list = selectedRows.length ? selectedRows : filteredRows;
+                    const res = await exportParentsResultListPdf(list);
+                    if (!res.ok) {
+                      setOpMsg({ type: "err", text: res.reason });
+                    }
+                  }}
+                  className="btn-secondary"
+                >
+                  <FileText size={15} />
+                  Parents Result PDF
                 </button>
                 <button
                   type="button"

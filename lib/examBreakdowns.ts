@@ -538,3 +538,63 @@ export async function exportCallListPdf(
 
   return { ok: true, count: rows.length };
 }
+
+export async function exportParentsResultListPdf(
+  students: any[],
+  opts?: {
+    subtitle?: string;
+    filename?: string;
+  }
+): Promise<{ ok: true; count: number } | { ok: false; reason: string }> {
+  const passedDirect = students.filter(
+    (s) => String(s.final_pass_status || "").toLowerCase() === "passed"
+  );
+  const targets = passedDirect.length
+    ? passedDirect
+    : students.filter(
+        (s) =>
+          Boolean(s.result_published) &&
+          String(s.eligibility_status || "").toLowerCase() === "eligible"
+      );
+
+  if (!targets.length) {
+    return {
+      ok: false,
+      reason: "No Passed students found in the current list.",
+    };
+  }
+
+  const cols: ExportColumn[] = [
+    { key: "sl", label: "Sl." },
+    { key: "registration_no", label: "Reg ID" },
+    { key: "full_name", label: "Student Name" },
+    { key: "class_grade", label: "Class" },
+    { key: "location", label: "Division / Zone" },
+    { key: "result", label: "Result" },
+  ];
+
+  const rows = targets.map((s, idx) => ({
+    sl: String(idx + 1),
+    registration_no: s.registration_no ? String(s.registration_no).toUpperCase() : "—",
+    full_name: String(s.full_name || "—").toUpperCase(),
+    class_grade: s.class_grade ? String(s.class_grade).toUpperCase() : "—",
+    location:
+      [s.division, s.zone]
+        .filter(Boolean)
+        .map((x) => String(x).toUpperCase())
+        .join(" · ") || "—",
+    result: "PASSED",
+  }));
+
+  await exportRowsToPdf(rows, cols, {
+    title: "Official Camp Result List",
+    subtitle:
+      opts?.subtitle ||
+      "Selected / Passed Candidates · Parents Group Share List",
+    filename:
+      opts?.filename ||
+      `induccion-parents-result-list-${new Date().toISOString().slice(0, 10)}.pdf`,
+  });
+
+  return { ok: true, count: rows.length };
+}
