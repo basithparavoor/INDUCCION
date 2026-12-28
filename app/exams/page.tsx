@@ -39,6 +39,7 @@ import {
   compareStudentsByExamSort,
   computeStudentRanks,
   describeExamSort,
+  exportCallListPdf,
   extractClassOptions,
   formatBreakdownSummary,
   formatPercentageText,
@@ -80,6 +81,7 @@ import {
   LayoutGrid,
   ArrowLeftRight,
   ArrowUpDown,
+  Phone,
   Sparkles,
   Wand2,
 } from "lucide-react";
@@ -1875,6 +1877,31 @@ export default function FinalExamsAndVivaPage() {
                 className="btn-secondary"
               >
                 <FileText size={15} /> {sortField === "rank" ? "Rank List PDF" : "Results PDF"}
+              </button>
+              <button
+                type="button"
+                disabled={!filteredStudents.length}
+                onClick={async () => {
+                  const res = await exportCallListPdf(filteredStudents, {
+                    writtenMax: writtenMaxMarks,
+                    vivaMax: vivaMaxMarks,
+                    subtitle: [
+                      "Passed & Failed Only",
+                      classFilter === "all"
+                        ? "All Classes"
+                        : classFilter === "__missing__"
+                        ? "Class: Unassigned"
+                        : `Class: ${classFilter}`,
+                      `Order: ${describeExamSort(sortField, sortDir)}`,
+                    ].join(" · "),
+                  });
+                  if (!res.ok) {
+                    setFeedback({ type: "err", text: res.reason });
+                  }
+                }}
+                className="btn-secondary"
+              >
+                <Phone size={15} /> Call List PDF
               </button>
             </>
           )}

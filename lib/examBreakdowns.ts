@@ -1,3 +1,5 @@
+import { exportRowsToPdf, type ExportColumn } from "@/lib/export";
+
 export const VIVA_SUBJECTS = [
   { key: "urdu", label: "Urdu", shortLabel: "Urdu", max: 10 },
   { key: "bangla", label: "Bangla", shortLabel: "Bangla", max: 10 },
@@ -485,4 +487,75 @@ export function describeExamSort(field: StudentExamSortField, dir: SortDirection
     case "name":
       return asc ? "Name (A -> Z)" : "Name (Z -> A)";
   }
+}
+
+export async function exportCallListPdf(
+  students: any[],
+  opts?: {
+    writtenMax?: number;
+    vivaMax?: number;
+    subtitle?: string;
+    filename?: string;
+  }
+): Promise<{ ok: true; count: number } | { ok: false; reason: string }> {
+  const wMax = opts?.writtenMax || WRITTEN_DEFAULT_MAX;
+  const vMax = opts?.vivaMax || VIVA_DEFAULT_MAX;
+
+  const targets = students.filter((s) => {
+    const st = String(s.final_pass_status || "").toLowerCase();
+    return st === "passed" || st === "failed";
+  });
+
+  if (!targets.length) {
+    return {
+      ok: false,
+      reason: "No Passed or Failed students found in the current list.",
+    };
+  }
+
+  const cols: ExportColumn[] = [
+    { key: "full_name", label: "Student Name" },
+    { key: "class_grade", label: "Class" },
+    { key: "parent_name", label: "Parent Name" },
+    { key: "mobiles", label: "Mobile Numbers" },
+    { key: "total_and_pct", label: `Total Mark (/${wMax + vMax}) & %` },
+    { key: "status", label: "Status" },
+  ];
+
+  const rows = targets.map((s) => {
+    const stats = calcCombinedExamStats(
+      s.written_exam_marks,
+      s.viva_marks,
+      wMax,
+      vMax
+    );
+    const p1 = String(s.parent_phone || "").trim();
+    const p2 = String(s.emergency_phone || "").trim();
+    const mobiles = [p1, p2 && p2 !== p1 ? p2 : null]
+      .filter(Boolean)
+      .join(" / ");
+    return {
+      full_name: String(s.full_name || "—").toUpperCase(),
+      class_grade: s.class_grade ? String(s.class_grade).toUpperCase() : "—",
+      parent_name: s.parent_name ? String(s.parent_name).toUpperCase() : "—",
+      mobiles: mobiles || "—",
+      total_and_pct:
+        stats.totalObtained !== null
+          ? `${stats.totalObtained}/${stats.totalMax} (${stats.percentageText})`
+          : "—",
+      status: String(s.final_pass_status || "").toUpperCase(),
+    };
+  });
+
+  await exportRowsToPdf(rows, cols, {
+    title: "Student Call List (Passed & Failed)",
+    subtitle:
+      opts?.subtitle ||
+      "Passed & Failed Students · Parent Contact & Result Summary",
+    filename:
+      opts?.filename ||
+      `induccion-call-list-${new Date().toISOString().slice(0, 10)}.pdf`,
+  });
+
+  return { ok: true, count: rows.length };
 }

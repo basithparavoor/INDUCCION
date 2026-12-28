@@ -24,6 +24,7 @@ import {
   calcCombinedExamStats,
   compareStudentsByExamSort,
   computeStudentRanks,
+  exportCallListPdf,
 } from "@/lib/examBreakdowns";
 import {
   Upload,
@@ -45,6 +46,7 @@ import {
   Send,
   Trash2,
   Building2,
+  Phone,
 } from "lucide-react";
 
 function calcAge(dob: string | null | undefined): string {
@@ -1955,117 +1957,8 @@ export default function Students() {
           ).length;
           const arrivedCnt = filteredRows.filter((r) => Boolean(r.arrived)).length;
           const publishedCnt = filteredRows.filter((r) => Boolean(r.result_published)).length;
-          const enrichStudentRowsWithRank = (
-    filteredRows: any[],
-    allScopedRows: any[],
-    fVals: Record<string, string>
-  ) => {
-    const classSel = fVals?.class_grade;
-    const rankPool = allScopedRows.filter((s) => {
-      if (s.archived) return false;
-      if (!isCentralAdmin && !s.result_published) return false;
-      if (classSel && classSel !== "all") {
-        const c = String(s.class_grade || "").trim();
-        if (classSel === "__missing__") return !c;
-        return c.toLowerCase() === classSel.trim().toLowerCase();
-      }
-      return true;
-    });
-    const rankMap = computeStudentRanks(rankPool);
-    return filteredRows.map((r) => {
-      const canShowScores = isCentralAdmin || Boolean(r.result_published);
-      const stats = canShowScores
-        ? calcCombinedExamStats(r.written_exam_marks, r.viva_marks)
-        : null;
-      return {
-        ...r,
-        _exam_rank: canShowScores ? rankMap.get(String(r.id)) ?? null : null,
-        _exam_total: stats?.totalObtained ?? null,
-        _exam_pct: stats?.percentageText ?? "—",
-        _rankMap: rankMap,
-      };
-    });
-  };
 
-  const studentSortOptions: ModuleSortOption[] = [
-    {
-      key: "default",
-      label: "Newest Added",
-      defaultDir: "desc",
-      compare: (a, b, dir) => {
-        const da = new Date(a.created_at || 0).getTime();
-        const db = new Date(b.created_at || 0).getTime();
-        return dir === "asc" ? da - db : db - da;
-      },
-    },
-    {
-      key: "rank",
-      label: "Rank",
-      defaultDir: "asc",
-      compare: (a, b, dir) =>
-        compareStudentsByExamSort(
-          a,
-          b,
-          "rank",
-          dir,
-          a._rankMap || new Map<string, number>()
-        ),
-    },
-    {
-      key: "total",
-      label: "Total Marks",
-      defaultDir: "desc",
-      compare: (a, b, dir) =>
-        compareStudentsByExamSort(
-          a,
-          b,
-          "total",
-          dir,
-          a._rankMap || new Map<string, number>()
-        ),
-    },
-    {
-      key: "class",
-      label: "Class",
-      defaultDir: "asc",
-      compare: (a, b, dir) =>
-        compareStudentsByExamSort(
-          a,
-          b,
-          "class",
-          dir,
-          a._rankMap || new Map<string, number>()
-        ),
-    },
-    {
-      key: "name",
-      label: "Student Name",
-      defaultDir: "asc",
-      compare: (a, b, dir) =>
-        compareStudentsByExamSort(
-          a,
-          b,
-          "name",
-          dir,
-          a._rankMap || new Map<string, number>()
-        ),
-    },
-    {
-      key: "reg",
-      label: "Reg ID",
-      defaultDir: "asc",
-      compare: (a, b, dir) =>
-        compareStudentsByExamSort(
-          a,
-          b,
-          "reg",
-          dir,
-          a._rankMap || new Map<string, number>()
-        ),
-    },
-  ];
-
-  return (
+          return (
             <div className="space-y-2 border-b border-[#e8eeea] bg-[#fafcfb] px-5 py-3">
               {opMsg && (
                 <div
@@ -2205,20 +2098,37 @@ export default function Students() {
               ID Cards ({selectedRows.length || filteredRows.length})
             </button>
             {isCentralAdmin && (
-              <button
-                type="button"
-                disabled={!filteredRows.length}
-                onClick={() =>
-                  setCertModalData({
-                    filtered: filteredRows,
-                    selected: selectedRows,
-                  })
-                }
-                className="btn-secondary"
-              >
-                <Award size={15} />
-                Certificates ({selectedRows.length || filteredRows.length})
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={!filteredRows.length}
+                  onClick={async () => {
+                    const list = selectedRows.length ? selectedRows : filteredRows;
+                    const res = await exportCallListPdf(list);
+                    if (!res.ok) {
+                      setOpMsg({ type: "err", text: res.reason });
+                    }
+                  }}
+                  className="btn-secondary"
+                >
+                  <Phone size={15} />
+                  Call List PDF
+                </button>
+                <button
+                  type="button"
+                  disabled={!filteredRows.length}
+                  onClick={() =>
+                    setCertModalData({
+                      filtered: filteredRows,
+                      selected: selectedRows,
+                    })
+                  }
+                  className="btn-secondary"
+                >
+                  <Award size={15} />
+                  Certificates ({selectedRows.length || filteredRows.length})
+                </button>
+              </>
             )}
           </>
         )}
