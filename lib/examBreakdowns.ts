@@ -574,26 +574,30 @@ export async function exportParentsResultListPdf(
     { key: "result", label: "Result" },
   ];
 
-  const rows = targets.map((s, idx) => {
+  const resolveResult = (s: any): "PASSED" | "FAILED" => {
     const st = String(s.final_pass_status || "").toLowerCase();
-    const resultLabel =
-      st === "passed"
-        ? "PASSED"
-        : st === "failed"
-        ? "FAILED"
-        : String(s.eligibility_status || "").toLowerCase() === "eligible"
-        ? "PASSED"
-        : "FAILED";
-    return {
-      sl: String(idx + 1),
-      registration_no: s.registration_no
-        ? String(s.registration_no).toUpperCase()
-        : "—",
-      full_name: String(s.full_name || "—").toUpperCase(),
-      class_grade: s.class_grade ? String(s.class_grade).toUpperCase() : "—",
-      result: resultLabel,
-    };
+    if (st === "passed") return "PASSED";
+    if (st === "failed") return "FAILED";
+    return String(s.eligibility_status || "").toLowerCase() === "eligible"
+      ? "PASSED"
+      : "FAILED";
+  };
+
+  const ordered = [...targets].sort((a, b) => {
+    const ra = resolveResult(a) === "PASSED" ? 0 : 1;
+    const rb = resolveResult(b) === "PASSED" ? 0 : 1;
+    return ra - rb;
   });
+
+  const rows = ordered.map((s, idx) => ({
+    sl: String(idx + 1),
+    registration_no: s.registration_no
+      ? String(s.registration_no).toUpperCase()
+      : "—",
+    full_name: String(s.full_name || "—").toUpperCase(),
+    class_grade: s.class_grade ? String(s.class_grade).toUpperCase() : "—",
+    result: resolveResult(s),
+  }));
 
   await exportRowsToPdf(rows, cols, {
     title: "Official Camp Result List",
