@@ -179,16 +179,14 @@ export default function FinalExamsAndVivaPage() {
   >({});
   const [savingStudentId, setSavingStudentId] = useState<string | null>(null);
 
-  // Viva Desk Drafts
+  // Viva Desk Drafts (unified single score per student)
   const [selectedDeskId, setSelectedDeskId] = useState<string>("all");
   const [vivaDrafts, setVivaDrafts] = useState<
     Record<
       string,
       {
-        j1: string;
-        j1Subjects: StringBreakdown;
-        j2: string;
-        j2Subjects: StringBreakdown;
+        total: string;
+        subjects: StringBreakdown;
         remarks: string;
         passStatus: string;
       }
@@ -415,16 +413,16 @@ export default function FinalExamsAndVivaPage() {
     const vDrafts: Record<
       string,
       {
-        j1: string;
-        j1Subjects: StringBreakdown;
-        j2: string;
-        j2Subjects: StringBreakdown;
+        total: string;
+        subjects: StringBreakdown;
         remarks: string;
         passStatus: string;
       }
     > = {};
     stList.forEach((s: any) => {
       const bd = loadedBreakdowns[s.id];
+      const vivaScore =
+        s.viva_marks ?? s.viva_judge1_marks ?? s.viva_judge2_marks ?? null;
       wDrafts[s.id] = {
         marks:
           s.written_exam_marks !== null && s.written_exam_marks !== undefined
@@ -435,16 +433,9 @@ export default function FinalExamsAndVivaPage() {
         passStatus: s.final_pass_status || "pending",
       };
       vDrafts[s.id] = {
-        j1:
-          s.viva_judge1_marks !== null && s.viva_judge1_marks !== undefined
-            ? String(s.viva_judge1_marks)
-            : "",
-        j1Subjects: toStringBreakdown(bd?.viva_j1, VIVA_SUBJECTS),
-        j2:
-          s.viva_judge2_marks !== null && s.viva_judge2_marks !== undefined
-            ? String(s.viva_judge2_marks)
-            : "",
-        j2Subjects: toStringBreakdown(bd?.viva_j2, VIVA_SUBJECTS),
+        total:
+          vivaScore !== null && vivaScore !== undefined ? String(vivaScore) : "",
+        subjects: toStringBreakdown(bd?.viva || bd?.viva_j1, VIVA_SUBJECTS),
         remarks: s.viva_remarks || "",
         passStatus: s.final_pass_status || "pending",
       };
@@ -695,69 +686,219 @@ export default function FinalExamsAndVivaPage() {
 
   const updateVivaSubject = (
     studentId: string,
-    judge: "j1" | "j2",
     subjKey: string,
     value: string
   ) => {
     setVivaDrafts((prev) => {
       const cur = prev[studentId] || {
-        j1: "",
-        j1Subjects: toStringBreakdown(undefined, VIVA_SUBJECTS),
-        j2: "",
-        j2Subjects: toStringBreakdown(undefined, VIVA_SUBJECTS),
+        total: "",
+        subjects: toStringBreakdown(undefined, VIVA_SUBJECTS),
         remarks: "",
         passStatus: "pending",
       };
-      if (judge === "j1") {
-        const nextSubjects = { ...cur.j1Subjects, [subjKey]: value };
-        const { hasAny, total } = sumStringBreakdown(nextSubjects, VIVA_SUBJECTS);
-        return {
-          ...prev,
-          [studentId]: {
-            ...cur,
-            j1Subjects: nextSubjects,
-            j1: hasAny ? String(total) : "",
-          },
-        };
-      }
-      const nextSubjects = { ...cur.j2Subjects, [subjKey]: value };
+      const nextSubjects = { ...cur.subjects, [subjKey]: value };
       const { hasAny, total } = sumStringBreakdown(nextSubjects, VIVA_SUBJECTS);
       return {
         ...prev,
         [studentId]: {
           ...cur,
-          j2Subjects: nextSubjects,
-          j2: hasAny ? String(total) : "",
+          subjects: nextSubjects,
+          total: hasAny ? String(total) : "",
         },
       };
     });
   };
 
-  // Save Written Exam Mark (with optional Section A-G auto-sum)
-  const saveWrittenMark = async (st: any) => {
-    const d = writtenDrafts[st.id];
-    if (!d) return;
-    const secErr = validateStringBreakdown(d.sections, WRITTEN_SECTIONS);
+  // Save both Written & Viva marks together from Admin Final Exams tab
+  const saveAdminStudentMarks = async (st: any) => {
+    const wDraft = writtenDrafts[st.id] || {
+      marks: "",
+      sections: toStringBreakdown(undefined, WRITTEN_SECTIONS),
+      remarks: "",
+      passStatus: st.final_pass_status || "pending",
+    };
+    const vDraft = vivaDrafts[st.id] || {
+      total: "",
+      subjects: toStringBreakdown(undefined, VIVA_SUBJECTS),
+      remarks: "",
+      passStatus: st.final_pass_status || "pending",
+    };
+
+    const secErr = validateStringBreakdown(wDraft.sections, WRITTEN_SECTIONS);
     if (secErr) {
       setFeedback({ type: "err", text: secErr });
       return;
     }
-    const { hasAny: hasSec, total: secTotal } = sumStringBreakdown(
-      d.sections,
-      WRITTEN_SECTIONS
-    );
-    const val = hasSec ? secTotal : d.marks.trim() === "" ? null : Number(d.marks);
-    if (val !== null && (Number.isNaN(val) || val < 0 || val > writtenMaxMarks)) {
+    const vivaErr = validateStringBreakdown(vDraft.subjects, VIVA_SUBJECTS);
+    if (vivaErr) {
+      setFeedback({ type: "err", text: `Viva: ${vivaErr}` });
+      return;
+    }
+
+    const wSum = sumStringBreakdown(wDraft.sections, WRITTEN_SECTIONS);
+    const writtenVal = wSum.hasAny
+      ? wSum.total
+      : wDraft.marks.trim() === ""
+      ? null
+      : Number(wDraft.marks);
+    if (
+      writtenVal !== null &&
+      (Number.isNaN(writtenVal) || writtenVal < 0 || writtenVal > writtenMaxMarks)
+    ) {
       setFeedback({
         type: "err",
         text: `Written mark must be between 0 and ${writtenMaxMarks}.`,
       });
       return;
     }
+
+    const vSum = sumStringBreakdown(vDraft.subjects, VIVA_SUBJECTS);
+    const vivaVal = vSum.hasAny
+      ? vSum.total
+      : vDraft.total.trim() === ""
+      ? null
+      : Number(vDraft.total);
+    if (
+      vivaVal !== null &&
+      (Number.isNaN(vivaVal) || vivaVal < 0 || vivaVal > vivaMaxMarks)
+    ) {
+      setFeedback({
+        type: "err",
+        text: `Viva mark must be between 0 and ${vivaMaxMarks}.`,
+      });
+      return;
+    }
+
+    const passStatus = wDraft.passStatus || "pending";
     setSavingStudentId(st.id);
+
     let { error } = await supabase.rpc("save_written_exam_marks", {
       p_student_id: st.id,
-      p_marks: val,
+      p_marks: writtenVal,
+      p_remarks: wDraft.remarks.trim() || null,
+      p_pass_status: passStatus,
+    });
+    if (error) {
+      const fb = await campOpsWrite({
+        table: "students",
+        action: "update",
+        id: st.id,
+        payload: {
+          written_exam_marks: writtenVal,
+          written_exam_remarks: wDraft.remarks.trim() || null,
+          final_pass_status: passStatus,
+          written_exam_graded_at: new Date().toISOString(),
+          written_exam_graded_by: profile?.id || null,
+        },
+        wing: activeWing,
+        token: authSession?.access_token,
+      });
+      error = fb.error as any;
+    }
+
+    if (!error) {
+      let { error: vErr } = await supabase.rpc("save_viva_marks", {
+        p_student_id: st.id,
+        p_judge1_marks: vivaVal,
+        p_judge2_marks: null,
+        p_remarks: vDraft.remarks.trim() || null,
+        p_pass_status: passStatus,
+      });
+      if (vErr) {
+        const fbV = await campOpsWrite({
+          table: "students",
+          action: "update",
+          id: st.id,
+          payload: {
+            viva_judge1_marks: vivaVal,
+            viva_judge2_marks: null,
+            viva_marks: vivaVal,
+            viva_remarks: vDraft.remarks.trim() || null,
+            final_pass_status: passStatus,
+            viva_graded_at: new Date().toISOString(),
+            viva_graded_by: profile?.id || null,
+          },
+          wing: activeWing,
+          token: authSession?.access_token,
+        });
+        vErr = fbV.error as any;
+      }
+      if (vErr) error = vErr;
+    }
+
+    if (!error) {
+      const token = await getAccessToken();
+      if (token) {
+        const bdRes = await fetch("/api/exams/mark-breakdowns", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            wing: activeWing,
+            studentId: st.id,
+            mode: "both",
+            written: parseBreakdownStrings(wDraft.sections, WRITTEN_SECTIONS) || null,
+            viva: parseBreakdownStrings(vDraft.subjects, VIVA_SUBJECTS) || null,
+          }),
+        })
+          .then((r) => r.json())
+          .catch(() => null);
+        if (bdRes?.error) {
+          error = { message: bdRes.error } as any;
+        }
+      }
+    }
+
+    setSavingStudentId(null);
+    if (error) {
+      setFeedback({ type: "err", text: error.message });
+    } else {
+      const stats = calcCombinedExamStats(
+        writtenVal,
+        vivaVal,
+        writtenMaxMarks,
+        vivaMaxMarks
+      );
+      setFeedback({
+        type: "ok",
+        text: `Saved ${st.full_name}: Written ${writtenVal ?? "—"}/${writtenMaxMarks} · Viva ${vivaVal ?? "—"}/${vivaMaxMarks} · Total ${stats.totalObtained ?? "—"}/${stats.totalMax} (${stats.percentageText}).`,
+      });
+      await load();
+    }
+  };
+
+  // Save Viva Marks (unified single evaluation with 6-subject breakdown /60)
+  const saveVivaMark = async (st: any) => {
+    const d = vivaDrafts[st.id];
+    if (!d) return;
+    const vivaErr = validateStringBreakdown(d.subjects, VIVA_SUBJECTS);
+    if (vivaErr) {
+      setFeedback({ type: "err", text: vivaErr });
+      return;
+    }
+    const vSum = sumStringBreakdown(d.subjects, VIVA_SUBJECTS);
+    const vivaVal = vSum.hasAny
+      ? vSum.total
+      : d.total.trim() === ""
+      ? null
+      : Number(d.total);
+    if (
+      vivaVal !== null &&
+      (Number.isNaN(vivaVal) || vivaVal < 0 || vivaVal > vivaMaxMarks)
+    ) {
+      setFeedback({
+        type: "err",
+        text: `Viva mark must be between 0 and ${vivaMaxMarks}.`,
+      });
+      return;
+    }
+    setSavingStudentId(st.id);
+    let { error } = await supabase.rpc("save_viva_marks", {
+      p_student_id: st.id,
+      p_judge1_marks: vivaVal,
+      p_judge2_marks: null,
       p_remarks: d.remarks.trim() || null,
       p_pass_status: d.passStatus || "pending",
     });
@@ -767,11 +908,13 @@ export default function FinalExamsAndVivaPage() {
         action: "update",
         id: st.id,
         payload: {
-          written_exam_marks: val,
-          written_exam_remarks: d.remarks.trim() || null,
+          viva_judge1_marks: vivaVal,
+          viva_judge2_marks: null,
+          viva_marks: vivaVal,
+          viva_remarks: d.remarks.trim() || null,
           final_pass_status: d.passStatus || "pending",
-          written_exam_graded_at: new Date().toISOString(),
-          written_exam_graded_by: profile?.id || null,
+          viva_graded_at: new Date().toISOString(),
+          viva_graded_by: profile?.id || null,
         },
         wing: activeWing,
         token: authSession?.access_token,
@@ -790,112 +933,8 @@ export default function FinalExamsAndVivaPage() {
           body: JSON.stringify({
             wing: activeWing,
             studentId: st.id,
-            mode: "written",
-            written: parseBreakdownStrings(d.sections, WRITTEN_SECTIONS) || null,
-          }),
-        })
-          .then((r) => r.json())
-          .catch(() => null);
-        if (bdRes?.error) {
-          error = { message: bdRes.error } as any;
-        }
-      }
-    }
-    setSavingStudentId(null);
-    if (error) {
-      setFeedback({ type: "err", text: error.message });
-    } else {
-      setFeedback({
-        type: "ok",
-        text: `Saved written mark (${val ?? "—"} / ${writtenMaxMarks}) & status (${d.passStatus || "pending"}) for ${st.full_name}.`,
-      });
-      await load();
-    }
-  };
-
-  // Save Viva Marks (Judge 1 + Judge 2 -> Avg, with 6-subject breakdown /60)
-  const saveVivaMark = async (st: any) => {
-    const d = vivaDrafts[st.id];
-    if (!d) return;
-    const j1Err = validateStringBreakdown(d.j1Subjects, VIVA_SUBJECTS);
-    if (j1Err) {
-      setFeedback({ type: "err", text: `Judge 1: ${j1Err}` });
-      return;
-    }
-    const j2Err = validateStringBreakdown(d.j2Subjects, VIVA_SUBJECTS);
-    if (j2Err) {
-      setFeedback({ type: "err", text: `Judge 2: ${j2Err}` });
-      return;
-    }
-    const j1Sum = sumStringBreakdown(d.j1Subjects, VIVA_SUBJECTS);
-    const j2Sum = sumStringBreakdown(d.j2Subjects, VIVA_SUBJECTS);
-    const j1 = j1Sum.hasAny ? j1Sum.total : d.j1.trim() === "" ? null : Number(d.j1);
-    const j2 = j2Sum.hasAny ? j2Sum.total : d.j2.trim() === "" ? null : Number(d.j2);
-    if (
-      (j1 !== null && (Number.isNaN(j1) || j1 < 0 || j1 > vivaMaxMarks)) ||
-      (j2 !== null && (Number.isNaN(j2) || j2 < 0 || j2 > vivaMaxMarks))
-    ) {
-      setFeedback({
-        type: "err",
-        text: `Each Judge's viva mark must be between 0 and ${vivaMaxMarks}.`,
-      });
-      return;
-    }
-    setSavingStudentId(st.id);
-    let { data, error } = await supabase.rpc("save_viva_marks", {
-      p_student_id: st.id,
-      p_judge1_marks: j1,
-      p_judge2_marks: j2,
-      p_remarks: d.remarks.trim() || null,
-      p_pass_status: d.passStatus || "pending",
-    });
-    if (error) {
-      const avg =
-        j1 !== null && j2 !== null
-          ? Number(((j1 + j2) / 2).toFixed(2))
-          : j1 !== null
-          ? j1
-          : j2 !== null
-          ? j2
-          : null;
-      const fb = await campOpsWrite({
-        table: "students",
-        action: "update",
-        id: st.id,
-        payload: {
-          viva_judge1_marks: j1,
-          viva_judge2_marks: j2,
-          viva_marks: avg,
-          viva_remarks: d.remarks.trim() || null,
-          final_pass_status: d.passStatus || "pending",
-          viva_graded_at: new Date().toISOString(),
-          viva_graded_by: profile?.id || null,
-        },
-        wing: activeWing,
-        token: authSession?.access_token,
-      });
-      if (!fb.error) {
-        data = avg;
-        error = null;
-      } else {
-        error = fb.error as any;
-      }
-    }
-    if (!error) {
-      const token = await getAccessToken();
-      if (token) {
-        const bdRes = await fetch("/api/exams/mark-breakdowns", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            wing: activeWing,
-            studentId: st.id,
             mode: "viva",
-            viva_j1: parseBreakdownStrings(d.j1Subjects, VIVA_SUBJECTS) || null,
-            viva_j2: parseBreakdownStrings(d.j2Subjects, VIVA_SUBJECTS) || null,
+            viva: parseBreakdownStrings(d.subjects, VIVA_SUBJECTS) || null,
           }),
         })
           .then((r) => r.json())
@@ -911,7 +950,7 @@ export default function FinalExamsAndVivaPage() {
     } else {
       setFeedback({
         type: "ok",
-        text: `Saved Viva marks (${d.passStatus || "pending"}) for ${st.full_name} (Final Avg: ${data ?? "—"} / ${vivaMaxMarks}).`,
+        text: `Saved Viva marks (${d.passStatus || "pending"}) for ${st.full_name} (${vivaVal ?? "—"} / ${vivaMaxMarks}).`,
       });
       await load();
     }
@@ -1626,9 +1665,8 @@ export default function FinalExamsAndVivaPage() {
     { key: "written_score", label: `Written (/${writtenMaxMarks})` },
     { key: "written_sections", label: "Written Sections (A-G)" },
     { key: "desk_label", label: "Viva Desk" },
-    { key: "viva_j1", label: `Judge 1 (/${vivaMaxMarks})` },
-    { key: "viva_j2", label: `Judge 2 (/${vivaMaxMarks})` },
-    { key: "viva_avg", label: `Viva Avg (/${vivaMaxMarks})` },
+    { key: "viva_score", label: `Viva (/${vivaMaxMarks})` },
+    { key: "viva_subjects", label: "Viva Subjects" },
     { key: "grand_total", label: `Total (/${writtenMaxMarks + vivaMaxMarks})` },
     { key: "total_percentage", label: "Percentage (%)" },
     { key: "final_pass_status", label: "Pass Status" },
@@ -1653,9 +1691,9 @@ export default function FinalExamsAndVivaPage() {
       written_score: stats.writtenVal !== null ? String(stats.writtenVal) : "",
       written_sections: formatBreakdownSummary(bd?.written, WRITTEN_SECTIONS) || "—",
       desk_label: d ? `${d.desk_code} · ${d.desk_name}` : "—",
-      viva_j1: s.viva_judge1_marks ?? "",
-      viva_j2: s.viva_judge2_marks ?? "",
-      viva_avg: stats.vivaVal !== null ? String(stats.vivaVal) : "",
+      viva_score: stats.vivaVal !== null ? String(stats.vivaVal) : "",
+      viva_subjects:
+        formatBreakdownSummary(bd?.viva || bd?.viva_j1, VIVA_SUBJECTS) || "—",
       grand_total: stats.totalObtained !== null ? String(stats.totalObtained) : "",
       total_percentage: stats.percentageText,
       final_pass_status: String(s.final_pass_status || "pending").toUpperCase(),
@@ -1681,7 +1719,7 @@ export default function FinalExamsAndVivaPage() {
             Final Exams &amp; Viva Voce
           </h1>
           <p className="mt-1.5 text-sm text-slate-500">
-            {writtenTitle} (Max {writtenMaxMarks}) &amp; {vivaTitle} (Max {vivaMaxMarks} · 2 Judges per Desk)
+            {writtenTitle} (Max {writtenMaxMarks}) &amp; {vivaTitle} (Max {vivaMaxMarks})
           </p>
         </div>
 
@@ -1902,7 +1940,9 @@ export default function FinalExamsAndVivaPage() {
                     : "border-[#dce4df] bg-white text-slate-600 hover:bg-mint-soft"
                 }`}
               >
-                {showWrittenSections ? "Section Entry A–G: ON" : "Section Entry A–G: OFF"}
+                {showWrittenSections
+                  ? "Sections & Viva Entry: ON"
+                  : "Sections & Viva Entry: OFF"}
               </button>
             </div>
 
@@ -1943,19 +1983,25 @@ export default function FinalExamsAndVivaPage() {
                   remarks: "",
                   passStatus: s.final_pass_status || "pending",
                 };
+                const vDraft = vivaDrafts[s.id] || {
+                  total: "",
+                  subjects: toStringBreakdown(undefined, VIVA_SUBJECTS),
+                  remarks: "",
+                  passStatus: s.final_pass_status || "pending",
+                };
                 const h = s.exam_hall_id ? hallMap.get(s.exam_hall_id) : null;
                 const d = s.viva_desk_id ? deskMap.get(s.viva_desk_id) : null;
                 const liveWrittenNum =
                   draft.marks.trim() !== "" && Number.isFinite(Number(draft.marks))
                     ? Number(draft.marks)
                     : null;
-                const vVal =
-                  s.viva_marks !== null && s.viva_marks !== undefined
-                    ? Number(s.viva_marks)
+                const liveVivaNum =
+                  vDraft.total.trim() !== "" && Number.isFinite(Number(vDraft.total))
+                    ? Number(vDraft.total)
                     : null;
                 const stats = calcCombinedExamStats(
                   liveWrittenNum,
-                  vVal,
+                  liveVivaNum,
                   writtenMaxMarks,
                   vivaMaxMarks
                 );
@@ -1998,7 +2044,7 @@ export default function FinalExamsAndVivaPage() {
                         </span>
                       </div>
                       <div>
-                        <span className="text-[10px] uppercase text-slate-400 block">Viva Avg</span>
+                        <span className="text-[10px] uppercase text-slate-400 block">Viva</span>
                         <span className="font-mono font-bold text-slate-900">
                           {stats.vivaVal ?? "—"}/{vivaMaxMarks}
                         </span>
@@ -2018,56 +2064,115 @@ export default function FinalExamsAndVivaPage() {
                     </div>
 
                     {showWrittenSections && (
-                      <div className="rounded-xl border border-[#e3eae6] bg-[#fafcfb] p-2.5 space-y-2">
-                        <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
-                          <span>Written Sections (Auto Total /{writtenMaxMarks})</span>
-                          <span className="rounded bg-mint-soft px-2 py-0.5 font-mono text-forest">
-                            {draft.marks || 0} / {writtenMaxMarks}
-                          </span>
+                      <div className="space-y-2">
+                        <div className="rounded-xl border border-[#e3eae6] bg-[#fafcfb] p-2.5 space-y-2">
+                          <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                            <span>Written Sections (Auto Total /{writtenMaxMarks})</span>
+                            <span className="rounded bg-mint-soft px-2 py-0.5 font-mono text-forest">
+                              {draft.marks || 0} / {writtenMaxMarks}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {WRITTEN_SECTIONS.map((sec) => (
+                              <label
+                                key={sec.key}
+                                className="flex flex-col text-[10px] font-semibold text-slate-600"
+                              >
+                                <span className="truncate">
+                                  {sec.code}. {sec.label} (/{sec.max})
+                                </span>
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  min={0}
+                                  max={sec.max}
+                                  placeholder={`0–${sec.max}`}
+                                  className="input mt-0.5 py-1 px-2 text-xs font-mono"
+                                  value={draft.sections?.[sec.key] ?? ""}
+                                  onChange={(e) =>
+                                    updateWrittenSection(s.id, sec.key, e.target.value)
+                                  }
+                                />
+                              </label>
+                            ))}
+                          </div>
                         </div>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          {WRITTEN_SECTIONS.map((sec) => (
-                            <label
-                              key={sec.key}
-                              className="flex flex-col text-[10px] font-semibold text-slate-600"
-                            >
-                              <span className="truncate">
-                                {sec.code}. {sec.label} (/{sec.max})
-                              </span>
-                              <input
-                                type="number"
-                                step="0.5"
-                                min={0}
-                                max={sec.max}
-                                placeholder={`0–${sec.max}`}
-                                className="input mt-0.5 py-1 px-2 text-xs font-mono"
-                                value={draft.sections?.[sec.key] ?? ""}
-                                onChange={(e) =>
-                                  updateWrittenSection(s.id, sec.key, e.target.value)
-                                }
-                              />
-                            </label>
-                          ))}
+
+                        <div className="rounded-xl border border-[#e3eae6] bg-[#fafcfb] p-2.5 space-y-2">
+                          <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                            <span>Viva Subjects (Auto Total /{vivaMaxMarks})</span>
+                            <span className="rounded bg-amber-50 px-2 py-0.5 font-mono text-amber-800">
+                              {vDraft.total || 0} / {vivaMaxMarks}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {VIVA_SUBJECTS.map((subj) => (
+                              <label
+                                key={subj.key}
+                                className="flex flex-col text-[10px] font-semibold text-slate-600"
+                              >
+                                <span className="truncate">
+                                  {subj.label} (/{subj.max})
+                                </span>
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  min={0}
+                                  max={subj.max}
+                                  placeholder={`0–${subj.max}`}
+                                  className="input mt-0.5 py-1 px-2 text-xs font-mono"
+                                  value={vDraft.subjects?.[subj.key] ?? ""}
+                                  onChange={(e) =>
+                                    updateVivaSubject(s.id, subj.key, e.target.value)
+                                  }
+                                />
+                              </label>
+                            ))}
+                          </div>
                         </div>
                       </div>
                     )}
 
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="text-[10px] font-semibold text-slate-600">
+                        Written Total (/{writtenMaxMarks})
+                        <input
+                          type="number"
+                          step="0.5"
+                          min={0}
+                          max={writtenMaxMarks}
+                          placeholder={`/${writtenMaxMarks}`}
+                          className="input mt-0.5 py-1.5 text-xs font-mono font-bold"
+                          value={draft.marks}
+                          onChange={(e) =>
+                            setWrittenDrafts((prev) => ({
+                              ...prev,
+                              [s.id]: { ...draft, marks: e.target.value },
+                            }))
+                          }
+                        />
+                      </label>
+                      <label className="text-[10px] font-semibold text-slate-600">
+                        Viva Total (/{vivaMaxMarks})
+                        <input
+                          type="number"
+                          step="0.5"
+                          min={0}
+                          max={vivaMaxMarks}
+                          placeholder={`/${vivaMaxMarks}`}
+                          className="input mt-0.5 py-1.5 text-xs font-mono font-bold"
+                          value={vDraft.total}
+                          onChange={(e) =>
+                            setVivaDrafts((prev) => ({
+                              ...prev,
+                              [s.id]: { ...vDraft, total: e.target.value },
+                            }))
+                          }
+                        />
+                      </label>
+                    </div>
+
                     <div className="flex gap-2">
-                      <input
-                        type="number"
-                        step="0.5"
-                        min={0}
-                        max={writtenMaxMarks}
-                        placeholder={`Total /${writtenMaxMarks}`}
-                        className="input py-1.5 text-xs font-mono w-24"
-                        value={draft.marks}
-                        onChange={(e) =>
-                          setWrittenDrafts((prev) => ({
-                            ...prev,
-                            [s.id]: { ...draft, marks: e.target.value },
-                          }))
-                        }
-                      />
                       <input
                         placeholder="Remarks"
                         className="input py-1.5 text-xs flex-1"
@@ -2096,10 +2201,10 @@ export default function FinalExamsAndVivaPage() {
                       <button
                         type="button"
                         disabled={savingStudentId === s.id}
-                        onClick={() => saveWrittenMark(s)}
+                        onClick={() => saveAdminStudentMarks(s)}
                         className="btn py-1.5 px-3 text-xs shrink-0"
                       >
-                        <Save size={13} />
+                        <Save size={13} /> Save
                       </button>
                     </div>
                   </div>
@@ -2121,7 +2226,7 @@ export default function FinalExamsAndVivaPage() {
                     <th>Hall &amp; Seat</th>
                     <th>Viva Desk</th>
                     <th>Written Mark (/{writtenMaxMarks})</th>
-                    <th>Viva Avg (/{vivaMaxMarks})</th>
+                    <th>Viva Mark (/{vivaMaxMarks})</th>
                     <th>Total (/{writtenMaxMarks + vivaMaxMarks})</th>
                     <th>Total %</th>
                     <th>Pass Status</th>
@@ -2136,19 +2241,25 @@ export default function FinalExamsAndVivaPage() {
                       remarks: "",
                       passStatus: s.final_pass_status || "pending",
                     };
+                    const vDraft = vivaDrafts[s.id] || {
+                      total: "",
+                      subjects: toStringBreakdown(undefined, VIVA_SUBJECTS),
+                      remarks: "",
+                      passStatus: s.final_pass_status || "pending",
+                    };
                     const h = s.exam_hall_id ? hallMap.get(s.exam_hall_id) : null;
                     const d = s.viva_desk_id ? deskMap.get(s.viva_desk_id) : null;
                     const liveWrittenNum =
                       draft.marks.trim() !== "" && Number.isFinite(Number(draft.marks))
                         ? Number(draft.marks)
                         : null;
-                    const vVal =
-                      s.viva_marks !== null && s.viva_marks !== undefined
-                        ? Number(s.viva_marks)
+                    const liveVivaNum =
+                      vDraft.total.trim() !== "" && Number.isFinite(Number(vDraft.total))
+                        ? Number(vDraft.total)
                         : null;
                     const stats = calcCombinedExamStats(
                       liveWrittenNum,
-                      vVal,
+                      liveVivaNum,
                       writtenMaxMarks,
                       vivaMaxMarks
                     );
@@ -2202,7 +2313,7 @@ export default function FinalExamsAndVivaPage() {
                                 }
                               />
                               <input
-                                className="input w-28 py-1.5 text-xs"
+                                className="input w-24 py-1.5 text-xs"
                                 placeholder="Remarks"
                                 value={draft.remarks}
                                 onChange={(e) =>
@@ -2214,17 +2325,22 @@ export default function FinalExamsAndVivaPage() {
                               />
                             </div>
                           </td>
-                          <td className="font-mono text-xs font-semibold text-slate-700">
-                            {vVal !== null ? (
-                              <div>
-                                <span>{vVal}</span>
-                                <div className="text-[10px] text-slate-400">
-                                  J1:{s.viva_judge1_marks ?? "—"} · J2:{s.viva_judge2_marks ?? "—"}
-                                </div>
-                              </div>
-                            ) : (
-                              "—"
-                            )}
+                          <td>
+                            <input
+                              type="number"
+                              step="0.5"
+                              min={0}
+                              max={vivaMaxMarks}
+                              className="input w-20 py-1.5 text-xs font-mono font-bold"
+                              placeholder="0"
+                              value={vDraft.total}
+                              onChange={(e) =>
+                                setVivaDrafts((prev) => ({
+                                  ...prev,
+                                  [s.id]: { ...vDraft, total: e.target.value },
+                                }))
+                              }
+                            />
                           </td>
                           <td className="font-mono font-extrabold text-forest">
                             {stats.totalObtained !== null ? stats.totalObtained : "—"}
@@ -2265,7 +2381,7 @@ export default function FinalExamsAndVivaPage() {
                               <button
                                 type="button"
                                 disabled={savingStudentId === s.id}
-                                onClick={() => saveWrittenMark(s)}
+                                onClick={() => saveAdminStudentMarks(s)}
                                 className="btn py-1.5 px-3 text-xs"
                               >
                                 <Save size={13} /> Save
@@ -2283,30 +2399,69 @@ export default function FinalExamsAndVivaPage() {
                         </tr>
                         {showWrittenSections && (
                           <tr className="bg-[#f8faf9]">
-                            <td colSpan={9} className="!py-2.5 !px-4">
-                              <div className="grid grid-cols-7 gap-2 items-end">
-                                {WRITTEN_SECTIONS.map((sec) => (
-                                  <label
-                                    key={sec.key}
-                                    className="flex flex-col text-[10px] font-semibold text-slate-600"
-                                  >
-                                    <span className="truncate" title={`${sec.shortLabel} (Max ${sec.max})`}>
-                                      {sec.code}: {sec.label} <span className="text-slate-400">(/{sec.max})</span>
-                                    </span>
-                                    <input
-                                      type="number"
-                                      step="0.5"
-                                      min={0}
-                                      max={sec.max}
-                                      placeholder={`/${sec.max}`}
-                                      className="input mt-0.5 py-1 px-2 text-xs font-mono"
-                                      value={draft.sections?.[sec.key] ?? ""}
-                                      onChange={(e) =>
-                                        updateWrittenSection(s.id, sec.key, e.target.value)
-                                      }
-                                    />
-                                  </label>
-                                ))}
+                            <td colSpan={9} className="!py-2.5 !px-4 space-y-2.5">
+                              <div>
+                                <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-forest">
+                                  Written Exam Sections (Auto Total /{writtenMaxMarks})
+                                </div>
+                                <div className="grid grid-cols-7 gap-2 items-end">
+                                  {WRITTEN_SECTIONS.map((sec) => (
+                                    <label
+                                      key={sec.key}
+                                      className="flex flex-col text-[10px] font-semibold text-slate-600"
+                                    >
+                                      <span
+                                        className="truncate"
+                                        title={`${sec.shortLabel} (Max ${sec.max})`}
+                                      >
+                                        {sec.code}: {sec.label}{" "}
+                                        <span className="text-slate-400">(/{sec.max})</span>
+                                      </span>
+                                      <input
+                                        type="number"
+                                        step="0.5"
+                                        min={0}
+                                        max={sec.max}
+                                        placeholder={`/${sec.max}`}
+                                        className="input mt-0.5 py-1 px-2 text-xs font-mono"
+                                        value={draft.sections?.[sec.key] ?? ""}
+                                        onChange={(e) =>
+                                          updateWrittenSection(s.id, sec.key, e.target.value)
+                                        }
+                                      />
+                                    </label>
+                                  ))}
+                                </div>
+                              </div>
+                              <div>
+                                <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-amber-800">
+                                  Viva Voce Subjects (Auto Total /{vivaMaxMarks})
+                                </div>
+                                <div className="grid grid-cols-6 gap-2 items-end">
+                                  {VIVA_SUBJECTS.map((subj) => (
+                                    <label
+                                      key={subj.key}
+                                      className="flex flex-col text-[10px] font-semibold text-slate-600"
+                                    >
+                                      <span>
+                                        {subj.label}{" "}
+                                        <span className="text-slate-400">(/{subj.max})</span>
+                                      </span>
+                                      <input
+                                        type="number"
+                                        step="0.5"
+                                        min={0}
+                                        max={subj.max}
+                                        placeholder={`/${subj.max}`}
+                                        className="input mt-0.5 py-1 px-2 text-xs font-mono"
+                                        value={vDraft.subjects?.[subj.key] ?? ""}
+                                        onChange={(e) =>
+                                          updateVivaSubject(s.id, subj.key, e.target.value)
+                                        }
+                                      />
+                                    </label>
+                                  ))}
+                                </div>
                               </div>
                             </td>
                           </tr>
@@ -3291,7 +3446,7 @@ export default function FinalExamsAndVivaPage() {
             </div>
 
             <span className="rounded-full bg-mint-soft px-3 py-1 text-xs font-semibold text-forest">
-              Max Viva Marks: {vivaMaxMarks} per Judge (Avg)
+              Max Viva Marks: {vivaMaxMarks}
             </span>
           </div>
 
@@ -3308,49 +3463,44 @@ export default function FinalExamsAndVivaPage() {
                 )}
               </div>
               <div className="flex flex-wrap gap-3 text-slate-700">
-                <span>
-                  Judge 1: <strong>{deskMap.get(selectedDeskId)!.judge_1_name || "Judge 1"}</strong>
-                </span>
-                <span>
-                  Judge 2: <strong>{deskMap.get(selectedDeskId)!.judge_2_name || "Judge 2"}</strong>
-                </span>
+                {[deskMap.get(selectedDeskId)!.judge_1_name, deskMap.get(selectedDeskId)!.judge_2_name]
+                  .filter(Boolean)
+                  .join(" & ") && (
+                  <span>
+                    Desk Judges:{" "}
+                    <strong>
+                      {[
+                        deskMap.get(selectedDeskId)!.judge_1_name,
+                        deskMap.get(selectedDeskId)!.judge_2_name,
+                      ]
+                        .filter(Boolean)
+                        .join(" & ")}
+                    </strong>
+                  </span>
+                )}
               </div>
             </div>
           )}
 
           <div className="card overflow-hidden">
-            {/* Responsive Judge Subject-Wise Cards (Mobile + Desktop) */}
+            {/* Unified Subject-Wise Viva Cards (Mobile + Desktop) */}
             <div className="divide-y divide-[#eef2ef]">
               {pagedVivaStudents.map((s) => {
                 const desk = s.viva_desk_id ? deskMap.get(s.viva_desk_id) : null;
                 const d = vivaDrafts[s.id] || {
-                  j1: "",
-                  j1Subjects: toStringBreakdown(undefined, VIVA_SUBJECTS),
-                  j2: "",
-                  j2Subjects: toStringBreakdown(undefined, VIVA_SUBJECTS),
+                  total: "",
+                  subjects: toStringBreakdown(undefined, VIVA_SUBJECTS),
                   remarks: "",
                   passStatus: s.final_pass_status || "pending",
                 };
-                const j1Num =
-                  d.j1.trim() !== "" && Number.isFinite(Number(d.j1))
-                    ? Number(d.j1)
+                const vivaNum =
+                  d.total.trim() !== "" && Number.isFinite(Number(d.total))
+                    ? Number(d.total)
                     : null;
-                const j2Num =
-                  d.j2.trim() !== "" && Number.isFinite(Number(d.j2))
-                    ? Number(d.j2)
-                    : null;
-                const avgNum =
-                  j1Num !== null && j2Num !== null
-                    ? Number(((j1Num + j2Num) / 2).toFixed(2))
-                    : j1Num !== null
-                    ? j1Num
-                    : j2Num !== null
-                    ? j2Num
-                    : null;
-                const vivaPctText = formatPercentageText(avgNum, vivaMaxMarks);
+                const vivaPctText = formatPercentageText(vivaNum, vivaMaxMarks);
                 const combinedStats = calcCombinedExamStats(
                   s.written_exam_marks,
-                  avgNum,
+                  vivaNum,
                   writtenMaxMarks,
                   vivaMaxMarks
                 );
@@ -3375,7 +3525,7 @@ export default function FinalExamsAndVivaPage() {
 
                       <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono">
                         <span className="rounded-full bg-mint-soft px-3 py-1 font-extrabold text-forest">
-                          Viva Avg: {avgNum ?? "—"} / {vivaMaxMarks} ({vivaPctText})
+                          Viva: {vivaNum ?? "—"} / {vivaMaxMarks} ({vivaPctText})
                         </span>
                         {combinedStats.totalObtained !== null && (
                           <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 font-bold text-emerald-800">
@@ -3385,111 +3535,56 @@ export default function FinalExamsAndVivaPage() {
                       </div>
                     </div>
 
-                    <div className="grid gap-3 lg:grid-cols-2">
-                      {/* Judge 1 (6 subjects x 10 = 60) */}
-                      <div className="rounded-2xl border border-[#e3eae6] bg-[#fafcfb] p-3 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-slate-800">
-                            Judge 1: {desk?.judge_1_name || "Judge 1"}
+                    {/* Single Unified 6-subject grid (10 each = 60) */}
+                    <div className="rounded-2xl border border-[#e3eae6] bg-[#fafcfb] p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-800">
+                          Viva Subject Marks (10 marks each · Auto Total / {vivaMaxMarks})
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-semibold text-slate-500">
+                            Total / {vivaMaxMarks}:
                           </span>
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[11px] font-semibold text-slate-500">
-                              Total / {vivaMaxMarks}:
-                            </span>
-                            <input
-                              type="number"
-                              step="0.5"
-                              min={0}
-                              max={vivaMaxMarks}
-                              className="input w-20 py-1 px-2 text-xs font-mono font-bold"
-                              placeholder="0"
-                              value={d.j1}
-                              onChange={(e) =>
-                                setVivaDrafts((prev) => ({
-                                  ...prev,
-                                  [s.id]: { ...d, j1: e.target.value },
-                                }))
-                              }
-                            />
-                          </div>
-                        </div>
-                        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                          {VIVA_SUBJECTS.map((subj) => (
-                            <label
-                              key={subj.key}
-                              className="flex flex-col text-[10px] font-semibold text-slate-600"
-                            >
-                              <span>
-                                {subj.label} <span className="text-slate-400">(/{subj.max})</span>
-                              </span>
-                              <input
-                                type="number"
-                                step="0.5"
-                                min={0}
-                                max={subj.max}
-                                placeholder={`0–${subj.max}`}
-                                className="input mt-0.5 py-1 px-2 text-xs font-mono"
-                                value={d.j1Subjects?.[subj.key] ?? ""}
-                                onChange={(e) =>
-                                  updateVivaSubject(s.id, "j1", subj.key, e.target.value)
-                                }
-                              />
-                            </label>
-                          ))}
+                          <input
+                            type="number"
+                            step="0.5"
+                            min={0}
+                            max={vivaMaxMarks}
+                            className="input w-20 py-1 px-2 text-xs font-mono font-bold"
+                            placeholder="0"
+                            value={d.total}
+                            onChange={(e) =>
+                              setVivaDrafts((prev) => ({
+                                ...prev,
+                                [s.id]: { ...d, total: e.target.value },
+                              }))
+                            }
+                          />
                         </div>
                       </div>
-
-                      {/* Judge 2 (6 subjects x 10 = 60) */}
-                      <div className="rounded-2xl border border-[#e3eae6] bg-[#fafcfb] p-3 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-slate-800">
-                            Judge 2: {desk?.judge_2_name || "Judge 2"}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[11px] font-semibold text-slate-500">
-                              Total / {vivaMaxMarks}:
+                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                        {VIVA_SUBJECTS.map((subj) => (
+                          <label
+                            key={subj.key}
+                            className="flex flex-col text-[10px] font-semibold text-slate-600"
+                          >
+                            <span>
+                              {subj.label} <span className="text-slate-400">(/{subj.max})</span>
                             </span>
                             <input
                               type="number"
                               step="0.5"
                               min={0}
-                              max={vivaMaxMarks}
-                              className="input w-20 py-1 px-2 text-xs font-mono font-bold"
-                              placeholder="0"
-                              value={d.j2}
+                              max={subj.max}
+                              placeholder={`0–${subj.max}`}
+                              className="input mt-0.5 py-1.5 px-2 text-xs font-mono"
+                              value={d.subjects?.[subj.key] ?? ""}
                               onChange={(e) =>
-                                setVivaDrafts((prev) => ({
-                                  ...prev,
-                                  [s.id]: { ...d, j2: e.target.value },
-                                }))
+                                updateVivaSubject(s.id, subj.key, e.target.value)
                               }
                             />
-                          </div>
-                        </div>
-                        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                          {VIVA_SUBJECTS.map((subj) => (
-                            <label
-                              key={subj.key}
-                              className="flex flex-col text-[10px] font-semibold text-slate-600"
-                            >
-                              <span>
-                                {subj.label} <span className="text-slate-400">(/{subj.max})</span>
-                              </span>
-                              <input
-                                type="number"
-                                step="0.5"
-                                min={0}
-                                max={subj.max}
-                                placeholder={`0–${subj.max}`}
-                                className="input mt-0.5 py-1 px-2 text-xs font-mono"
-                                value={d.j2Subjects?.[subj.key] ?? ""}
-                                onChange={(e) =>
-                                  updateVivaSubject(s.id, "j2", subj.key, e.target.value)
-                                }
-                              />
-                            </label>
-                          ))}
-                        </div>
+                          </label>
+                        ))}
                       </div>
                     </div>
 
@@ -3605,7 +3700,7 @@ export default function FinalExamsAndVivaPage() {
                 />
               </label>
               <label className="block text-xs font-semibold text-slate-700">
-                Viva Max Marks (per Judge / Avg Total)
+                Viva Max Marks
                 <input
                   type="number"
                   required

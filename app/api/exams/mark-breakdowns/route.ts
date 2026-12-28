@@ -83,9 +83,9 @@ export async function POST(req: NextRequest) {
 
   const studentId = String(body?.studentId || "").trim();
   const mode = String(body?.mode || "").trim();
-  if (!studentId || (mode !== "written" && mode !== "viva")) {
+  if (!studentId || (mode !== "written" && mode !== "viva" && mode !== "both")) {
     return NextResponse.json(
-      { error: "Valid studentId and mode ('written' | 'viva') are required." },
+      { error: "Valid studentId and mode ('written' | 'viva' | 'both') are required." },
       { status: 400 }
     );
   }
@@ -137,21 +137,21 @@ export async function POST(req: NextRequest) {
   const prevEntry = current.students[studentId] || {};
   const nextEntry = { ...prevEntry, updated_at: new Date().toISOString() };
 
-  if (mode === "written") {
+  if (mode === "written" || mode === "both") {
     const cleaned = sanitizeBreakdownMap(body?.written, WRITTEN_SECTIONS);
     if (cleaned) nextEntry.written = cleaned;
     else delete nextEntry.written;
-  } else {
-    const j1 = sanitizeBreakdownMap(body?.viva_j1, VIVA_SUBJECTS);
-    const j2 = sanitizeBreakdownMap(body?.viva_j2, VIVA_SUBJECTS);
-    if (j1) nextEntry.viva_j1 = j1;
-    else delete nextEntry.viva_j1;
-    if (j2) nextEntry.viva_j2 = j2;
-    else delete nextEntry.viva_j2;
+  }
+  if (mode === "viva" || mode === "both") {
+    const vivaUnified = sanitizeBreakdownMap(body?.viva ?? body?.viva_j1, VIVA_SUBJECTS);
+    if (vivaUnified) nextEntry.viva = vivaUnified;
+    else delete nextEntry.viva;
+    delete nextEntry.viva_j1;
+    delete nextEntry.viva_j2;
   }
 
   const nextStudents = { ...current.students };
-  if (nextEntry.written || nextEntry.viva_j1 || nextEntry.viva_j2) {
+  if (nextEntry.written || nextEntry.viva || nextEntry.viva_j1 || nextEntry.viva_j2) {
     nextStudents[studentId] = nextEntry;
   } else {
     delete nextStudents[studentId];

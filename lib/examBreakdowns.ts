@@ -78,6 +78,7 @@ export type StringBreakdown = Record<string, string>;
 
 export type StudentExamBreakdown = {
   written?: NumericBreakdown;
+  viva?: NumericBreakdown;
   viva_j1?: NumericBreakdown;
   viva_j2?: NumericBreakdown;
   updated_at?: string;
@@ -124,11 +125,13 @@ export function normalizeExamBreakdownsStore(raw: any): ExamBreakdownsStore {
     if (!sid || !entry || typeof entry !== "object") continue;
     const e = entry as any;
     const written = sanitizeBreakdownMap(e.written, WRITTEN_SECTIONS);
+    const viva = sanitizeBreakdownMap(e.viva || e.viva_j1, VIVA_SUBJECTS);
     const viva_j1 = sanitizeBreakdownMap(e.viva_j1, VIVA_SUBJECTS);
     const viva_j2 = sanitizeBreakdownMap(e.viva_j2, VIVA_SUBJECTS);
-    if (written || viva_j1 || viva_j2) {
+    if (written || viva || viva_j1 || viva_j2) {
       students[sid] = {
         ...(written ? { written } : {}),
+        ...(viva ? { viva } : {}),
         ...(viva_j1 ? { viva_j1 } : {}),
         ...(viva_j2 ? { viva_j2 } : {}),
         ...(typeof e.updated_at === "string" ? { updated_at: e.updated_at } : {}),
