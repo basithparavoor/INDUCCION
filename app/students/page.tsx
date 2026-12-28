@@ -6,6 +6,7 @@ import ModulePage, {
   type ModuleColumn,
   type ModuleField,
   type ModuleFilter,
+  type ModuleSortOption,
 } from "@/components/ModulePage";
 import { IdCardsModal, exportStudentFormsPdf } from "@/components/StudentIdCard";
 import { CertificatesModal, exportCourseCertificatesPdf } from "@/components/CourseCertificate";
@@ -18,7 +19,11 @@ import { studentBelongsToUserScope } from "@/lib/permissions";
 import { recordMatchesCamp, studentMatchesWing } from "@/lib/campWing";
 import { campOpsWrite } from "@/lib/campWrite";
 import { formatDateDmy, formatIstDateTime12h } from "@/lib/dateTime";
-import { calcCombinedExamStats } from "@/lib/examBreakdowns";
+import {
+  calcCombinedExamStats,
+  compareStudentsByExamSort,
+  computeStudentRanks,
+} from "@/lib/examBreakdowns";
 import {
   Upload,
   Download,
@@ -727,7 +732,117 @@ export default function Students() {
   };
 
   if (!isStudentWindowOpen) {
-    return (
+    const enrichStudentRowsWithRank = (
+    filteredRows: any[],
+    allScopedRows: any[],
+    fVals: Record<string, string>
+  ) => {
+    const classSel = fVals?.class_grade;
+    const rankPool = allScopedRows.filter((s) => {
+      if (s.archived) return false;
+      if (!isCentralAdmin && !s.result_published) return false;
+      if (classSel && classSel !== "all") {
+        const c = String(s.class_grade || "").trim();
+        if (classSel === "__missing__") return !c;
+        return c.toLowerCase() === classSel.trim().toLowerCase();
+      }
+      return true;
+    });
+    const rankMap = computeStudentRanks(rankPool);
+    return filteredRows.map((r) => {
+      const canShowScores = isCentralAdmin || Boolean(r.result_published);
+      const stats = canShowScores
+        ? calcCombinedExamStats(r.written_exam_marks, r.viva_marks)
+        : null;
+      return {
+        ...r,
+        _exam_rank: canShowScores ? rankMap.get(String(r.id)) ?? null : null,
+        _exam_total: stats?.totalObtained ?? null,
+        _exam_pct: stats?.percentageText ?? "—",
+        _rankMap: rankMap,
+      };
+    });
+  };
+
+  const studentSortOptions: ModuleSortOption[] = [
+    {
+      key: "default",
+      label: "Newest Added",
+      defaultDir: "desc",
+      compare: (a, b, dir) => {
+        const da = new Date(a.created_at || 0).getTime();
+        const db = new Date(b.created_at || 0).getTime();
+        return dir === "asc" ? da - db : db - da;
+      },
+    },
+    {
+      key: "rank",
+      label: "Rank",
+      defaultDir: "asc",
+      compare: (a, b, dir) =>
+        compareStudentsByExamSort(
+          a,
+          b,
+          "rank",
+          dir,
+          a._rankMap || new Map<string, number>()
+        ),
+    },
+    {
+      key: "total",
+      label: "Total Marks",
+      defaultDir: "desc",
+      compare: (a, b, dir) =>
+        compareStudentsByExamSort(
+          a,
+          b,
+          "total",
+          dir,
+          a._rankMap || new Map<string, number>()
+        ),
+    },
+    {
+      key: "class",
+      label: "Class",
+      defaultDir: "asc",
+      compare: (a, b, dir) =>
+        compareStudentsByExamSort(
+          a,
+          b,
+          "class",
+          dir,
+          a._rankMap || new Map<string, number>()
+        ),
+    },
+    {
+      key: "name",
+      label: "Student Name",
+      defaultDir: "asc",
+      compare: (a, b, dir) =>
+        compareStudentsByExamSort(
+          a,
+          b,
+          "name",
+          dir,
+          a._rankMap || new Map<string, number>()
+        ),
+    },
+    {
+      key: "reg",
+      label: "Reg ID",
+      defaultDir: "asc",
+      compare: (a, b, dir) =>
+        compareStudentsByExamSort(
+          a,
+          b,
+          "reg",
+          dir,
+          a._rankMap || new Map<string, number>()
+        ),
+    },
+  ];
+
+  return (
       <div className="mx-auto max-w-2xl py-8">
         <div className="card p-8 sm:p-10 text-center space-y-4">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-700 border border-amber-200">
@@ -768,6 +883,16 @@ export default function Students() {
   const up = (v: any) => (v !== null && v !== undefined && v !== "" ? String(v).toUpperCase() : "");
 
   const columns: ModuleColumn[] = [
+    ...(isCentralAdmin || isDivHead || isSubUser
+      ? [
+          {
+            key: "_exam_rank",
+            label: "Rank",
+            defaultVisible: true,
+            format: (v: any) => (v ? `#${v}` : "—"),
+          },
+        ]
+      : []),
     { key: "registration_no", label: "Registration ID", format: up },
     { key: "full_name", label: "Student Full Name", format: up },
     {
@@ -864,6 +989,30 @@ export default function Students() {
             label: "Final Pass",
             defaultVisible: false,
             format: (v: any) => (v ? String(v).toUpperCase() : "PENDING"),
+          },
+          {
+            key: "written_exam_marks",
+            label: "Written Mark",
+            defaultVisible: false,
+            format: (v: any) => (v !== null && v !== undefined ? String(v) : "—"),
+          },
+          {
+            key: "viva_marks",
+            label: "Viva Mark",
+            defaultVisible: false,
+            format: (v: any) => (v !== null && v !== undefined ? String(v) : "—"),
+          },
+          {
+            key: "_exam_total",
+            label: "Total Score",
+            defaultVisible: false,
+            format: (v: any) => (v !== null && v !== undefined ? String(v) : "—"),
+          },
+          {
+            key: "_exam_pct",
+            label: "Total %",
+            defaultVisible: false,
+            format: (v: any) => v || "—",
           },
           {
             key: "assigned_campus_id",
@@ -1167,11 +1316,9 @@ export default function Students() {
     {
       key: "class_grade",
       label: "Classes",
-      options: [
-        { value: "7TH", label: "7TH" },
-        { value: "8TH", label: "8TH" },
-        { value: "__missing__", label: "Class Blank" },
-      ],
+      autoFromRows: true,
+      includeMissingOption: true,
+      missingLabel: "Class Blank",
     },
     {
       key: "profile_complete",
@@ -1550,6 +1697,116 @@ export default function Students() {
     setRefreshKey((k) => k + 1);
   };
 
+  const enrichStudentRowsWithRank = (
+    filteredRows: any[],
+    allScopedRows: any[],
+    fVals: Record<string, string>
+  ) => {
+    const classSel = fVals?.class_grade;
+    const rankPool = allScopedRows.filter((s) => {
+      if (s.archived) return false;
+      if (!isCentralAdmin && !s.result_published) return false;
+      if (classSel && classSel !== "all") {
+        const c = String(s.class_grade || "").trim();
+        if (classSel === "__missing__") return !c;
+        return c.toLowerCase() === classSel.trim().toLowerCase();
+      }
+      return true;
+    });
+    const rankMap = computeStudentRanks(rankPool);
+    return filteredRows.map((r) => {
+      const canShowScores = isCentralAdmin || Boolean(r.result_published);
+      const stats = canShowScores
+        ? calcCombinedExamStats(r.written_exam_marks, r.viva_marks)
+        : null;
+      return {
+        ...r,
+        _exam_rank: canShowScores ? rankMap.get(String(r.id)) ?? null : null,
+        _exam_total: stats?.totalObtained ?? null,
+        _exam_pct: stats?.percentageText ?? "—",
+        _rankMap: rankMap,
+      };
+    });
+  };
+
+  const studentSortOptions: ModuleSortOption[] = [
+    {
+      key: "default",
+      label: "Newest Added",
+      defaultDir: "desc",
+      compare: (a, b, dir) => {
+        const da = new Date(a.created_at || 0).getTime();
+        const db = new Date(b.created_at || 0).getTime();
+        return dir === "asc" ? da - db : db - da;
+      },
+    },
+    {
+      key: "rank",
+      label: "Rank",
+      defaultDir: "asc",
+      compare: (a, b, dir) =>
+        compareStudentsByExamSort(
+          a,
+          b,
+          "rank",
+          dir,
+          a._rankMap || new Map<string, number>()
+        ),
+    },
+    {
+      key: "total",
+      label: "Total Marks",
+      defaultDir: "desc",
+      compare: (a, b, dir) =>
+        compareStudentsByExamSort(
+          a,
+          b,
+          "total",
+          dir,
+          a._rankMap || new Map<string, number>()
+        ),
+    },
+    {
+      key: "class",
+      label: "Class",
+      defaultDir: "asc",
+      compare: (a, b, dir) =>
+        compareStudentsByExamSort(
+          a,
+          b,
+          "class",
+          dir,
+          a._rankMap || new Map<string, number>()
+        ),
+    },
+    {
+      key: "name",
+      label: "Student Name",
+      defaultDir: "asc",
+      compare: (a, b, dir) =>
+        compareStudentsByExamSort(
+          a,
+          b,
+          "name",
+          dir,
+          a._rankMap || new Map<string, number>()
+        ),
+    },
+    {
+      key: "reg",
+      label: "Reg ID",
+      defaultDir: "asc",
+      compare: (a, b, dir) =>
+        compareStudentsByExamSort(
+          a,
+          b,
+          "reg",
+          dir,
+          a._rankMap || new Map<string, number>()
+        ),
+    },
+  ];
+
   return (
     <>
       <ModulePage
@@ -1579,6 +1836,10 @@ export default function Students() {
         defaultFilterValues={isCentralAdmin ? { archived: "active" } : undefined}
         refreshKey={refreshKey}
         campScoped={!isDivHead && !isSubUser}
+        sortOptions={studentSortOptions}
+        defaultSortKey="default"
+        defaultSortDir="desc"
+        enrichRows={enrichStudentRowsWithRank}
         defaultFormValues={
           isSubUser
             ? { division: profile?.division || "", zone: profile?.zone || "" }
@@ -1689,7 +1950,117 @@ export default function Students() {
           ).length;
           const arrivedCnt = filteredRows.filter((r) => Boolean(r.arrived)).length;
           const publishedCnt = filteredRows.filter((r) => Boolean(r.result_published)).length;
-          return (
+          const enrichStudentRowsWithRank = (
+    filteredRows: any[],
+    allScopedRows: any[],
+    fVals: Record<string, string>
+  ) => {
+    const classSel = fVals?.class_grade;
+    const rankPool = allScopedRows.filter((s) => {
+      if (s.archived) return false;
+      if (!isCentralAdmin && !s.result_published) return false;
+      if (classSel && classSel !== "all") {
+        const c = String(s.class_grade || "").trim();
+        if (classSel === "__missing__") return !c;
+        return c.toLowerCase() === classSel.trim().toLowerCase();
+      }
+      return true;
+    });
+    const rankMap = computeStudentRanks(rankPool);
+    return filteredRows.map((r) => {
+      const canShowScores = isCentralAdmin || Boolean(r.result_published);
+      const stats = canShowScores
+        ? calcCombinedExamStats(r.written_exam_marks, r.viva_marks)
+        : null;
+      return {
+        ...r,
+        _exam_rank: canShowScores ? rankMap.get(String(r.id)) ?? null : null,
+        _exam_total: stats?.totalObtained ?? null,
+        _exam_pct: stats?.percentageText ?? "—",
+        _rankMap: rankMap,
+      };
+    });
+  };
+
+  const studentSortOptions: ModuleSortOption[] = [
+    {
+      key: "default",
+      label: "Newest Added",
+      defaultDir: "desc",
+      compare: (a, b, dir) => {
+        const da = new Date(a.created_at || 0).getTime();
+        const db = new Date(b.created_at || 0).getTime();
+        return dir === "asc" ? da - db : db - da;
+      },
+    },
+    {
+      key: "rank",
+      label: "Rank",
+      defaultDir: "asc",
+      compare: (a, b, dir) =>
+        compareStudentsByExamSort(
+          a,
+          b,
+          "rank",
+          dir,
+          a._rankMap || new Map<string, number>()
+        ),
+    },
+    {
+      key: "total",
+      label: "Total Marks",
+      defaultDir: "desc",
+      compare: (a, b, dir) =>
+        compareStudentsByExamSort(
+          a,
+          b,
+          "total",
+          dir,
+          a._rankMap || new Map<string, number>()
+        ),
+    },
+    {
+      key: "class",
+      label: "Class",
+      defaultDir: "asc",
+      compare: (a, b, dir) =>
+        compareStudentsByExamSort(
+          a,
+          b,
+          "class",
+          dir,
+          a._rankMap || new Map<string, number>()
+        ),
+    },
+    {
+      key: "name",
+      label: "Student Name",
+      defaultDir: "asc",
+      compare: (a, b, dir) =>
+        compareStudentsByExamSort(
+          a,
+          b,
+          "name",
+          dir,
+          a._rankMap || new Map<string, number>()
+        ),
+    },
+    {
+      key: "reg",
+      label: "Reg ID",
+      defaultDir: "asc",
+      compare: (a, b, dir) =>
+        compareStudentsByExamSort(
+          a,
+          b,
+          "reg",
+          dir,
+          a._rankMap || new Map<string, number>()
+        ),
+    },
+  ];
+
+  return (
             <div className="space-y-2 border-b border-[#e8eeea] bg-[#fafcfb] px-5 py-3">
               {opMsg && (
                 <div

@@ -12,9 +12,16 @@ import {
   VIVA_DEFAULT_MAX,
   WRITTEN_DEFAULT_MAX,
   calcCombinedExamStats,
+  compareStudentsByExamSort,
+  computeStudentRanks,
+  describeExamSort,
+  extractClassOptions,
+  type SortDirection,
+  type StudentExamSortField,
 } from "@/lib/examBreakdowns";
 import { TablePagination, usePagination } from "./TablePagination";
 import {
+  ArrowUpDown,
   Award,
   CheckCircle2,
   Download,
@@ -74,7 +81,10 @@ export function PublishedResultsPanel({
   const [search, setSearch] = useState("");
   const [eligFilter, setEligFilter] = useState("all");
   const [zoneFilter, setZoneFilter] = useState("all");
+  const [classFilter, setClassFilter] = useState("all");
   const [addedScope, setAddedScope] = useState<"all" | "mine">("all");
+  const [sortField, setSortField] = useState<StudentExamSortField>("rank");
+  const [sortDir, setSortDir] = useState<SortDirection>("asc");
 
   const loadResults = async () => {
     setLoading(true);
@@ -130,23 +140,66 @@ export function PublishedResultsPanel({
     return Array.from(s).sort((a, b) => a.localeCompare(b));
   }, [rows]);
 
+  const classOptions = useMemo(() => extractClassOptions(rows), [rows]);
+
+  const rankMap = useMemo(() => {
+    const scope = rows.filter((r) => {
+      if (classFilter === "all") return true;
+      const cls = String(r.class_grade || "").trim();
+      if (classFilter === "__missing__") return !cls;
+      return cls === classFilter;
+    });
+    return computeStudentRanks(scope);
+  }, [rows, classFilter]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return rows.filter((r) => {
+    const list = rows.filter((r) => {
       if (addedScope === "mine" && r.registered_by !== profile?.id) return false;
       if (zoneFilter !== "all" && (r.zone || "") !== zoneFilter) return false;
+      if (classFilter !== "all") {
+        const cls = String(r.class_grade || "").trim();
+        if (classFilter === "__missing__") {
+          if (cls) return false;
+        } else if (cls !== classFilter) {
+          return false;
+        }
+      }
       if (eligFilter !== "all" && (r.eligibility_status || "pending") !== eligFilter)
         return false;
       if (!q) return true;
       return (
         r.full_name?.toLowerCase().includes(q) ||
         r.registration_no?.toLowerCase().includes(q) ||
+        r.class_grade?.toLowerCase().includes(q) ||
         r.zone?.toLowerCase().includes(q) ||
         r.institution?.toLowerCase().includes(q) ||
         r.registered_by_name?.toLowerCase().includes(q)
       );
     });
-  }, [rows, addedScope, zoneFilter, eligFilter, search, profile?.id]);
+    return [...list].sort((a, b) =>
+      compareStudentsByExamSort(
+        a,
+        b,
+        sortField,
+        sortDir,
+        rankMap,
+        a.written_exam_max_marks || WRITTEN_DEFAULT_MAX,
+        a.viva_exam_max_marks || VIVA_DEFAULT_MAX
+      )
+    );
+  }, [
+    rows,
+    addedScope,
+    zoneFilter,
+    classFilter,
+    eligFilter,
+    search,
+    profile?.id,
+    sortField,
+    sortDir,
+    rankMap,
+  ]);
 
   const {
     page,
@@ -167,6 +220,14 @@ export function PublishedResultsPanel({
   }, [rows, profile?.id]);
 
   const exportColumns: ExportColumn[] = [
+    {
+      key: "id",
+      label: "Rank",
+      format: (_, r) => {
+        const rk = rankMap.get(String(r.id));
+        return rk !== undefined ? `#${rk}` : "—";
+      },
+    },
     { key: "registration_no", label: "Reg ID" },
     { key: "full_name", label: "Student Name" },
     { key: "class_grade", label: "Class" },
@@ -254,8 +315,22 @@ export function PublishedResultsPanel({
                 type="button"
                 onClick={() =>
                   exportRowsToPdf(filtered, exportColumns, {
-                    title: "Published Student Results",
-                    subtitle: [profile?.division, profile?.zone].filter(Boolean).join(" · ") || "Camp Results",
+                    title:
+                      sortField === "rank"
+                        ? "Published Student Rank List"
+                        : "Published Student Results",
+                    subtitle: [
+                      [profile?.division, profile?.zone].filter(Boolean).join(" · ") ||
+                        "Camp Results",
+                      classFilter === "all"
+                        ? "All Classes"
+                        : classFilter === "__missing__"
+                        ? "Class: Unassigned"
+                        : `Class: ${classFilter}`,
+                      `Order: ${describeExamSort(sortField, sortDir)}`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
                     filename: "published-camp-results",
                   })
                 }
@@ -335,6 +410,22 @@ export function PublishedResultsPanel({
             </select>
           )}
 
+          {classOptions.length > 0 && (
+            <select
+              value={classFilter}
+              onChange={(e) => setClassFilter(e.target.value)}
+              className="rounded-xl border border-[#dce4df] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none"
+            >
+              <option value="all">All Classes</option>
+              {classOptions.map((c) => (
+                <option key={c} value={c}>
+                  Class: {c}
+                </option>
+              ))}
+              <option value="__missing__">No Class Set</option>
+            </select>
+          )}
+
           <select
             value={eligFilter}
             onChange={(e) => setEligFilter(e.target.value)}
@@ -346,6 +437,40 @@ export function PublishedResultsPanel({
             <option value="not_eligible">Not Eligible</option>
             <option value="pending">Pending</option>
           </select>
+
+          <div className="inline-flex items-center gap-1 rounded-xl border border-[#dce4df] bg-white p-0.5">
+            <select
+              aria-label="Sort published results by"
+              value={sortField}
+              onChange={(e) => {
+                const next = e.target.value as StudentExamSortField;
+                setSortField(next);
+                setSortDir(
+                  next === "total" || next === "written" || next === "viva"
+                    ? "desc"
+                    : "asc"
+                );
+              }}
+              className="bg-transparent px-2 py-1 text-xs font-semibold text-slate-700 outline-none"
+            >
+              <option value="rank">Sort: Rank</option>
+              <option value="total">Sort: Total Score</option>
+              <option value="written">Sort: Written</option>
+              <option value="viva">Sort: Viva</option>
+              <option value="class">Sort: Class</option>
+              <option value="name">Sort: Name</option>
+              <option value="reg">Sort: Reg ID</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+              className="inline-flex items-center gap-1 rounded-lg bg-[#f8faf9] border border-[#dce4df] px-2 py-1 text-xs font-bold text-forest hover:bg-mint-soft"
+              title="Toggle Ascending / Descending"
+            >
+              <ArrowUpDown size={12} />
+              {sortDir === "asc" ? "Asc ↑" : "Desc ↓"}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -373,11 +498,20 @@ export function PublishedResultsPanel({
         <>
           {/* Mobile Cards */}
           <div className="md:hidden divide-y divide-[#eef2ef]">
-            {pagedFiltered.map((r) => (
+            {pagedFiltered.map((r) => {
+              const rank = rankMap.get(String(r.id));
+              return (
               <div key={r.id} className="p-4 space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="font-bold text-sm text-slate-900">{r.full_name}</div>
+                    <div className="flex items-center gap-2">
+                      {rank !== undefined && (
+                        <span className="rounded-full bg-mint-soft px-2 py-0.5 font-mono text-[11px] font-extrabold text-forest">
+                          #{rank}
+                        </span>
+                      )}
+                      <div className="font-bold text-sm text-slate-900">{r.full_name}</div>
+                    </div>
                     <div className="mt-0.5 text-xs text-slate-500">
                       <span className="font-mono font-semibold text-forest">
                         {r.registration_no || "—"}
@@ -440,7 +574,8 @@ export function PublishedResultsPanel({
                   <div className="text-xs text-slate-600">{r.eligibility_remarks}</div>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Desktop Table */}
@@ -448,6 +583,7 @@ export function PublishedResultsPanel({
             <table className="table w-full">
               <thead>
                 <tr>
+                  <th>Rank</th>
                   <th>Reg ID</th>
                   <th>Student Name</th>
                   <th>Class / Gender</th>
@@ -462,8 +598,19 @@ export function PublishedResultsPanel({
                 </tr>
               </thead>
               <tbody>
-                {pagedFiltered.map((r) => (
+                {pagedFiltered.map((r) => {
+                  const rank = rankMap.get(String(r.id));
+                  return (
                   <tr key={r.id}>
+                    <td>
+                      {rank !== undefined ? (
+                        <span className="inline-flex rounded-full bg-mint-soft px-2.5 py-0.5 font-mono text-xs font-extrabold text-forest">
+                          #{rank}
+                        </span>
+                      ) : (
+                        <span className="font-mono text-xs text-slate-300">—</span>
+                      )}
+                    </td>
                     <td className="font-mono text-xs font-semibold text-forest">
                       {r.registration_no || "—"}
                     </td>
@@ -527,7 +674,8 @@ export function PublishedResultsPanel({
                       {r.eligibility_remarks || "—"}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -279,3 +279,195 @@ export function calcCombinedExamStats(
     percentageText: percentage !== null ? `${percentage}%` : "—",
   };
 }
+
+export type StudentExamSortField =
+  | "rank"
+  | "total"
+  | "written"
+  | "viva"
+  | "class"
+  | "name"
+  | "reg";
+
+export type SortDirection = "asc" | "desc";
+
+export function computeStudentRanks(
+  students: any[],
+  writtenMax: number = WRITTEN_DEFAULT_MAX,
+  vivaMax: number = VIVA_DEFAULT_MAX
+): Map<string, number> {
+  const scored = students
+    .map((s) => {
+      const stats = calcCombinedExamStats(
+        s.written_exam_marks,
+        s.viva_marks,
+        writtenMax,
+        vivaMax
+      );
+      return {
+        id: String(s.id),
+        total: stats.totalObtained,
+        written: stats.writtenVal ?? -1,
+        viva: stats.vivaVal ?? -1,
+        name: String(s.full_name || ""),
+      };
+    })
+    .filter((x) => x.total !== null) as {
+    id: string;
+    total: number;
+    written: number;
+    viva: number;
+    name: string;
+  }[];
+
+  scored.sort(
+    (a, b) =>
+      b.total - a.total ||
+      b.written - a.written ||
+      b.viva - a.viva ||
+      a.name.localeCompare(b.name)
+  );
+
+  const rankMap = new Map<string, number>();
+  let currentRank = 0;
+  let prevTotal: number | null = null;
+  scored.forEach((item, idx) => {
+    if (prevTotal === null || item.total !== prevTotal) {
+      currentRank = idx + 1;
+      prevTotal = item.total;
+    }
+    rankMap.set(item.id, currentRank);
+  });
+
+  return rankMap;
+}
+
+export function extractClassOptions(students: any[]): string[] {
+  const set = new Set<string>();
+  students.forEach((s) => {
+    const val = String(s.class_grade || "").trim();
+    if (val) set.add(val);
+  });
+  return Array.from(set).sort((a, b) =>
+    a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })
+  );
+}
+
+export function compareStudentsByExamSort(
+  a: any,
+  b: any,
+  field: StudentExamSortField,
+  dir: SortDirection,
+  rankMap: Map<string, number>,
+  writtenMax: number = WRITTEN_DEFAULT_MAX,
+  vivaMax: number = VIVA_DEFAULT_MAX
+): number {
+  const factor = dir === "asc" ? 1 : -1;
+  const sa = calcCombinedExamStats(
+    a.written_exam_marks,
+    a.viva_marks,
+    writtenMax,
+    vivaMax
+  );
+  const sb = calcCombinedExamStats(
+    b.written_exam_marks,
+    b.viva_marks,
+    writtenMax,
+    vivaMax
+  );
+
+  const cmpName = () =>
+    String(a.full_name || "").localeCompare(String(b.full_name || ""), undefined, {
+      sensitivity: "base",
+    });
+
+  if (field === "rank") {
+    const ra = rankMap.get(String(a.id));
+    const rb = rankMap.get(String(b.id));
+    if (ra !== undefined && rb !== undefined) {
+      if (ra !== rb) return (ra - rb) * factor;
+      // Within ties, keep higher written/viva first
+      const wDiff = (sb.writtenVal ?? -1) - (sa.writtenVal ?? -1);
+      if (wDiff !== 0) return wDiff;
+      return cmpName();
+    }
+    if (ra !== undefined) return -1;
+    if (rb !== undefined) return 1;
+    return cmpName();
+  }
+
+  if (field === "total" || field === "written" || field === "viva") {
+    const va =
+      field === "total"
+        ? sa.totalObtained
+        : field === "written"
+        ? sa.writtenVal
+        : sa.vivaVal;
+    const vb =
+      field === "total"
+        ? sb.totalObtained
+        : field === "written"
+        ? sb.writtenVal
+        : sb.vivaVal;
+    if (va !== null && vb !== null) {
+      if (va !== vb) return (va - vb) * factor;
+      return cmpName();
+    }
+    if (va !== null) return -1;
+    if (vb !== null) return 1;
+    return cmpName();
+  }
+
+  if (field === "class") {
+    const ca = String(a.class_grade || "").trim();
+    const cb = String(b.class_grade || "").trim();
+    if (ca && cb) {
+      const c = ca.localeCompare(cb, undefined, { numeric: true, sensitivity: "base" });
+      if (c !== 0) return c * factor;
+      // Secondary sort inside same class by Rank if ranked, else Name
+      const ra = rankMap.get(String(a.id));
+      const rb = rankMap.get(String(b.id));
+      if (ra !== undefined && rb !== undefined && ra !== rb) return ra - rb;
+      if (ra !== undefined && rb === undefined) return -1;
+      if (rb !== undefined && ra === undefined) return 1;
+      return cmpName();
+    }
+    if (ca) return -1;
+    if (cb) return 1;
+    return cmpName();
+  }
+
+  if (field === "reg") {
+    const ra = String(a.registration_no || "").trim();
+    const rb = String(b.registration_no || "").trim();
+    if (ra && rb) {
+      const c = ra.localeCompare(rb, undefined, { numeric: true, sensitivity: "base" });
+      if (c !== 0) return c * factor;
+    }
+    if (ra && !rb) return -1;
+    if (!ra && rb) return 1;
+    return cmpName();
+  }
+
+  return cmpName() * factor;
+}
+
+export function describeExamSort(field: StudentExamSortField, dir: SortDirection): string {
+  const asc = dir === "asc";
+  switch (field) {
+    case "rank":
+      return asc ? "Rank (1 -> Last)" : "Rank (Last -> 1)";
+    case "total":
+      return asc ? "Total Score (Low -> High)" : "Total Score (High -> Low)";
+    case "written":
+      return asc ? "Written Mark (Low -> High)" : "Written Mark (High -> Low)";
+    case "viva":
+      return asc ? "Viva Mark (Low -> High)" : "Viva Mark (High -> Low)";
+    case "class":
+      return asc ? "Class (Asc)" : "Class (Desc)";
+    case "reg":
+      return asc ? "Reg ID (Asc)" : "Reg ID (Desc)";
+    case "name":
+      return asc ? "Name (A -> Z)" : "Name (Z -> A)";
+  }
+}

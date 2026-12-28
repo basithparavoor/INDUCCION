@@ -36,14 +36,20 @@ import {
   WRITTEN_SECTIONS,
   WRITTEN_DEFAULT_MAX,
   calcCombinedExamStats,
+  compareStudentsByExamSort,
+  computeStudentRanks,
+  describeExamSort,
+  extractClassOptions,
   formatBreakdownSummary,
   formatPercentageText,
   parseBreakdownStrings,
   sumStringBreakdown,
   toStringBreakdown,
   validateStringBreakdown,
+  type SortDirection,
   type StringBreakdown,
   type StudentExamBreakdown,
+  type StudentExamSortField,
 } from "@/lib/examBreakdowns";
 import {
   GraduationCap,
@@ -73,6 +79,7 @@ import {
   UserCog,
   LayoutGrid,
   ArrowLeftRight,
+  ArrowUpDown,
   Sparkles,
   Wand2,
 } from "lucide-react";
@@ -167,8 +174,11 @@ export default function FinalExamsAndVivaPage() {
   const [search, setSearch] = useState("");
   const [hallFilter, setHallFilter] = useState("all");
   const [deskFilter, setDeskFilter] = useState("all");
+  const [classFilter, setClassFilter] = useState("all");
   const [passFilter, setPassFilter] = useState("all");
   const [arrivedOnly, setArrivedOnly] = useState(true);
+  const [sortField, setSortField] = useState<StudentExamSortField>("rank");
+  const [sortDir, setSortDir] = useState<SortDirection>("asc");
   const [showWrittenSections, setShowWrittenSections] = useState(true);
   const [breakdownsMap, setBreakdownsMap] = useState<Record<string, StudentExamBreakdown>>({});
   const [writtenDrafts, setWrittenDrafts] = useState<
@@ -516,11 +526,34 @@ export default function FinalExamsAndVivaPage() {
     }
   }, [isExamAdmin, halls, selectedHallId]);
 
-  // Filtered Students for Written Marks & Results
+  const classOptions = useMemo(() => extractClassOptions(students), [students]);
+
+  const examRankMap = useMemo(() => {
+    const scope = students.filter((s) => {
+      if (arrivedOnly && !s.arrived) return false;
+      if (classFilter !== "all") {
+        const cls = String(s.class_grade || "").trim();
+        if (classFilter === "__missing__") return !cls;
+        if (cls !== classFilter) return false;
+      }
+      return true;
+    });
+    return computeStudentRanks(scope, writtenMaxMarks, vivaMaxMarks);
+  }, [students, arrivedOnly, classFilter, writtenMaxMarks, vivaMaxMarks]);
+
+  // Filtered & Sorted Students for Written Marks & Results
   const filteredStudents = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return students.filter((s) => {
+    const list = students.filter((s) => {
       if (arrivedOnly && !s.arrived) return false;
+      if (classFilter !== "all") {
+        const cls = String(s.class_grade || "").trim();
+        if (classFilter === "__missing__") {
+          if (cls) return false;
+        } else if (cls !== classFilter) {
+          return false;
+        }
+      }
       if (hallFilter !== "all") {
         if (hallFilter === "__missing__") {
           if (s.exam_hall_id) return false;
@@ -543,10 +576,35 @@ export default function FinalExamsAndVivaPage() {
         s.full_name?.toLowerCase().includes(q) ||
         s.registration_no?.toLowerCase().includes(q) ||
         s.hall_seat_no?.toLowerCase().includes(q) ||
+        s.class_grade?.toLowerCase().includes(q) ||
         s.division?.toLowerCase().includes(q)
       );
     });
-  }, [students, arrivedOnly, hallFilter, deskFilter, passFilter, search]);
+    return [...list].sort((a, b) =>
+      compareStudentsByExamSort(
+        a,
+        b,
+        sortField,
+        sortDir,
+        examRankMap,
+        writtenMaxMarks,
+        vivaMaxMarks
+      )
+    );
+  }, [
+    students,
+    arrivedOnly,
+    classFilter,
+    hallFilter,
+    deskFilter,
+    passFilter,
+    search,
+    sortField,
+    sortDir,
+    examRankMap,
+    writtenMaxMarks,
+    vivaMaxMarks,
+  ]);
 
   // Students for Active Viva Desk Sheet
   const vivaStudents = useMemo(() => {
@@ -1655,10 +1713,12 @@ export default function FinalExamsAndVivaPage() {
     );
   }
 
-  // Combined Export Data
+  // Combined Export Data (reflects current Rank, Class filter & Sort order)
   const exportCols: ExportColumn[] = [
+    { key: "rank", label: "Rank" },
     { key: "registration_no", label: "Reg ID" },
     { key: "full_name", label: "Student Name" },
+    { key: "class_grade", label: "Class" },
     { key: "division", label: "Division" },
     { key: "hall_label", label: "Exam Hall (Seat)" },
     { key: "written_exam_attendance", label: "Hall Attendance" },
@@ -1676,6 +1736,7 @@ export default function FinalExamsAndVivaPage() {
     const h = s.exam_hall_id ? hallMap.get(s.exam_hall_id) : null;
     const d = s.viva_desk_id ? deskMap.get(s.viva_desk_id) : null;
     const bd = breakdownsMap[s.id];
+    const rank = examRankMap.get(String(s.id));
     const stats = calcCombinedExamStats(
       s.written_exam_marks,
       s.viva_marks,
@@ -1683,8 +1744,10 @@ export default function FinalExamsAndVivaPage() {
       vivaMaxMarks
     );
     return {
+      rank: rank !== undefined ? `#${rank}` : "—",
       registration_no: s.registration_no || "—",
       full_name: s.full_name,
+      class_grade: s.class_grade || "—",
       division: s.division || "—",
       hall_label: h ? `${h.hall_code} (${s.hall_seat_no || "—"})` : "—",
       written_exam_attendance: s.written_exam_attendance || "unmarked",
@@ -1699,6 +1762,25 @@ export default function FinalExamsAndVivaPage() {
       final_pass_status: String(s.final_pass_status || "pending").toUpperCase(),
     };
   });
+
+  const exportPdfTitle =
+    sortField === "rank"
+      ? classFilter !== "all" && classFilter !== "__missing__"
+        ? `Class ${classFilter} Exam Rank List`
+        : "Final Exam Rank List & Marksheet"
+      : classFilter !== "all" && classFilter !== "__missing__"
+      ? `Class ${classFilter} Final Marklist`
+      : "Final Written & Viva Marklist";
+
+  const exportPdfSubtitle = [
+    `${writtenTitle} (/${writtenMaxMarks}) + ${vivaTitle} (/${vivaMaxMarks})`,
+    classFilter === "all"
+      ? "All Classes"
+      : classFilter === "__missing__"
+      ? "Class: Unassigned"
+      : `Class: ${classFilter}`,
+    `Order: ${describeExamSort(sortField, sortDir)}`,
+  ].join(" · ");
 
   const vivaDeskUsers = staffProfiles.filter((p) => p.role === "viva_desk");
   const invigilatorUsers = staffProfiles.filter((p) => p.role === "invigilator");
@@ -1750,14 +1832,14 @@ export default function FinalExamsAndVivaPage() {
                 disabled={!exportRows.length}
                 onClick={() =>
                   exportRowsToPdf(exportRows, exportCols, {
-                    title: "Final Written & Viva Marklist",
-                    subtitle: `${writtenTitle} (/${writtenMaxMarks}) + ${vivaTitle} (/${vivaMaxMarks})`,
+                    title: exportPdfTitle,
+                    subtitle: exportPdfSubtitle,
                     filename: `induccion-final-results-${new Date().toISOString().slice(0, 10)}.pdf`,
                   })
                 }
                 className="btn-secondary"
               >
-                <FileText size={15} /> Results PDF
+                <FileText size={15} /> {sortField === "rank" ? "Rank List PDF" : "Results PDF"}
               </button>
             </>
           )}
@@ -1911,6 +1993,20 @@ export default function FinalExamsAndVivaPage() {
               </select>
 
               <select
+                value={classFilter}
+                onChange={(e) => setClassFilter(e.target.value)}
+                className="input w-auto text-xs font-semibold"
+              >
+                <option value="all">All Classes</option>
+                {classOptions.map((c) => (
+                  <option key={c} value={c}>
+                    Class: {c}
+                  </option>
+                ))}
+                <option value="__missing__">No Class Set</option>
+              </select>
+
+              <select
                 value={passFilter}
                 onChange={(e) => setPassFilter(e.target.value)}
                 className="input w-auto text-xs font-semibold"
@@ -1920,6 +2016,40 @@ export default function FinalExamsAndVivaPage() {
                 <option value="failed">Failed</option>
                 <option value="pending">Pending</option>
               </select>
+
+              <div className="inline-flex items-center gap-1 rounded-xl border border-[#dce4df] bg-[#f8faf9] p-1">
+                <select
+                  value={sortField}
+                  onChange={(e) => {
+                    const next = e.target.value as StudentExamSortField;
+                    setSortField(next);
+                    setSortDir(
+                      next === "total" || next === "written" || next === "viva"
+                        ? "desc"
+                        : "asc"
+                    );
+                  }}
+                  className="bg-transparent px-2 py-1 text-xs font-semibold text-slate-700 outline-none"
+                  aria-label="Sort students by"
+                >
+                  <option value="rank">Sort: Rank</option>
+                  <option value="total">Sort: Total Score</option>
+                  <option value="written">Sort: Written Mark</option>
+                  <option value="viva">Sort: Viva Mark</option>
+                  <option value="class">Sort: Class</option>
+                  <option value="name">Sort: Name</option>
+                  <option value="reg">Sort: Reg ID</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white border border-[#dce4df] px-2.5 py-1 text-xs font-bold text-forest hover:bg-mint-soft"
+                  title="Toggle Ascending / Descending"
+                >
+                  <ArrowUpDown size={12} />
+                  {sortDir === "asc" ? "Asc ↑" : "Desc ↓"}
+                </button>
+              </div>
 
               <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer px-2">
                 <input
@@ -2005,15 +2135,36 @@ export default function FinalExamsAndVivaPage() {
                   writtenMaxMarks,
                   vivaMaxMarks
                 );
+                const rank = examRankMap.get(String(s.id));
                 return (
                   <div key={s.id} className="p-4 space-y-3">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="font-bold text-sm text-slate-900">{s.full_name}</div>
+                        <div className="flex items-center gap-2">
+                          {rank !== undefined && (
+                            <span
+                              className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-extrabold ${
+                                rank === 1
+                                  ? "bg-amber-100 text-amber-900 border border-amber-300"
+                                  : rank <= 3
+                                  ? "bg-emerald-100 text-emerald-900 border border-emerald-300"
+                                  : "bg-mint-soft text-forest"
+                              }`}
+                            >
+                              Rank #{rank}
+                            </span>
+                          )}
+                          <div className="font-bold text-sm text-slate-900">{s.full_name}</div>
+                        </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px]">
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-semibold text-slate-700">
                             {s.registration_no || "—"}
                           </span>
+                          {s.class_grade && (
+                            <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
+                              {s.class_grade}
+                            </span>
+                          )}
                           {h && (
                             <span className="rounded bg-mint-soft px-2 py-0.5 font-semibold text-forest">
                               {h.hall_code} ({s.hall_seat_no || "—"})
@@ -2222,6 +2373,7 @@ export default function FinalExamsAndVivaPage() {
               <table className="table w-full">
                 <thead>
                   <tr>
+                    <th>Rank</th>
                     <th>Student</th>
                     <th>Hall &amp; Seat</th>
                     <th>Viva Desk</th>
@@ -2264,13 +2416,34 @@ export default function FinalExamsAndVivaPage() {
                       vivaMaxMarks
                     );
 
+                    const rank = examRankMap.get(String(s.id));
+
                     return (
                       <Fragment key={s.id}>
                         <tr>
                           <td>
+                            {rank !== undefined ? (
+                              <span
+                                className={`inline-flex rounded-full px-2.5 py-0.5 font-mono text-xs font-extrabold ${
+                                  rank === 1
+                                    ? "bg-amber-100 text-amber-900 border border-amber-300"
+                                    : rank <= 3
+                                    ? "bg-emerald-100 text-emerald-900 border border-emerald-300"
+                                    : "bg-mint-soft text-forest"
+                                }`}
+                              >
+                                #{rank}
+                              </span>
+                            ) : (
+                              <span className="font-mono text-xs text-slate-300">—</span>
+                            )}
+                          </td>
+                          <td>
                             <div className="font-semibold text-slate-900">{s.full_name}</div>
                             <div className="font-mono text-[11px] text-slate-500">
-                              {s.registration_no || "—"} {s.division ? `· ${s.division}` : ""}
+                              {s.registration_no || "—"}
+                              {s.class_grade ? ` · ${s.class_grade}` : ""}
+                              {s.division ? ` · ${s.division}` : ""}
                             </div>
                           </td>
                           <td className="text-xs">
@@ -2399,7 +2572,7 @@ export default function FinalExamsAndVivaPage() {
                         </tr>
                         {showWrittenSections && (
                           <tr className="bg-[#f8faf9]">
-                            <td colSpan={9} className="!py-2.5 !px-4 space-y-2.5">
+                            <td colSpan={10} className="!py-2.5 !px-4 space-y-2.5">
                               <div>
                                 <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-forest">
                                   Written Exam Sections (Auto Total /{writtenMaxMarks})
@@ -2471,7 +2644,7 @@ export default function FinalExamsAndVivaPage() {
                   })}
                   {!filteredStudents.length && (
                     <tr>
-                      <td colSpan={9} className="py-10 text-center text-sm text-slate-400">
+                      <td colSpan={10} className="py-10 text-center text-sm text-slate-400">
                         No matching students found.
                       </td>
                     </tr>

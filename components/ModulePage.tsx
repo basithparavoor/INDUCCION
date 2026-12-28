@@ -22,7 +22,15 @@ import {
   SlidersHorizontal,
   Check,
   Filter,
+  ArrowUpDown,
 } from "lucide-react";
+
+export type ModuleSortOption = {
+  key: string;
+  label: string;
+  defaultDir?: "asc" | "desc";
+  compare: (a: any, b: any, dir: "asc" | "desc", contextRows: any[]) => number;
+};
 
 export type ModuleFilter = {
   key: string;
@@ -99,6 +107,10 @@ export default function ModulePage({
   rowFilter,
   campScoped = false,
   transformPayload,
+  sortOptions = [],
+  defaultSortKey,
+  defaultSortDir = "asc",
+  enrichRows,
 }: {
   title: string;
   description: string;
@@ -150,6 +162,14 @@ export default function ModulePage({
   rowFilter?: (row: any) => boolean;
   campScoped?: boolean;
   transformPayload?: (payload: Record<string, any>, mode: "create" | "edit") => Record<string, any>;
+  sortOptions?: ModuleSortOption[];
+  defaultSortKey?: string;
+  defaultSortDir?: "asc" | "desc";
+  enrichRows?: (
+    filteredRows: any[],
+    allScopedRows: any[],
+    filterValues: Record<string, string>
+  ) => any[];
 }) {
   const {
     can,
@@ -175,6 +195,10 @@ export default function ModulePage({
     () => defaultFilterValues || {}
   );
   const [showFilters, setShowFilters] = useState(true);
+  const [sortKey, setSortKey] = useState<string>(
+    () => defaultSortKey || (sortOptions[0]?.key ?? "")
+  );
+  const [sortDir, setSortDir] = useState<"asc" | "desc">(defaultSortDir);
 
   const [visibleKeys, setVisibleKeys] = useState<string[]>(() =>
     columns.filter((c) => c.defaultVisible !== false).map((c) => c.key)
@@ -311,7 +335,7 @@ export default function ModulePage({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return scopedRows.filter((r) => {
+    const matched = scopedRows.filter((r) => {
       if (statusFilterKey && statusFilter !== "all") {
         if (String(r[statusFilterKey] ?? "").toLowerCase() !== statusFilter.toLowerCase()) {
           return false;
@@ -338,7 +362,29 @@ export default function ModulePage({
         return display.toLowerCase().includes(q);
       });
     });
-  }, [scopedRows, search, statusFilter, statusFilterKey, columns, resolvedFilters, filterValues]);
+
+    const enriched = enrichRows
+      ? enrichRows(matched, scopedRows, filterValues)
+      : matched;
+
+    const activeSort = sortOptions.find((o) => o.key === sortKey);
+    if (!activeSort) return enriched;
+    return [...enriched].sort((a, b) =>
+      activeSort.compare(a, b, sortDir, enriched)
+    );
+  }, [
+    scopedRows,
+    search,
+    statusFilter,
+    statusFilterKey,
+    columns,
+    resolvedFilters,
+    filterValues,
+    enrichRows,
+    sortOptions,
+    sortKey,
+    sortDir,
+  ]);
 
   const {
     page,
@@ -579,9 +625,30 @@ export default function ModulePage({
       await onExportSinglePdf(targetRows[0]);
       return;
     }
+    const activeFilterSummary = resolvedFilters
+      .map((f) => {
+        const val = filterValues[f.key];
+        if (!val || val === "all") return null;
+        const opt = f.options?.find((o) => o.value === val);
+        return `${f.label}: ${opt?.label || val}`;
+      })
+      .filter(Boolean);
+    const activeSort = sortOptions.find((o) => o.key === sortKey);
+    const sortSummary = activeSort
+      ? `Order: ${activeSort.label} (${sortDir === "asc" ? "Asc" : "Desc"})`
+      : null;
+    const pdfSubtitle = [
+      ...activeFilterSummary,
+      sortSummary,
+      !activeFilterSummary.length && !sortSummary ? description : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
     exportRowsToPdf(targetRows, visibleColumns, {
-      title,
-      subtitle: description,
+      title:
+        activeSort?.key === "rank" ? `${title} — Rank List` : title,
+      subtitle: pdfSubtitle || description,
       filename: `induccion-${table}-${new Date().toISOString().slice(0, 10)}.pdf`,
     });
   };
@@ -890,6 +957,37 @@ export default function ModulePage({
                 <Filter size={13} />
                 Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
               </button>
+            )}
+
+            {sortOptions.length > 0 && (
+              <div className="inline-flex items-center gap-1 rounded-xl border border-[#dce4df] bg-[#f8faf9] p-1">
+                <select
+                  aria-label="Sort records by"
+                  value={sortKey}
+                  onChange={(e) => {
+                    const nextKey = e.target.value;
+                    setSortKey(nextKey);
+                    const opt = sortOptions.find((o) => o.key === nextKey);
+                    if (opt?.defaultDir) setSortDir(opt.defaultDir);
+                  }}
+                  className="bg-transparent px-2 py-1 text-xs font-semibold text-slate-700 outline-none"
+                >
+                  {sortOptions.map((opt) => (
+                    <option key={opt.key} value={opt.key}>
+                      Sort: {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#dce4df] bg-white px-2.5 py-1 text-xs font-bold text-forest hover:bg-mint-soft"
+                  title="Toggle Ascending / Descending"
+                >
+                  <ArrowUpDown size={12} />
+                  {sortDir === "asc" ? "Asc ↑" : "Desc ↓"}
+                </button>
+              </div>
             )}
 
             <div className="relative">
