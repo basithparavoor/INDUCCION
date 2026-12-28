@@ -342,15 +342,30 @@ export function computeStudentRanks(
   return rankMap;
 }
 
+export const STANDARD_CLASS_GRADES = [
+  "5TH",
+  "6TH",
+  "7TH",
+  "8TH",
+  "9TH",
+  "OTHER CLASS",
+] as const;
+
 export function extractClassOptions(students: any[]): string[] {
-  const set = new Set<string>();
+  const extras = new Set<string>();
+  const stdSet = new Set<string>(STANDARD_CLASS_GRADES);
   students.forEach((s) => {
     const val = String(s.class_grade || "").trim();
-    if (val) set.add(val);
+    if (val && !stdSet.has(val)) extras.add(val);
   });
-  return Array.from(set).sort((a, b) =>
+  const sortedExtras = Array.from(extras).sort((a, b) =>
     a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })
   );
+  return [
+    ...STANDARD_CLASS_GRADES.filter((g) => g !== "OTHER CLASS"),
+    ...sortedExtras,
+    "OTHER CLASS",
+  ];
 }
 
 export function compareStudentsByExamSort(

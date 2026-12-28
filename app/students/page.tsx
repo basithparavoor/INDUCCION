@@ -20,6 +20,7 @@ import { recordMatchesCamp, studentMatchesWing } from "@/lib/campWing";
 import { campOpsWrite } from "@/lib/campWrite";
 import { formatDateDmy, formatIstDateTime12h } from "@/lib/dateTime";
 import {
+  STANDARD_CLASS_GRADES,
   calcCombinedExamStats,
   compareStudentsByExamSort,
   computeStudentRanks,
@@ -140,15 +141,6 @@ function normalizeGender(val: string): string {
   if (v === "F" || v === "FEMALE") return "FEMALE";
   return v;
 }
-
-const ALLOWED_CLASS_GRADES = [
-  "5TH",
-  "6TH",
-  "7TH",
-  "8TH",
-  "9TH",
-  "OTHER CLASS",
-] as const;
 
 function normalizeGrade(val: string): string {
   const v = val.trim().toUpperCase();
@@ -673,7 +665,7 @@ export default function Students() {
 
       const hasAllRequired = requiredKeys.every((k) => Boolean(obj[k]));
       const validGender = obj.gender === "MALE" || obj.gender === "FEMALE";
-      const validGrade = (ALLOWED_CLASS_GRADES as readonly string[]).includes(
+      const validGrade = (STANDARD_CLASS_GRADES as readonly string[]).includes(
         obj.class_grade
       );
 
@@ -1168,7 +1160,7 @@ export default function Students() {
       label: "To Class / Grade",
       type: "select",
       required: true,
-      options: ALLOWED_CLASS_GRADES.map((g) => ({ value: g, label: g })),
+      options: STANDARD_CLASS_GRADES.map((g) => ({ value: g, label: g })),
     },
     { key: "institution", label: "Current institution", required: true, uppercase: true },
     { key: "parent_name", label: "Parent name", required: true, uppercase: true },
@@ -1328,6 +1320,7 @@ export default function Students() {
     {
       key: "class_grade",
       label: "Classes",
+      options: STANDARD_CLASS_GRADES.map((g) => ({ value: g, label: g })),
       autoFromRows: true,
       includeMissingOption: true,
       missingLabel: "Class Blank",

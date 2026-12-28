@@ -15,6 +15,7 @@ import { ExamMarksModal } from "@/components/ExamMarksModal";
 import { QrCameraScannerModal, type QrScanStatusMessage } from "@/components/QrCameraScanner";
 import { TablePagination, usePagination } from "@/components/TablePagination";
 import { announceScanResult, unlockScanAudio } from "@/lib/scan-audio";
+import { STANDARD_CLASS_GRADES } from "@/lib/examBreakdowns";
 import {
   QrCode,
   Camera,
@@ -1665,12 +1666,11 @@ export default function ArrivalFeeCounterPage() {
                       onChange={(e) => setFGrade(e.target.value)}
                     >
                       <option value="">Select…</option>
-                      <option value="5TH">5TH</option>
-                      <option value="6TH">6TH</option>
-                      <option value="7TH">7TH</option>
-                      <option value="8TH">8TH</option>
-                      <option value="9TH">9TH</option>
-                      <option value="OTHER CLASS">OTHER CLASS</option>
+                      {STANDARD_CLASS_GRADES.map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
                     </select>
                   </label>
 

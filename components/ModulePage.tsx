@@ -305,10 +305,14 @@ export default function ModulePage({
           vals.add(s);
         }
       });
-      const opts = Array.from(vals)
+      const baseOpts = f.options ? [...f.options] : [];
+      const seen = new Set(baseOpts.map((o) => o.value));
+      const extraOpts = Array.from(vals)
+        .filter((v) => !seen.has(v))
         .sort((a, b) => a.localeCompare(b))
         .map((v) => ({ value: v, label: v }));
-      if ((f.includeMissingOption || hasMissing) && opts.length > 0) {
+      const opts = [...baseOpts, ...extraOpts];
+      if ((f.includeMissingOption || hasMissing) && opts.length > 0 && !seen.has("__missing__")) {
         opts.push({
           value: "__missing__",
           label: f.missingLabel || "Not Set / Blank",
