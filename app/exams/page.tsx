@@ -1910,7 +1910,7 @@ export default function FinalExamsAndVivaPage() {
                 onClick={async () => {
                   const res = await exportParentsResultListPdf(filteredStudents, {
                     subtitle: [
-                      "Passed Candidates · Parents Group Share List",
+                      "Passed & Failed · Parents Group Share List",
                       classFilter === "all"
                         ? "All Classes"
                         : classFilter === "__missing__"

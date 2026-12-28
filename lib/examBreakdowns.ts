@@ -546,21 +546,23 @@ export async function exportParentsResultListPdf(
     filename?: string;
   }
 ): Promise<{ ok: true; count: number } | { ok: false; reason: string }> {
-  const passedDirect = students.filter(
-    (s) => String(s.final_pass_status || "").toLowerCase() === "passed"
-  );
-  const targets = passedDirect.length
-    ? passedDirect
-    : students.filter(
-        (s) =>
-          Boolean(s.result_published) &&
-          String(s.eligibility_status || "").toLowerCase() === "eligible"
-      );
+  const directDecided = students.filter((s) => {
+    const st = String(s.final_pass_status || "").toLowerCase();
+    return st === "passed" || st === "failed";
+  });
+  const usingFallback = directDecided.length === 0;
+  const targets = usingFallback
+    ? students.filter((s) => {
+        if (!s.result_published) return false;
+        const el = String(s.eligibility_status || "").toLowerCase();
+        return el === "eligible" || el === "not_eligible";
+      })
+    : directDecided;
 
   if (!targets.length) {
     return {
       ok: false,
-      reason: "No Passed students found in the current list.",
+      reason: "No Passed or Failed students found in the current list.",
     };
   }
 
@@ -569,28 +571,33 @@ export async function exportParentsResultListPdf(
     { key: "registration_no", label: "Reg ID" },
     { key: "full_name", label: "Student Name" },
     { key: "class_grade", label: "Class" },
-    { key: "location", label: "Division / Zone" },
     { key: "result", label: "Result" },
   ];
 
-  const rows = targets.map((s, idx) => ({
-    sl: String(idx + 1),
-    registration_no: s.registration_no ? String(s.registration_no).toUpperCase() : "—",
-    full_name: String(s.full_name || "—").toUpperCase(),
-    class_grade: s.class_grade ? String(s.class_grade).toUpperCase() : "—",
-    location:
-      [s.division, s.zone]
-        .filter(Boolean)
-        .map((x) => String(x).toUpperCase())
-        .join(" · ") || "—",
-    result: "PASSED",
-  }));
+  const rows = targets.map((s, idx) => {
+    const st = String(s.final_pass_status || "").toLowerCase();
+    const resultLabel =
+      st === "passed"
+        ? "PASSED"
+        : st === "failed"
+        ? "FAILED"
+        : String(s.eligibility_status || "").toLowerCase() === "eligible"
+        ? "PASSED"
+        : "FAILED";
+    return {
+      sl: String(idx + 1),
+      registration_no: s.registration_no
+        ? String(s.registration_no).toUpperCase()
+        : "—",
+      full_name: String(s.full_name || "—").toUpperCase(),
+      class_grade: s.class_grade ? String(s.class_grade).toUpperCase() : "—",
+      result: resultLabel,
+    };
+  });
 
   await exportRowsToPdf(rows, cols, {
     title: "Official Camp Result List",
-    subtitle:
-      opts?.subtitle ||
-      "Selected / Passed Candidates · Parents Group Share List",
+    subtitle: opts?.subtitle || "Passed & Failed Results · Parents Group Share List",
     filename:
       opts?.filename ||
       `induccion-parents-result-list-${new Date().toISOString().slice(0, 10)}.pdf`,
