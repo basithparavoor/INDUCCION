@@ -1667,6 +1667,7 @@ export default function ArrivalFeeCounterPage() {
                       <option value="">Select…</option>
                       <option value="7TH">7TH</option>
                       <option value="8TH">8TH</option>
+                      <option value="OTHER CLASS">OTHER CLASS</option>
                     </select>
                   </label>
 

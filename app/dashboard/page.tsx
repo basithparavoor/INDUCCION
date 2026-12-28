@@ -939,6 +939,9 @@ export default function Dashboard() {
     const myDirect = analytics.filter((s) => s.registered_by === profile?.id).length;
     const g7 = analytics.filter((s) => s.class_grade === "7TH").length;
     const g8 = analytics.filter((s) => s.class_grade === "8TH").length;
+    const gOther = analytics.filter(
+      (s) => s.class_grade && s.class_grade !== "7TH" && s.class_grade !== "8TH"
+    ).length;
 
     return (
       <div className="space-y-7">
@@ -1009,7 +1012,11 @@ export default function Dashboard() {
               Class Breakdown
             </div>
             <div className="mt-3 text-2xl font-extrabold text-slate-900">
-              {loading ? "—" : `7TH: ${g7} · 8TH: ${g8}`}
+              {loading
+                ? "—"
+                : gOther > 0
+                ? `7TH: ${g7} · 8TH: ${g8} · Other: ${gOther}`
+                : `7TH: ${g7} · 8TH: ${g8}`}
             </div>
             <div className="mt-2 text-xs text-slate-400">By target grade</div>
           </div>
@@ -1120,6 +1127,9 @@ export default function Dashboard() {
   if (isExecAnalytics) {
     const g7 = subUsers.filter((s) => s.class_grade === "7TH").length;
     const g8 = subUsers.filter((s) => s.class_grade === "8TH").length;
+    const gOther = subUsers.filter(
+      (s) => s.class_grade && s.class_grade !== "7TH" && s.class_grade !== "8TH"
+    ).length;
     const male = subUsers.filter((s) => s.gender === "MALE").length;
     const female = subUsers.filter((s) => s.gender === "FEMALE").length;
 
@@ -1178,7 +1188,10 @@ export default function Dashboard() {
             {
               label: "Total Registrations",
               value: execMetrics.totalRegistrations,
-              note: `7TH: ${g7} · 8TH: ${g8}`,
+              note:
+                gOther > 0
+                  ? `7TH: ${g7} · 8TH: ${g8} · Other: ${gOther}`
+                  : `7TH: ${g7} · 8TH: ${g8}`,
               icon: Users,
               accent: "bg-emerald-50 text-forest border-emerald-100",
             },

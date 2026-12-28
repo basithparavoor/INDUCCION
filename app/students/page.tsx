@@ -145,6 +145,7 @@ function normalizeGrade(val: string): string {
   const v = val.trim().toUpperCase();
   if (v === "7" || v === "7TH") return "7TH";
   if (v === "8" || v === "8TH") return "8TH";
+  if (v === "OTHER" || v === "OTHERS" || v === "OTHER CLASS") return "OTHER CLASS";
   return v;
 }
 
@@ -660,7 +661,10 @@ export default function Students() {
 
       const hasAllRequired = requiredKeys.every((k) => Boolean(obj[k]));
       const validGender = obj.gender === "MALE" || obj.gender === "FEMALE";
-      const validGrade = obj.class_grade === "7TH" || obj.class_grade === "8TH";
+      const validGrade =
+        obj.class_grade === "7TH" ||
+        obj.class_grade === "8TH" ||
+        obj.class_grade === "OTHER CLASS";
 
       if (!hasAllRequired || !validGender || !validGrade) {
         skipped++;
@@ -1156,6 +1160,7 @@ export default function Students() {
       options: [
         { value: "7TH", label: "7TH" },
         { value: "8TH", label: "8TH" },
+        { value: "OTHER CLASS", label: "OTHER CLASS" },
       ],
     },
     { key: "institution", label: "Current institution", required: true, uppercase: true },
@@ -2620,7 +2625,7 @@ export default function Students() {
                     Required columns: <code className="font-mono">full_name</code>,{" "}
                     <code className="font-mono">dob</code> (YYYY-MM-DD),{" "}
                     <code className="font-mono">gender</code> (MALE/FEMALE),{" "}
-                    <code className="font-mono">class_grade</code> (7TH/8TH),{" "}
+                    <code className="font-mono">class_grade</code> (7TH/8TH/OTHER CLASS),{" "}
                     <code className="font-mono">institution</code>,{" "}
                     <code className="font-mono">parent_name</code>,{" "}
                     <code className="font-mono">parent_phone</code>,{" "}

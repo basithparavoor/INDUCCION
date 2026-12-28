@@ -474,6 +474,7 @@ export default function Reports() {
           <option value="all">All Classes</option>
           <option value="7TH">7TH</option>
           <option value="8TH">8TH</option>
+          <option value="OTHER CLASS">OTHER CLASS</option>
           <option value="__missing__">Class Blank</option>
         </select>
 
