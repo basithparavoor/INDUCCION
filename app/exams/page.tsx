@@ -2045,23 +2045,22 @@ export default function FinalExamsAndVivaPage() {
       {/* TAB 1: WRITTEN EXAM MARKS & COMBINED RESULTS */}
       {tab === "written" && isExamAdmin && (
         <div className="space-y-4">
-          <div className="card p-4 space-y-3">
-            {/* Row 1: Search & Filters */}
-            <div className="grid gap-2 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center">
-              <div className="flex items-center gap-2 rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-1.5 sm:col-span-2 lg:flex-1 lg:min-w-[200px]">
-                <Search size={14} className="text-slate-400 shrink-0" />
+          <div className="card p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 flex-1">
+              <div className="flex items-center gap-2 rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-1.5">
+                <Search size={14} className="text-slate-400" />
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search name, ID, seat, division..."
-                  className="w-full bg-transparent text-xs outline-none placeholder:text-slate-400"
+                  placeholder="Search name, ID, seat..."
+                  className="w-44 bg-transparent text-xs outline-none placeholder:text-slate-400"
                 />
               </div>
 
               <select
                 value={hallFilter}
                 onChange={(e) => setHallFilter(e.target.value)}
-                className="input w-full lg:w-auto text-xs font-semibold"
+                className="input !w-auto text-xs font-semibold"
               >
                 <option value="all">All Halls</option>
                 {halls.map((h) => (
@@ -2075,7 +2074,7 @@ export default function FinalExamsAndVivaPage() {
               <select
                 value={deskFilter}
                 onChange={(e) => setDeskFilter(e.target.value)}
-                className="input w-full lg:w-auto text-xs font-semibold"
+                className="input !w-auto text-xs font-semibold"
               >
                 <option value="all">All Viva Desks</option>
                 {desks.map((d) => (
@@ -2089,7 +2088,7 @@ export default function FinalExamsAndVivaPage() {
               <select
                 value={classFilter}
                 onChange={(e) => setClassFilter(e.target.value)}
-                className="input w-full lg:w-auto text-xs font-semibold"
+                className="input !w-auto text-xs font-semibold"
               >
                 <option value="all">All Classes</option>
                 {classOptions.map((c) => (
@@ -2103,120 +2102,115 @@ export default function FinalExamsAndVivaPage() {
               <select
                 value={passFilter}
                 onChange={(e) => setPassFilter(e.target.value)}
-                className="input w-full lg:w-auto text-xs font-semibold"
+                className="input !w-auto text-xs font-semibold"
               >
                 <option value="all">All Pass Status</option>
                 <option value="passed">Passed Only</option>
                 <option value="failed">Failed</option>
                 <option value="pending">Pending</option>
               </select>
+
+              <div className="inline-flex items-center gap-1 rounded-xl border border-[#dce4df] bg-[#f8faf9] p-1">
+                <select
+                  value={sortField}
+                  onChange={(e) => {
+                    const next = e.target.value as StudentExamSortField;
+                    setSortField(next);
+                    setSortDir(
+                      next === "total" || next === "written" || next === "viva"
+                        ? "desc"
+                        : "asc"
+                    );
+                  }}
+                  className="bg-transparent px-2 py-1 text-xs font-semibold text-slate-700 outline-none"
+                  aria-label="Sort students by"
+                >
+                  <option value="rank">Sort: Rank</option>
+                  <option value="total">Sort: Total Score</option>
+                  <option value="written">Sort: Written Mark</option>
+                  <option value="viva">Sort: Viva Mark</option>
+                  <option value="class">Sort: Class</option>
+                  <option value="name">Sort: Name</option>
+                  <option value="reg">Sort: Reg ID</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white border border-[#dce4df] px-2.5 py-1 text-xs font-bold text-forest hover:bg-mint-soft"
+                  title="Toggle Ascending / Descending"
+                >
+                  <ArrowUpDown size={12} />
+                  {sortDir === "asc" ? "Asc ↑" : "Desc ↓"}
+                </button>
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer px-2">
+                <input
+                  type="checkbox"
+                  checked={arrivedOnly}
+                  onChange={(e) => setArrivedOnly(e.target.checked)}
+                  className="h-4 w-4 rounded accent-forest"
+                />
+                Arrived Only
+              </label>
+
+              <button
+                type="button"
+                onClick={() => setShowMarkings((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                  showMarkings
+                    ? "border-forest bg-forest text-white"
+                    : "border-[#dce4df] bg-white text-slate-700 hover:bg-mint-soft"
+                }`}
+                title="Show or hide mark entry inputs"
+              >
+                {showMarkings ? <EyeOff size={13} /> : <Eye size={13} />}
+                {showMarkings ? "Hide Markings" : "Show Markings"}
+              </button>
+
+              {showMarkings && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowWrittenSections((v) => !v);
+                    setExpandedStudentIds(new Set());
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                    showWrittenSections
+                      ? "border-amber-300 bg-amber-50 text-amber-900"
+                      : "border-[#dce4df] bg-white text-slate-600 hover:bg-mint-soft"
+                  }`}
+                >
+                  {showWrittenSections ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  {showWrittenSections ? "Collapse All Sections" : "Expand All Sections"}
+                </button>
+              )}
             </div>
 
-            {/* Row 2: Sort, View Toggles & Bulk Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[#eef2ef] pt-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex items-center gap-1 rounded-xl border border-[#dce4df] bg-[#f8faf9] p-1">
-                  <select
-                    value={sortField}
-                    onChange={(e) => {
-                      const next = e.target.value as StudentExamSortField;
-                      setSortField(next);
-                      setSortDir(
-                        next === "total" || next === "written" || next === "viva"
-                          ? "desc"
-                          : "asc"
-                      );
-                    }}
-                    className="bg-transparent px-2 py-1 text-xs font-semibold text-slate-700 outline-none"
-                    aria-label="Sort students by"
-                  >
-                    <option value="rank">Sort: Rank</option>
-                    <option value="total">Sort: Total Score</option>
-                    <option value="written">Sort: Written Mark</option>
-                    <option value="viva">Sort: Viva Mark</option>
-                    <option value="class">Sort: Class</option>
-                    <option value="name">Sort: Name</option>
-                    <option value="reg">Sort: Reg ID</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
-                    className="inline-flex items-center gap-1 rounded-lg bg-white border border-[#dce4df] px-2.5 py-1 text-xs font-bold text-forest hover:bg-mint-soft"
-                    title="Toggle Ascending / Descending"
-                  >
-                    <ArrowUpDown size={12} />
-                    {sortDir === "asc" ? "Asc ↑" : "Desc ↓"}
-                  </button>
-                </div>
-
-                <label className="inline-flex items-center gap-1.5 rounded-xl border border-[#dce4df] bg-[#f8faf9] px-3 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={arrivedOnly}
-                    onChange={(e) => setArrivedOnly(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-forest"
-                  />
-                  Arrived Only
-                </label>
-
+            <div className="flex flex-wrap items-center gap-2">
+              {isExamAdmin && filteredStudents.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setShowMarkings((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                    showMarkings
-                      ? "border-forest bg-forest text-white"
-                      : "border-[#dce4df] bg-white text-slate-700 hover:bg-mint-soft"
-                  }`}
-                  title="Show or hide mark entry inputs"
+                  onClick={() =>
+                    quickSetPassStatus(
+                      filteredStudents.map((s) => s.id),
+                      "passed",
+                      `Marked ${filteredStudents.length} filtered student(s) as PASSED.`
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
                 >
-                  {showMarkings ? <EyeOff size={13} /> : <Eye size={13} />}
-                  {showMarkings ? "Hide Markings" : "Show Markings"}
+                  <CheckCircle2 size={14} /> Mark Filtered Passed ({filteredStudents.length})
                 </button>
-
-                {showMarkings && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowWrittenSections((v) => !v);
-                      setExpandedStudentIds(new Set());
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                      showWrittenSections
-                        ? "border-amber-300 bg-amber-50 text-amber-900"
-                        : "border-[#dce4df] bg-white text-slate-600 hover:bg-mint-soft"
-                    }`}
-                  >
-                    {showWrittenSections ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                    {showWrittenSections ? "Collapse All Sections" : "Expand All Sections"}
-                  </button>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {isExamAdmin && filteredStudents.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      quickSetPassStatus(
-                        filteredStudents.map((s) => s.id),
-                        "passed",
-                        `Marked ${filteredStudents.length} filtered student(s) as PASSED.`
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
-                  >
-                    <CheckCircle2 size={14} /> Mark Filtered Passed ({filteredStudents.length})
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={!filteredStudents.length}
-                  onClick={() => setTicketStudents(filteredStudents)}
-                  className="btn-secondary py-1.5 px-3 text-xs"
-                >
-                  <Ticket size={14} /> Hall Tickets ({filteredStudents.length})
-                </button>
-              </div>
+              )}
+              <button
+                type="button"
+                disabled={!filteredStudents.length}
+                onClick={() => setTicketStudents(filteredStudents)}
+                className="btn-secondary text-xs"
+              >
+                <Ticket size={14} /> Hall Tickets ({filteredStudents.length})
+              </button>
             </div>
           </div>
 
